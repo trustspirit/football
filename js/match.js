@@ -1015,7 +1015,9 @@
     // a second ball is hit at once; otherwise a few touches into range. Only from out of range
     // (after a take-on or a break, where nobody passed him into the area) is it a longer run with the ball.
     const goal = { x: goalLineX(S), y: H / 2 };
-    const maxSec = ev.rebound ? 1.5 : 4.5;
+    // having just beaten his man (take-on, one-two) he can drive at goal for longer: the rare solo run
+    const afterTakeOn = live.prevType === 'dribble' || live.prevType === 'onetwo';
+    const maxSec = ev.rebound ? 1.5 : afterTakeOn ? 7.5 : 4.5;
     for (let t = 0; t < maxSec && dist(c.p, want) > 2 && !skipping; t += 0.15) {
       if (t >= 2.2 && dist(c.p, goal) <= 28) break;
       await simWait(0.15);
@@ -1669,6 +1671,7 @@
         let nx = n + 1;
         while (evs[nx] && evs[nx].type === 'added') nx++;
         await step(evs[n], evs[nx]);
+        live.prevType = evs[n].type === 'added' ? live.prevType : evs[n].type;
       } catch (err) {
         // never leave the user stuck mid-match: jump to the final whistle
         console.error('playback error at event', n, evs[n], err);

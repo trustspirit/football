@@ -312,8 +312,12 @@
       if (type === 'kickoff') carry = { key: s + idx, adv: 50 - T[s].lineup[idx].slot.x, n: 2 };
       events.push({ type, side, holder, minute: Math.floor(minute) });
     };
-    const turnover = (newSide, idx) => {
-      carry = { key: null, adv: 0, n: 0 };
+    // `at`: how far up the pitch (the new side's frame) the ball was won. The player who wins it
+    // is there, not at his usual place in the formation: a forward who heads a corner clear is in
+    // his own box, not on the edge of theirs.
+    const turnover = (newSide, idx, at = null) => {
+      const e = T[newSide].lineup[idx];
+      carry = at === null || e.slot.role === 'GK' ? { key: null, adv: 0, n: 0 } : { key: newSide + idx, adv: at - e.slot.x, n: 0 };
       side = newSide; holder = idx; lastPasser = null; fromCross = false; space = 0; chance = false; wingRun = false;
       inBehind = false; rebound = false; crowd = 0;
       if (lastAttack) lastAttack = 'nobody'; // time was already up: that was the last attack
@@ -357,7 +361,7 @@
         const open = clear && kind === 'shot' ? 1 : 0;
         const away = open * clamp((0.5 * eff(sh, 'pac') + 0.5 * eff(sh, 'dri') - 75) / 200, -0.04, 0.1);
         onTarget = clamp(0.17 + (a - 70) / 90 + mod.on - range + open * 0.04, 0.1, 0.65);
-        pGoal = clamp(0.2 + (a - gk) / 110 + mod.goal - range + menDown(oppSide) * 0.03 + open * 0.04 + away, 0.04, 0.55);
+        pGoal = clamp(0.17 + (a - gk) / 110 + mod.goal - range + menDown(oppSide) * 0.03 + open * 0.04 + away, 0.04, 0.55);
       }
       const spot = x ?? (kind === 'penalty' ? 89 : kind === 'header' ? 90 : 70);
       const xg = Math.round(clamp(onTarget * pGoal, 0.01, 0.95) * 100) / 100;
@@ -380,7 +384,7 @@
           return true;
         }
         const def = nearestOpponent(oppSide, 88, 50, (e) => e.slot.role !== 'GK');
-        turnover(oppSide, def);
+        turnover(oppSide, def, 12);
         return false;
       };
 
@@ -491,7 +495,7 @@
         const by = keeperClaims ? gkOf(oppSide) : marker;
         events.push({ type: 'intercept', kind, side, from: takerIdx, to: tgt.i, by, minute: Math.floor(minute) });
         if (!keeperClaims && rng() < 0.2) { setPiece = { type: 'corner', side }; return; }
-        turnover(oppSide, by);
+        turnover(oppSide, by, 12);
       }
     }
 
@@ -524,11 +528,12 @@
           events.push({ type: 'pass', kind: 'throw', side, from: taker, to: to.i, minute: Math.floor(minute) });
           lastPasser = taker;
           holder = to.i;
+          carry = { key: side + to.i, adv: sp.x - to.e.slot.x, n: 0 }; // he is by the touchline where it was thrown
         } else {
           // the opponent closest to the receiver (nearestOpponent takes the throwing team's coordinates)
           const by = nearestOpponent(other(side), to.e.slot.x, to.e.slot.y, (e) => e.slot.role !== 'GK');
           events.push({ type: 'intercept', kind: 'throw', side, from: taker, to: to.i, by, minute: Math.floor(minute) });
-          turnover(other(side), by);
+          turnover(other(side), by, 100 - sp.x);
         }
         return;
       }
@@ -745,7 +750,7 @@
             maybeFoul(holder, { x: Math.min(92, depth + adv), y: h.slot.y });
           } else {
             events.push({ type: 'dribble', side, from: holder, by, ok: false, wing: true, minute: Math.floor(minute) });
-            turnover(oppSide, by);
+            turnover(oppSide, by, 100 - depth);
           }
           continue;
         }
@@ -782,7 +787,7 @@
             } else {
               stats[side].completed += 1;
               events.push({ type: 'onetwo', side, from: holder, via: mate.i, by, ok: false, minute: Math.floor(minute) });
-              turnover(oppSide, by);
+              turnover(oppSide, by, 100 - depth - 4);
             }
             continue;
           }
@@ -811,7 +816,7 @@
             maybeFoul(holder, { x: Math.min(92, depth + adv), y: h.slot.y });
           } else {
             events.push({ type: 'dribble', side, from: holder, by, ok: false, minute: Math.floor(minute) });
-            turnover(oppSide, by);
+            turnover(oppSide, by, 100 - depth);
           }
           continue;
         }
@@ -847,7 +852,7 @@
           const by = keeper ? gkOf(oppSide) : markerIdx;
           events.push({ type: 'intercept', kind, side, from: holder, to: tgt.i, by, minute: Math.floor(minute) });
           if (!keeper && rng() < (kind === 'cross' ? 0.35 : 0.2)) { setPiece = { type: 'corner', side }; continue; }
-          turnover(oppSide, by);
+          turnover(oppSide, by, kind === 'cross' ? 12 : 100 - Math.min(depth + 12, 92));
         }
         continue;
       }
@@ -1001,7 +1006,8 @@
           setPiece = { type: 'throwin', side: oppSide, x: clamp(100 - t.x, 3, 97), y: t.y >= 50 ? 0 : 100 };
           continue;
         }
-        turnover(oppSide, by);
+        // won on the way to (or at) the receiver
+        turnover(oppSide, by, Math.min(70, 100 - (depth + (t.x - depth) * 0.5)));
       }
     }
 

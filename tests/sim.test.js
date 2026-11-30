@@ -386,6 +386,19 @@ test('free kicks: specialists go for goal, otherwise they are worked short or cr
   assert.ok(good.direct / good.range > poor.direct / poor.range + 0.15, `direct from range: good takers ${(good.direct / good.range).toFixed(2)}, poor ${(poor.direct / poor.range).toFixed(2)}`);
 });
 
+test('a player who wins the ball plays on from where he won it, not from his place in the formation', () => {
+  let cleared = 0; let shotStraightAway = 0;
+  many(1500, (r) => r.events.forEach((e, i) => {
+    if (e.type !== 'intercept' || !['corner', 'fkcross', 'cross'].includes(e.kind)) return;
+    cleared++;
+    const nx = r.events.slice(i + 1).find((x) => x.type !== 'added');
+    // won in his own box: nobody shoots at the other goal with his next touch
+    if (nx && isShot(nx) && nx.side !== e.side) shotStraightAway++;
+  }));
+  assert.ok(cleared > 500, `crosses and corners cleared: ${cleared}`);
+  assert.equal(shotStraightAway, 0, `shots straight after clearing a ball from his own box: ${shotStraightAway}`);
+});
+
 test('woodwork and rebounds: shots hit the frame, parries and posts give second chances', () => {
   let wood = 0; let rebounds = 0; let reboundGoals = 0; const N = 300;
   many(N, (r) => r.events.forEach((e) => {
