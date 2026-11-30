@@ -7,6 +7,7 @@ require('../js/players.js');
 require('../js/formations.js');
 const Sim = require('../js/sim.js');
 const Track = require('../js/e2-track.js');
+const Rules = require('../js/e2-rules.js');
 const Engine = require('../js/engine.js');
 
 const P = global.PLAYER_BY_ID;
@@ -184,6 +185,29 @@ test('receivers meet the ball: passes are not lost after rolling past the man th
   // before the fix: 23.8 % of interceptions, completion 60 %
   assert.ok(passedBy / ic < 0.12, `${passedBy} of ${ic} interceptions came after the ball passed the receiver`);
   assert.ok(comp / att >= 0.65, `completion ${(comp / att * 100).toFixed(1)} %`);
+});
+
+test('the pitch adds no goals: goals scored follow the goals drawn by Rules.shotOutcome', () => {
+  const draw = Rules.shotOutcome;
+  let drawn = 0;
+  Rules.shotOutcome = function (...args) {
+    const r = draw.apply(this, args);
+    if (r.goal) drawn++;
+    return r;
+  };
+  let scored = 0;
+  try {
+    for (let s = 201; s <= 210; s++) {
+      const r = Engine.simulate(strong, weaker, s);
+      // (all goals: the rare cross that drifts in without a shot is not drawn, and is within the margin)
+      scored += r.events.filter((e) => e.type === 'goal').length;
+    }
+  } finally {
+    Rules.shotOutcome = draw;
+  }
+  // a keeper who cannot reach a drawn save concedes, but that goal is owed back: at most the
+  // goals still owed when a match ends separate the two
+  assert.ok(Math.abs(scored - drawn) <= Math.max(3, drawn * 0.1), `scored ${scored}, drawn ${drawn}`);
 });
 
 test('nobody on the pitch moves more than 1.5 m in a frame (no teleporting, keepers dive)', () => {

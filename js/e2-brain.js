@@ -42,6 +42,7 @@
   const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
   const CARRY_MAX = 25; // ...and from here he looks for anything but another carry
   const SHOOT_ALT_MAX = 22; // m: shooting only because no pass beats it is for inside this
+  const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
   const DRIB = [[1, 0], [0.8, 0.6], [0.8, -0.6], [0.25, 1], [0.25, -1], [-0.5, 0.85], [-0.5, -0.85]];
   const DRIB_LEN = 6;
@@ -591,14 +592,18 @@
     const out = clamp(1 + (ul - 8) * 0.12, 1, 6); // meters off the goal line
     const ax = Math.abs(ux) / ul; // x share of the unit vector
     let k = ax > 0.05 ? out / ax : out;
+    if (k < 1) k = 1;
     if (k > ul * 0.8) k = ul * 0.8; // never past the ball
-    let tx = gx + (ux / ul) * k;
-    let ty = GOAL_Y + (uy / ul) * k;
-    const off = (tx - gx) * dir;
-    if (off < 1) { const kk = Math.min(1 / Math.max(ax, 0.05), ul * 0.8); tx = gx + (ux / ul) * kk; ty = GOAL_Y + (uy / ul) * kk; }
+    // the ball out wide: he goes along the same line only as far as his near post (KEEP_Y across)
+    const ay = Math.abs(uy) / ul;
+    if (ay * k > KEEP_Y) k = KEEP_Y / ay;
+    const tx = gx + (ux / ul) * k;
+    const ty = GOAL_Y + (uy / ul) * k;
     world.tx[p] = tx;
-    world.ty[p] = clamp(ty, GOAL_Y - 6, GOAL_Y + 6);
-    world.want[p] = top * 0.8;
+    world.ty[p] = ty;
+    // quick across when he is out of position, then settles
+    const far = Math.hypot(tx - world.px[p], ty - world.py[p]);
+    world.want[p] = far > 1 ? top : top * 0.8;
   }
 
   const api = { SHOOT_XG, DIRECTNESS, init, onBall, dueOnBall, offBall, keeper, homeSpot };

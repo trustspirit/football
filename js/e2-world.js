@@ -198,7 +198,7 @@
     return disc > 0 ? (speed - Math.sqrt(disc)) / ROLL_DEC : speed / ROLL_DEC;
   }
 
-  const api = { W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
+  const api = { W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, BOUNCE, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.World = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

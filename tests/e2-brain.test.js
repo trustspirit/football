@@ -170,6 +170,43 @@ test('the keeper stays between the ball and the goal', () => {
   }
 });
 
+test('the keeper holds the ball-goal line near his goal when the ball is within 30 m (after 1 s to move)', () => {
+  const offLine = (w, k, gx) => {
+    const ux = w.ball.x - gx; const uy = w.ball.y - 34;
+    return Math.abs((w.px[k] - gx) * uy - (w.py[k] - 34) * ux) / Math.hypot(ux, uy);
+  };
+  for (const side of ['home', 'away']) {
+    const k = side === 'home' ? 0 : 11;
+    const gx = side === 'home' ? 0 : 105;
+    const at = (d) => (side === 'home' ? d : 105 - d);
+    const carrier = side === 'home' ? 20 : 9;
+    // set for the ball 5 m further out (towards midfield), the ball moves anywhere within 30 m of goal
+    for (let d = 2; d <= 28; d += 4) {
+      for (let y = 6; y <= 62; y += 8) {
+        if (Math.hypot(d, y - 34) > 30) continue;
+        const cx = 52.5 - d; const cy = 34 - y; const cl = Math.hypot(cx, cy);
+        const w = scene([[carrier, at(d + (cx / cl) * 5), y + (cy / cl) * 5]]);
+        giveBall(w, carrier);
+        for (let i = 0; i < 30; i++) { Brain.keeper(w, k); World.stepPlayers(w, DT); }
+        World.place(w, carrier, at(d), y);
+        for (let i = 0; i < 10; i++) { Brain.keeper(w, k); World.stepPlayers(w, DT); }
+        const off = offLine(w, k, gx);
+        const out = Math.abs(w.px[k] - gx);
+        assert.ok(off <= 1.5, `${side}: ball ${d},${y}: keeper ${off.toFixed(2)} m off the ball-goal line`);
+        assert.ok(out <= 6, `${side}: ball ${d},${y}: keeper ${out.toFixed(2)} m off his goal line`);
+      }
+    }
+    // a ball carried across the edge of the box at 8 m/s: he keeps on the line all the way
+    const w = scene([[carrier, at(18), 8]]);
+    giveBall(w, carrier);
+    for (let i = 0; i < 65; i++) {
+      w.ball.y = Math.min(60, 8 + i * 0.8);
+      Brain.keeper(w, k); World.stepPlayers(w, DT);
+      if (i >= 10) assert.ok(offLine(w, k, gx) <= 1.5, `${side}: ball across at y ${w.ball.y.toFixed(1)}: ${offLine(w, k, gx).toFixed(2)} m off`);
+    }
+  }
+});
+
 test('the keeper comes for a high ball dropping into his box', () => {
   const w = scene([[20, 40, 60]]);
   w.poss = 'away';

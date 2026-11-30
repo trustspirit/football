@@ -59,7 +59,14 @@
   const KOPT = { speed: 0, loft: 0 };
   const SHOT = { x: 0, y: 0, speed: 0, placement: 0 };
   const IP = { x: 0, y: 0, ok: false };
-  const SEG = { x: 0, y: 0 };
+  const SEG = { x: 0, y: 0, t: 0 };
+  // ball prediction: up to PRED_AIR flights (the kick, then bounces), then the roll (predSetup)
+  const PRED_AIR = 4;
+  const PT = new Float64Array(PRED_AIR); const PX = new Float64Array(PRED_AIR); const PY = new Float64Array(PRED_AIR);
+  const PS = new Float64Array(PRED_AIR); const PH = new Float64Array(PRED_AIR); const PV = new Float64Array(PRED_AIR);
+  const PR = { n: 0, ux: 0, uy: 0, rt: 0, rx: 0, ry: 0, rs: 0, stop: 0, ex: 0, ey: 0,
+    kx: NaN, ky: 0, kh: 0, kvx: 0, kvy: 0, kvh: 0 }; // k*: the ball state it was set up for
+  const BP = { x: 0, y: 0, h: 0 };
 
   // ---------- open play ----------
   function playTick(M) {
@@ -75,8 +82,8 @@
       // who goes for it is looked at again every CHASE_EVERY ticks (and on every new kick)
       if (M.n - M.chN >= CHASE_EVERY || M.chN <= M.kickN || M.chType !== M.fl.type) {
         const recv = M.fl.type === PASS && w.on[M.fl.to] ? M.fl.to : -1;
-        M.chH = recv >= 0 && M.fl.side === 'home' ? recv : bestChaser(w, 'home');
-        M.chA = recv >= 0 && M.fl.side === 'away' ? recv : bestChaser(w, 'away');
+        M.chH = recv >= 0 && M.fl.side === 'home' ? recv : bestChaser(M, 'home');
+        M.chA = recv >= 0 && M.fl.side === 'away' ? recv : bestChaser(M, 'away');
         M.chN = M.n; M.chType = M.fl.type;
       }
       chH = M.chH; chA = M.chA;
@@ -216,19 +223,17 @@
       b.h = 1e-6; b.vh = (hl + 0.5 * G * tl * tl) / Math.max(tl, 0.05);
     }
     if (defl >= 0) b.last = defl; // off a defender: a corner if it goes out
-    // can the keeper get across to it at all? If not, the "save" goes in
+    // Can the keeper get across to it at all? The draw (Rules.shotOutcome) knows nothing of where
+    // he stands, so the pitch has the last word: a "save" he cannot reach goes in. So that this adds
+    // no goals overall, each such goal is owed back: the next goal drawn against the same keeper
+    // that he CAN reach is saved instead (M.owed, per defending side). Goals scored then follow
+    // the draw, while who scores and where follows the keeper's real position.
     S.reach = true; S.dive = false;
     if (gk >= 0 && (S.goal || S.save)) {
-      const tgx = gx + dir * 1.5;
-      let kx = w.px[gk];
-      if ((kx - bx) * dir < 0.5) kx = gx - dir * 0.5;
-      const ycross = by + ((y - by) * (kx - bx)) / (tgx - bx);
-      const tb = Math.abs(kx - bx) / speed;
-      const run = Math.max(0, tb - DIVE_T - REACT);
-      const gTop = World.topSpeed(w, gk);
-      const reach = HANDS + Math.min(DIVE_RANGE, (DIVE_STEP / 0.1) * Math.min(tb, DIVE_T)) + runDist(gTop, run);
-      S.reach = Math.abs(ycross - w.py[gk]) <= reach;
-      if (S.save && !S.reach) { S.save = false; S.goal = true; }
+      S.reach = keeperReaches(w, gk, bx, by, gx + dir * 1.5, y, speed, gx, dir);
+      const oi = opp === 'home' ? 0 : 1;
+      if (S.save && !S.reach) { S.save = false; S.goal = true; M.owed[oi]++; }
+      else if (S.goal && S.reach && M.owed[oi] > 0) { S.goal = false; S.save = true; S.caught = rng() < 0.45; M.owed[oi]--; }
     }
     const dist = Math.hypot(gx - bx, GOAL_Y - by);
     S.on = true; S.shooter = p; S.side = side; S.kind = kind || (dist > 20 ? 'long' : 'shot');
@@ -243,10 +248,38 @@
     w.poss = side;
   }
 
-  // m covered from standing in t s (reaction already taken off), accelerating to top
-  function runDist(top, t) {
-    const ta = top / ACC;
-    return t < ta ? 0.5 * ACC * t * t : 0.5 * ACC * ta * ta + top * (t - ta);
+  // Whether keeper k gets a hand to a shot from (bx, by) towards (tx, ty) at `speed`: across his
+  // line he moves on at his current speed for the reaction, then speeds up (or turns round) at
+  // World's acceleration towards where it crosses, and dives the last DIVE_T s (DIVE_RANGE at most).
+  function keeperReaches(w, k, bx, by, tx, ty, speed, gx, dir) {
+    let kx = w.px[k];
+    if ((kx - bx) * dir < 0.5) kx = gx - dir * 0.5;
+    const ycross = by + ((ty - by) * (kx - bx)) / (tx - bx);
+    const tb = Math.abs(kx - bx) / speed;
+    const dy = ycross - w.py[k];
+    const sgn = dy >= 0 ? 1 : -1;
+    const v0 = w.vy[k] * sgn; // his speed towards it (negative: going the wrong way)
+    const run = Math.max(0, tb - DIVE_T);
+    const dive = Math.min(DIVE_RANGE, (DIVE_STEP / 0.1) * Math.min(tb, DIVE_T));
+    return Math.abs(dy) <= HANDS + dive + runDist(World.topSpeed(w, k), v0, run);
+  }
+
+  // m covered in t s starting at v0 (towards the point; negative = away): v0 through the reaction,
+  // then accelerating at ACC up to top
+  function runDist(top, v0, t) {
+    const tr = Math.min(t, REACT);
+    let d = v0 * tr;
+    let rest = t - tr;
+    let v = v0;
+    if (v < 0) { // stop first
+      const ts = Math.min(rest, -v / ACC);
+      d += v * ts + 0.5 * ACC * ts * ts;
+      rest -= ts; v += ACC * ts;
+    }
+    if (rest <= 0) return d;
+    const ta = Math.max(0, Math.min(rest, (top - v) / ACC));
+    d += v * ta + 0.5 * ACC * ta * ta;
+    return d + top * (rest - ta);
   }
 
   function inShotCone(bx, by, gx, ox, oy) {
@@ -315,7 +348,10 @@
       // closest the ball came to him on this step (it moves up to 3 m a tick)
       const dk = segDist(M.pbx, M.pby, b.x, b.y, w.px[k], w.py[k]);
       if (dk <= HANDS || toLine <= kd + 0.3) {
-        if (dk > HANDS + 0.3) { S.save = false; S.goal = true; return; } // he misjudged it: in it goes
+        if (dk > HANDS + 0.3) { // he misjudged it: in it goes (and is owed back, as above)
+          S.save = false; S.goal = true; M.owed[sideOf(k) === 'home' ? 0 : 1]++;
+          return;
+        }
         // the ball stops where he got his hands to it (on his side of the line)
         b.x = SEG.x; b.y = SEG.y;
         if ((gx - b.x) * dir < 0.3) b.x = gx - dir * 0.3;
@@ -364,7 +400,7 @@
     const w = M.world; const b = w.ball;
     if (M.sh.on) shotTick(M);
     if (M.fl.type === PASS && (M.n - M.kickN > PASS_LIFE || (M.n - M.kickN > 25 && Math.hypot(b.vx, b.vy) < 0.2))) {
-      M.fl.type = LOOSE; // nobody got to it: a loose ball, not a pass any more
+      M.fl.type = LOOSE; M.roll.fill(0); // nobody got to it: a loose ball, not a pass any more
     }
     if (b.owner < 0) {
       const r = Rules.outOfPlay(w);
@@ -377,21 +413,22 @@
   // Players within reach of a loose ball try to take it; several at once contest it.
   function pickup(M) {
     const w = M.world; const b = w.ball; const fl = M.fl; const rng = w.rng;
-    const lowH = b.h < M.pbh ? b.h : M.pbh; // lowest it was on this step
-    const air = lowH > AIR_TOUCH;
     const speed = Math.hypot(b.vx, b.vy);
+    let air = true; // won in the air: everyone who gets to it touches it above AIR_TOUCH
     CAND.length = 0;
     for (let p = 0; p < 22; p++) {
       if (!w.on[p]) continue;
       if (p === b.last && M.n - M.kickN < KICKER_OFF) continue;
       const gkBox = w.entry[p].slot.role === 'GK' && inOwnBox(w, p);
-      if (lowH > (gkBox ? GK_REACH_H : REACH_H)) continue;
-      // swept: the closest the ball came to him on its way this tick
+      // swept: the closest the ball came to him on its way this tick, and how high it was there
       if (segDist(M.pbx, M.pby, b.x, b.y, w.px[p], w.py[p]) > (gkBox ? GK_REACH : REACH)) continue;
+      const hc = M.pbh + (b.h - M.pbh) * SEG.t;
+      if (hc > (gkBox ? GK_REACH_H : REACH_H)) continue;
+      const pAir = hc > AIR_TOUCH;
       if (M.roll[p] === 2) continue; // already missed this ball
-      if (M.roll[p] === 1) { CAND.push(p); continue; }
+      if (M.roll[p] === 1) { if (!pAir) air = false; CAND.push(p); continue; }
       let pr = 1;
-      if (!air) {
+      if (!pAir) {
         if (fl.type === PASS && p !== fl.to) {
           if (sideOf(p) !== fl.side) {
             pr = gkBox ? 0.95 : clamp(0.55 + (eff(w.entry[p], 'def') - 70) / 100 - Math.max(0, speed - 8) * 0.04, 0.15, 0.9);
@@ -401,6 +438,7 @@
       // one try per ball and player: a man who missed it does not get another go next tick
       if (pr < 1 && rng() >= pr) { M.roll[p] = 2; continue; }
       M.roll[p] = 1;
+      if (!pAir) air = false;
       CAND.push(p);
     }
     if (!CAND.length) return;
@@ -586,41 +624,66 @@
     const l2 = sx * sx + sy * sy;
     let t = l2 > 1e-9 ? ((x - ax) * sx + (y - ay) * sy) / l2 : 1;
     if (t < 0) t = 0; else if (t > 1) t = 1;
-    SEG.x = ax + sx * t; SEG.y = ay + sy * t;
+    SEG.x = ax + sx * t; SEG.y = ay + sy * t; SEG.t = t;
     return Math.hypot(x - SEG.x, y - SEG.y);
   }
 
+  // The ball's path as World.stepBall flies, bounces (LAND_KEEP of its pace, BOUNCE of its drop
+  // each time) and rolls it. Set up once per ball state; predAt(t) then fills BP.
+  function predSetup(b) {
+    if (PR.kx === b.x && PR.ky === b.y && PR.kh === b.h && PR.kvx === b.vx && PR.kvy === b.vy && PR.kvh === b.vh) return;
+    PR.kx = b.x; PR.ky = b.y; PR.kh = b.h; PR.kvx = b.vx; PR.kvy = b.vy; PR.kvh = b.vh;
+    let s = Math.hypot(b.vx, b.vy);
+    PR.ux = s > 0 ? b.vx / s : 0; PR.uy = s > 0 ? b.vy / s : 0;
+    let t = 0; let x = b.x; let y = b.y; let h = b.h; let vh = b.vh;
+    let n = 0;
+    while ((h > 0 || vh > 0) && n < PRED_AIR) {
+      PT[n] = t; PX[n] = x; PY[n] = y; PS[n] = s; PH[n] = h; PV[n] = vh; n++;
+      const vl = Math.sqrt(vh * vh + 2 * G * h); // speed it comes down at
+      const T = (vh + vl) / G;
+      t += T; x += PR.ux * s * T; y += PR.uy * s * T;
+      h = 0;
+      if (vl > 1.5) { s *= World.LAND_KEEP; vh = vl * World.BOUNCE; } else vh = 0;
+    }
+    PR.n = n; PR.rt = t; PR.rx = x; PR.ry = y; PR.rs = s;
+    PR.stop = t + s / World.ROLL_DEC;
+    const roll = (s * s) / (2 * World.ROLL_DEC);
+    PR.ex = x + PR.ux * roll; PR.ey = y + PR.uy * roll;
+  }
+
+  function predAt(t) {
+    if (t >= PR.rt) {
+      const tr = t - PR.rt; const s = PR.rs;
+      const d = t < PR.stop ? s * tr - 0.5 * World.ROLL_DEC * tr * tr : (s * s) / (2 * World.ROLL_DEC);
+      BP.x = PR.rx + PR.ux * d; BP.y = PR.ry + PR.uy * d; BP.h = 0;
+      return;
+    }
+    let i = PR.n - 1;
+    while (i > 0 && t < PT[i]) i--;
+    const ta = t - PT[i];
+    BP.x = PX[i] + PR.ux * PS[i] * ta; BP.y = PY[i] + PR.uy * PS[i] * ta;
+    const h = PH[i] + PV[i] * ta - 0.5 * G * ta * ta;
+    BP.h = h > 0 ? h : 0;
+  }
+
   // Where p meets the moving ball (into IP); returns when. The first point he can be at `margin` s
-  // before the ball (0: the soonest he can touch it, within reach). Ball flight and roll as in
-  // World.stepBall (bounces ignored).
+  // before the ball (0: the soonest he can touch it, within reach). Ball as predSetup.
   function interceptPoint(w, p, margin) {
     const b = w.ball;
     const gk = w.entry[p].slot.role === 'GK';
     const reach = gk ? GK_REACH : REACH;
     const hmax = gk ? GK_REACH_H : REACH_H;
-    let tl = 0;
-    if (b.h > 0 || b.vh > 0) tl = (b.vh + Math.sqrt(b.vh * b.vh + 2 * G * b.h)) / G;
-    const sp0 = Math.hypot(b.vx, b.vy);
-    const ux = sp0 > 0 ? b.vx / sp0 : 0; const uy = sp0 > 0 ? b.vy / sp0 : 0;
-    const sp = tl > 0 ? sp0 * World.LAND_KEEP : sp0; // it rolls on slower after it lands
-    const stopT = sp / World.ROLL_DEC;
+    predSetup(b);
     const px = w.px[p]; const py = w.py[p];
     let lx = b.x; let ly = b.y; let lh = b.h; // previous sample
     for (let k = 0; k <= NS; k++) {
       const tb = k * 0.2;
-      let bx; let by; let bh = 0;
-      if (tb <= tl) {
-        bx = b.x + b.vx * tb; by = b.y + b.vy * tb;
-        bh = b.h + b.vh * tb - 0.5 * G * tb * tb;
-      } else {
-        const tr = tb - tl;
-        const s = tr < stopT ? sp * tr - 0.5 * World.ROLL_DEC * tr * tr : (sp * sp) / (2 * World.ROLL_DEC);
-        bx = b.x + b.vx * tl + ux * s; by = b.y + b.vy * tl + uy * s;
-      }
+      predAt(tb);
+      const bx = BP.x; const by = BP.y; const bh = BP.h;
       const plx = lx; const ply = ly; const plh = lh;
       lx = bx; ly = by; lh = bh;
       if (bh > hmax && k < NS) continue;
-      const last = k === NS || (tb > tl && tb >= stopT);
+      const last = k === NS || tb >= PR.stop;
       let tp;
       if (margin > 0) tp = moveTime(w, p, bx, by) + margin;
       else if (k > 0 && plh <= hmax) {
@@ -649,20 +712,18 @@
     return Infinity;
   }
 
-  function bestChaser(w, side) {
+  // The man of `side` who gets to the loose ball first (not one who already missed this pass).
+  function bestChaser(M, side) {
+    const w = M.world;
     const lo = firstOf(side);
     const b = w.ball;
-    // where the ball ends up (lands, then rolls out): a man far from that whole line cannot win
-    let tl = 0;
-    if (b.h > 0 || b.vh > 0) tl = (b.vh + Math.sqrt(b.vh * b.vh + 2 * G * b.h)) / G;
-    const sp0 = Math.hypot(b.vx, b.vy);
-    const sp = tl > 0 ? sp0 * World.LAND_KEEP : sp0;
-    const roll = (sp * sp) / (2 * World.ROLL_DEC);
-    const ex = b.x + b.vx * tl + (sp0 > 0 ? (b.vx / sp0) * roll : 0);
-    const ey = b.y + b.vy * tl + (sp0 > 0 ? (b.vy / sp0) * roll : 0);
+    // where the ball ends up (flight, bounces, roll): a man far from that whole line cannot win
+    predSetup(b);
+    const ex = PR.ex; const ey = PR.ey;
     let best = -1; let bt = Infinity;
     for (let p = lo; p < lo + 11; p++) {
       if (!w.on[p]) continue;
+      if (M.fl.type === PASS && M.roll[p] === 2) continue;
       // lower bound: straight there at top speed, no turning or speeding up
       const lb = REACT + Math.max(0, segDist(b.x, b.y, ex, ey, w.px[p], w.py[p]) - GK_REACH) / World.topSpeed(w, p);
       if (lb >= bt) continue;

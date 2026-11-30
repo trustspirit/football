@@ -71,6 +71,7 @@
       fl: { type: Play.NONE, from: -1, to: -1, side: 'home', kind: 'short' },
       sh: { on: false, shooter: -1, side: 'home', kind: 'shot', x: 0, aimY: 50, xg: 0, assist: null, gk: -1, n0: 0,
         goal: false, save: false, caught: false, woodwork: false, deflected: false, over: false, bar: false, reach: true, dive: false },
+      owed: new Int16Array(2), // goals the pitch added over the draw, owed back per keeper (home, away)
       roll: new Uint8Array(22), // this ball: 0 not tried yet, 1 gets a touch, 2 missed it
       pbx: W / 2, pby: H / 2, pbh: 0, // ball before this tick's step
       rcvP: -1, rcvX: 0, rcvY: 0, // the receiver's meeting point
