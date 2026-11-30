@@ -4,6 +4,7 @@
   const DEFAULTS = {
     stamina: false, // stamina + substitutions from a 5-player bench
     sound: true,    // whistle, ball and crowd sounds
+    engine2: false, // beta: the spatial match engine (js/engine.js) instead of the classic one
   };
   let opts = { ...DEFAULTS };
   try {

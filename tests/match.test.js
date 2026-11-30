@@ -433,3 +433,37 @@ test('engine 2: playback and its clock hold while the engine is behind', async (
   }
   assert.ok(held > 100, `frames where playback was held back by computation: ${held}`);
 });
+
+// ---------- Settings toggle and shipping ----------
+test('engine2 off uses the old engine, on uses engine 2', () => {
+  const off = createGame(11, { engine2: false });
+  off.Match.start(homeOf(0), awayOf(0));
+  assert.equal(off.Match.debug().engine, 'sim');
+  const on = createGame(11, { engine2: true });
+  on.Match.start(homeOf(0), awayOf(0));
+  assert.equal(on.Match.debug().engine, 'e2');
+});
+
+test('engine2 is off by default', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../js/options.js'), 'utf8');
+  assert.match(src, /engine2:\s*false/);
+});
+
+test('every script in index.html exists and is cached by the service worker', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  const shell = sw.slice(sw.indexOf('const SHELL'), sw.indexOf('];', sw.indexOf('const SHELL')));
+  const srcs = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(srcs.length > 10);
+  for (const s of srcs) {
+    assert.ok(fs.existsSync(path.join(root, s)), `${s} exists`);
+    assert.ok(shell.includes(`'${s}'`), `${s} is in sw.js SHELL`);
+  }
+  for (const f of fs.readdirSync(path.join(root, 'js'))) assert.ok(srcs.includes(`js/${f}`), `js/${f} is loaded by index.html`);
+});
+
+test('the settings list has the engine 2 switch', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  assert.match(html, /data-opt="engine2"/);
+});
