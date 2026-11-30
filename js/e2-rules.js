@@ -1,0 +1,169 @@
+// Engine 2 rules and duels: out of play, offside, ground/air contests, tackles and fouls, cards,
+// shot outcomes and xG. Randomness only through world.rng; nothing here keeps state.
+// Pitch meters: x 0..105, y 0..68, home attacks +x. Optional world.referee.strict (default 1) and
+// world.tac[side].press (default 'mid') are read when present.
+(function (root) {
+  const isNode = typeof module !== 'undefined' && module.exports;
+  const Sim = isNode ? require('./sim.js') : root.Sim;
+  const World = isNode ? require('./e2-world.js') : root.E2.World;
+
+  const W = 105;
+  const H = 68;
+  const POST_LO = 30.34;
+  const POST_HI = 37.66;
+  const BAR = 2.44;
+  const BALL_R = 0.11;
+  const OFFSIDE_TOL = 0.3;
+  const BOX_X = 16.5;
+  const BOX_Y0 = 13.84;
+  const BOX_Y1 = 54.16;
+  const clamp = Sim.clamp;
+  const eff = Sim.eff;
+  const sideOf = (p) => (p < 11 ? 'home' : 'away');
+  const other = (s) => (s === 'home' ? 'away' : 'home');
+  const strictOf = (w) => (w.referee && w.referee.strict != null ? w.referee.strict : 1);
+  const pressOf = (w, side) => (w.tac && w.tac[side] && w.tac[side].press) || 'mid';
+
+  // null while the ball is in play. side = team that restarts (for a goal: the scorer).
+  function outOfPlay(world) {
+    const b = world.ball;
+    const x = b.x; const y = b.y;
+    const lastSide = b.last >= 0 ? sideOf(b.last) : 'home';
+    if (y < -BALL_R || y > H + BALL_R) {
+      // the whole ball is over the touchline
+      return { type: 'throwin', side: other(lastSide), x: clamp(x, 0, W), y: y < 0 ? 0 : H, top: y < 34 };
+    }
+    if (x < -BALL_R || x > W + BALL_R) {
+      const right = x > W / 2;
+      const defender = right ? 'away' : 'home'; // whose goal line it is
+      if (y >= POST_LO + BALL_R && y <= POST_HI - BALL_R && b.h + BALL_R <= BAR) {
+        return { type: 'goal', side: right ? 'home' : 'away', x: right ? W : 0, y, top: y < 34 };
+      }
+      if (lastSide === defender) {
+        return { type: 'corner', side: other(defender), x: right ? W : 0, y: y < 34 ? 0 : H, top: y < 34 };
+      }
+      return { type: 'goalkick', side: defender, x: right ? W - 5.5 : 5.5, y: 34, top: y < 34 };
+    }
+    return null;
+  }
+
+  // Pitch x of the offside line for the side attacking: second-last opponent, ball or halfway line,
+  // whichever is furthest up the pitch.
+  function offsideLine(world, attSide) {
+    const { px, on, ball } = world;
+    const home = attSide === 'home';
+    const lo = home ? 11 : 0; // opponents' pids
+    let last = home ? -Infinity : Infinity;
+    let second = last;
+    for (let p = lo; p < lo + 11; p++) {
+      if (!on[p]) continue;
+      const x = px[p];
+      if (home ? x > last : x < last) { second = last; last = x; } else if (home ? x > second : x < second) second = x;
+    }
+    return home ? Math.max(second, ball.x, W / 2) : Math.min(second, ball.x, W / 2);
+  }
+
+  // At the moment of the pass: receiver beyond the line (by 0.3 m) in the opposition half.
+  function isOffside(world, passerPid, receiverPid, restart) {
+    if (restart || passerPid === receiverPid) return false;
+    const side = sideOf(passerPid);
+    const x = world.px[receiverPid];
+    const line = offsideLine(world, side);
+    if (side === 'home') return x > W / 2 && x > world.ball.x && x > line + OFFSIDE_TOL;
+    return x < W / 2 && x < world.ball.x && x < line - OFFSIDE_TOL;
+  }
+
+  // Who gets to the ball: ground = arrival time plus dribbling/defending, air = physique
+  // (keepers add a bonus inside their own box). Returns the winning pid, -1 for an empty list.
+  function contest(world, pids, kind) {
+    const b = world.ball;
+    const air = kind === 'air';
+    let best = -1; let bestS = -Infinity;
+    for (let i = 0; i < pids.length; i++) {
+      const p = pids[i];
+      const e = world.entry[p];
+      const dx = world.px[p] - b.x; const dy = world.py[p] - b.y;
+      let s;
+      if (air) {
+        s = eff(e, 'phy') * 0.3 - Math.sqrt(dx * dx + dy * dy) * 0.8 + (world.rng() - 0.5) * 8;
+        if (e.slot.role === 'GK') {
+          const x = sideOf(p) === 'home' ? world.px[p] : W - world.px[p];
+          if (x < BOX_X && world.py[p] > BOX_Y0 && world.py[p] < BOX_Y1) s += 6;
+        }
+      } else {
+        const t = Math.sqrt(dx * dx + dy * dy) / Math.max(1, World.topSpeed(world, p));
+        s = (eff(e, 'dri') + eff(e, 'def')) * 0.125 - t * 8 + (world.rng() - 0.5) * 6;
+      }
+      if (s > bestS) { bestS = s; best = p; }
+    }
+    return best;
+  }
+
+  // The defender goes for the ball at the attacker's feet.
+  function tackle(world, defPid, attPid) {
+    const d = world.entry[defPid]; const a = world.entry[attPid];
+    const def = eff(d, 'def');
+    const pWin = clamp(0.48 + (def - eff(a, 'dri')) / 90 + (eff(d, 'pac') - eff(a, 'pac')) / 250, 0.15, 0.85);
+    // approach angle: from behind (dot < 0 against the attacker's facing) is most dangerous
+    const rx = world.px[defPid] - world.px[attPid];
+    const ry = world.py[defPid] - world.py[attPid];
+    const rl = Math.sqrt(rx * rx + ry * ry) || 1;
+    const dot = (rx * world.fx[attPid] + ry * world.fy[attPid]) / rl; // 1 in front .. -1 behind
+    const angle = dot < -0.3 ? 2 : dot < 0.5 ? 1.2 : 0.65;
+    const press = Sim.PRESS[pressOf(world, sideOf(defPid))].foul;
+    const pFoul = clamp(0.1 * angle * press * (0.85 + 0.15 * strictOf(world)) * (1.25 - def / 200), 0, 0.5);
+    const foul = world.rng() < pFoul;
+    const won = !foul && world.rng() < pWin;
+    return { won, foul };
+  }
+
+  // x = pitch x of the foul; booked = fouler already has a yellow.
+  function card(world, foulerPid, x, booked) {
+    const strict = strictOf(world);
+    const fouledHome = sideOf(foulerPid) === 'away';
+    const depth = fouledHome ? x : W - x;
+    const yellowP = (0.15 + (depth >= 0.7 * W ? 0.05 : 0)) * strict * (booked ? 0.3 : 1);
+    const redP = 0.003 * strict;
+    const r = world.rng();
+    if (r < redP) return 'red';
+    if (r < redP + yellowP) return booked ? 'second-yellow' : 'yellow';
+    return null;
+  }
+
+  // Chance of a shot becoming a goal from (x, y) with the given number of blockers in the way.
+  // Logistic on the angle the posts span and the distance, to the nearer goal.
+  function xg(x, y, blockers) {
+    const gx = x > W / 2 ? W : 0;
+    const dx = Math.abs(gx - x);
+    const l = POST_LO - y; const r = POST_HI - y;
+    const dist = Math.sqrt(dx * dx + (y - 34) * (y - 34));
+    const theta = Math.abs(Math.atan2(dx * (r - l), dx * dx + l * r));
+    const z = -2.876 + 2.233 * theta - 0.05 * dist;
+    return (1 / (1 + Math.exp(-z))) * Math.pow(0.85, blockers || 0);
+  }
+
+  // shot: x, y = where it was struck, speed in m/s, placement 0 (central, weak) .. 1 (into the corner).
+  function shotOutcome(world, shooterPid, gkPid, shot) {
+    const rng = world.rng;
+    const sho = eff(world.entry[shooterPid], 'sho');
+    const gk = gkPid >= 0 ? eff(world.entry[gkPid], 'def') : 20;
+    const q = xg(shot.x, shot.y, 0);
+    const gx = shot.x > W / 2 ? W : 0;
+    const dist = Math.sqrt((gx - shot.x) * (gx - shot.x) + (shot.y - 34) * (shot.y - 34));
+    const out = { onTarget: false, goal: false, save: false, caught: false, woodwork: false, deflected: false };
+    if (rng() < 0.06) { out.deflected = true; return out; }
+    const pOn = clamp(0.62 - 0.012 * (dist - 11) + (sho - 70) / 150 - shot.placement * 0.08, 0.2, 0.85);
+    if (rng() >= pOn) { out.woodwork = rng() < 0.07; return out; }
+    out.onTarget = true;
+    if (rng() < 0.03) { out.woodwork = true; return out; }
+    const pGoal = clamp(q * 2.4 + (sho - gk) / 200 + (shot.placement - 0.5) * 0.12 + (shot.speed - 24) / 400, 0.03, 0.9);
+    if (rng() < pGoal) { out.goal = true; return out; }
+    const pCatch = clamp(0.6 - 0.4 * shot.placement - (shot.speed - 20) / 60 + (gk - 70) / 200, 0.1, 0.85);
+    if (rng() < pCatch) out.caught = true; else out.save = true;
+    return out;
+  }
+
+  const api = { outOfPlay, offsideLine, isOffside, contest, tackle, card, xg, shotOutcome };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else { root.E2 = root.E2 || {}; root.E2.Rules = api; }
+})(typeof window !== 'undefined' ? window : globalThis);
