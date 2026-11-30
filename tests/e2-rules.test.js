@@ -131,7 +131,7 @@ test('a stronger player wins more headers', () => {
   setBall(w, 50, 34, 2, -1);
   let a = 0;
   for (let i = 0; i < 2000; i++) if (Rules.contest(w, [3, 12], 'air') === 3) a++;
-  assert.ok(a / 2000 > 0.65, `${a / 2000}`);
+  assert.ok(a / 2000 > 0.65 && a / 2000 < 0.9, `${a / 2000}`);
   assert.equal(Rules.contest(w, [], 'air'), -1);
 });
 
@@ -173,4 +173,47 @@ test('better finishers score more, better keepers save more', () => {
   const base = run(80, 75);
   assert.ok(base.g > 0.05 && base.g < 0.35, `goal rate ${base.g}`);
   assert.ok(base.on > base.g);
+});
+
+test('with no last touch restarts are neutral', () => {
+  const w = mk();
+  setBall(w, 20, -1, 0, -1);
+  assert.equal(Rules.outOfPlay(w).side, 'home');
+  setBall(w, 80, 70, 0, -1);
+  assert.equal(Rules.outOfPlay(w).side, 'away');
+  setBall(w, 105.5, 10, 0, -1);
+  const k = Rules.outOfPlay(w);
+  assert.deepEqual([k.type, k.side], ['goalkick', 'away']);
+});
+
+test('woodwork is never on target, and shot defaults and unknown press are tolerated', () => {
+  const w = mk({ seed: 4 });
+  w.tac = { away: { press: 'bogus' } };
+  World.place(w, 9, 50, 34); World.place(w, 12, 52, 34);
+  assert.equal(typeof Rules.tackle(w, 12, 9).foul, 'boolean');
+  let wood = 0;
+  for (let i = 0; i < 4000; i++) {
+    const o = Rules.shotOutcome(w, 9, 11, { x: 90, y: 34 });
+    if (o.woodwork) { wood++; assert.ok(!o.onTarget && !o.goal && !o.save && !o.caught); }
+  }
+  assert.ok(wood > 0);
+});
+
+test('offsideLine ignores sent-off players and is never behind halfway or the ball', () => {
+  const w = mk();
+  for (let p = 11; p < 22; p++) World.place(w, p, 30, 10 + (p - 11) * 4);
+  World.place(w, 11, 100, 34); World.place(w, 12, 80, 20);
+  setBall(w, 60, 34, 0, 9);
+  assert.equal(Rules.offsideLine(w, 'home'), 80);
+  w.on[12] = 0;
+  assert.equal(Rules.offsideLine(w, 'home'), 60);
+  World.place(w, 13, 85, 20);
+  assert.equal(Rules.offsideLine(w, 'home'), 85); // 100 and 85 on: second-last is 85
+  w.on[13] = 0;
+  assert.equal(Rules.offsideLine(w, 'home'), 60); // keeper alone on; 30 is second-last
+  setBall(w, 40, 34, 0, 9);
+  assert.equal(Rules.offsideLine(w, 'home'), 52.5);
+  for (let p = 0; p < 11; p++) World.place(w, p, 70, 10 + p * 4);
+  setBall(w, 90, 34, 0, 16);
+  assert.equal(Rules.offsideLine(w, 'away'), 52.5);
 });

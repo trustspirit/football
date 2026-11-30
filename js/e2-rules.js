@@ -22,16 +22,22 @@
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const other = (s) => (s === 'home' ? 'away' : 'home');
   const strictOf = (w) => (w.referee && w.referee.strict != null ? w.referee.strict : 1);
-  const pressOf = (w, side) => (w.tac && w.tac[side] && w.tac[side].press) || 'mid';
+  const pressOf = (w, side) => {
+    const k = w.tac && w.tac[side] && w.tac[side].press;
+    return k && Sim.PRESS[k] ? k : 'mid';
+  };
+  const TACKLE = { won: false, foul: false }; // reused by tackle(): read it immediately
 
   // null while the ball is in play. side = team that restarts (for a goal: the scorer).
+  // With no last touch (ball.last = -1) the restart is neutral: a throw-in goes to the side defending
+  // the half the ball left from (x < 52.5: home), byline exits are goal kicks for the defending side.
   function outOfPlay(world) {
     const b = world.ball;
     const x = b.x; const y = b.y;
-    const lastSide = b.last >= 0 ? sideOf(b.last) : 'home';
+    const lastSide = b.last >= 0 ? sideOf(b.last) : null;
     if (y < -BALL_R || y > H + BALL_R) {
       // the whole ball is over the touchline
-      return { type: 'throwin', side: other(lastSide), x: clamp(x, 0, W), y: y < 0 ? 0 : H, top: y < 34 };
+      return { type: 'throwin', side: lastSide ? other(lastSide) : (x < W / 2 ? 'home' : 'away'), x: clamp(x, 0, W), y: y < 0 ? 0 : H, top: y < 34 };
     }
     if (x < -BALL_R || x > W + BALL_R) {
       const right = x > W / 2;
@@ -85,7 +91,7 @@
       const dx = world.px[p] - b.x; const dy = world.py[p] - b.y;
       let s;
       if (air) {
-        s = eff(e, 'phy') * 0.3 - Math.sqrt(dx * dx + dy * dy) * 0.8 + (world.rng() - 0.5) * 8;
+        s = eff(e, 'phy') * 0.3 - Math.sqrt(dx * dx + dy * dy) * 0.8 + (world.rng() - 0.5) * 26.7;
         if (e.slot.role === 'GK') {
           const x = sideOf(p) === 'home' ? world.px[p] : W - world.px[p];
           if (x < BOX_X && world.py[p] > BOX_Y0 && world.py[p] < BOX_Y1) s += 6;
@@ -99,7 +105,7 @@
     return best;
   }
 
-  // The defender goes for the ball at the attacker's feet.
+  // The defender goes for the ball at the attacker's feet. Returns a shared object: read it immediately.
   function tackle(world, defPid, attPid) {
     const d = world.entry[defPid]; const a = world.entry[attPid];
     const def = eff(d, 'def');
@@ -114,7 +120,8 @@
     const pFoul = clamp(0.1 * angle * press * (0.85 + 0.15 * strictOf(world)) * (1.25 - def / 200), 0, 0.5);
     const foul = world.rng() < pFoul;
     const won = !foul && world.rng() < pWin;
-    return { won, foul };
+    TACKLE.won = won; TACKLE.foul = foul;
+    return TACKLE;
   }
 
   // x = pitch x of the foul; booked = fouler already has a yellow.
@@ -145,6 +152,8 @@
   // shot: x, y = where it was struck, speed in m/s, placement 0 (central, weak) .. 1 (into the corner).
   function shotOutcome(world, shooterPid, gkPid, shot) {
     const rng = world.rng;
+    const placement = shot.placement == null ? 0.5 : shot.placement;
+    const speed = shot.speed == null ? 25 : shot.speed;
     const sho = eff(world.entry[shooterPid], 'sho');
     const gk = gkPid >= 0 ? eff(world.entry[gkPid], 'def') : 20;
     const q = xg(shot.x, shot.y, 0);
@@ -152,13 +161,13 @@
     const dist = Math.sqrt((gx - shot.x) * (gx - shot.x) + (shot.y - 34) * (shot.y - 34));
     const out = { onTarget: false, goal: false, save: false, caught: false, woodwork: false, deflected: false };
     if (rng() < 0.06) { out.deflected = true; return out; }
-    const pOn = clamp(0.62 - 0.012 * (dist - 11) + (sho - 70) / 150 - shot.placement * 0.08, 0.2, 0.85);
+    const pOn = clamp(0.62 - 0.012 * (dist - 11) + (sho - 70) / 150 - placement * 0.08, 0.2, 0.85);
     if (rng() >= pOn) { out.woodwork = rng() < 0.07; return out; }
+    if (rng() < 0.03) { out.woodwork = true; return out; } // post or bar: not on target
     out.onTarget = true;
-    if (rng() < 0.03) { out.woodwork = true; return out; }
-    const pGoal = clamp(q * 2.4 + (sho - gk) / 200 + (shot.placement - 0.5) * 0.12 + (shot.speed - 24) / 400, 0.03, 0.9);
+    const pGoal = clamp(q * 2.4 + (sho - gk) / 200 + (placement - 0.5) * 0.12 + (speed - 24) / 400, 0.03, 0.9);
     if (rng() < pGoal) { out.goal = true; return out; }
-    const pCatch = clamp(0.6 - 0.4 * shot.placement - (shot.speed - 20) / 60 + (gk - 70) / 200, 0.1, 0.85);
+    const pCatch = clamp(0.6 - 0.4 * placement - (speed - 20) / 60 + (gk - 70) / 200, 0.1, 0.85);
     if (rng() < pCatch) out.caught = true; else out.save = true;
     return out;
   }
