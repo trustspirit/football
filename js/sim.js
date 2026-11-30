@@ -567,11 +567,15 @@
         events.push({ type: 'pass', kind: 'short', fk: true, side, from: taker, to: mate.i, minute: Math.floor(minute) });
         lastPasser = taker;
         holder = mate.i;
+        // he is where the free kick was, not at his usual place in the formation
+        carry = { key: side + mate.i, adv: sp.x - T[side].lineup[mate.i].slot.x, n: 2 };
         // struck first time from the edge of the box (the wall has to break before it can close him down)
         if (sp.inRange && rng() < 0.7) shoot(sp.x >= 72 ? 'shot' : 'long', mate.i, true, sp.x);
         return;
       }
-      // otherwise: taken short, play continues from the taker
+      // otherwise: taken short, play continues from the taker - from where the foul was,
+      // not from his usual place in the formation (the specialist may be a forward taking it in his own half)
+      carry = { key: side + taker, adv: sp.x - T[side].lineup[taker].slot.x, n: 2 };
     }
 
     // ---------- stamina & substitutions (option) ----------

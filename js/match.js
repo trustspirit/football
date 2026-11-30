@@ -146,7 +146,7 @@
     o.jog = o.sprint * 0.62;
     o.phy = player.phy ?? 70;
     // with the ball at his feet nobody runs flat out: a good dribbler keeps more of his pace
-    o.ballSpd = o.sprint * clamp(0.78 + ((player.dri ?? 70) - 70) / 250, 0.74, 0.9);
+    o.ballSpd = o.sprint * clamp(0.68 + ((player.dri ?? 70) - 70) / 250, 0.64, 0.8);
   }
   // Stamina option: legs get heavier with minutes played (up to -14 %, less for strong players).
   function tiredness(o) {
@@ -230,7 +230,7 @@
         o.acc = o.ov.acc || 14;
       }
       // ...and he picks it up over a few strides, not in one
-      if (ball.mode === 'held' && ball.holder === o.key) { o.max = Math.min(o.max, o.ballSpd); o.acc = Math.min(o.acc, 8); }
+      if (ball.mode === 'held' && ball.holder === o.key) { o.max = Math.min(o.max, o.ballSpd); o.acc = Math.min(o.acc, 6); }
       if (!o.off) o.max *= tiredness(o);
     });
   }
@@ -307,10 +307,11 @@
       const o = agents[ball.holder];
       const sp = Math.hypot(o.v.x, o.v.y);
       const hd = sp > 0.8 ? { x: o.v.x / sp, y: o.v.y / sp } : { x: dirOf(o.side), y: 0 };
-      ball.touch += sp * dt * 0.9;
-      const lead = 0.55 + (sp > 0.8 ? 0.9 * Math.abs(Math.sin(ball.touch)) : 0);
+      // small touches ahead of him: the ball stays within a stride, it does not shoot out and back
+      ball.touch += sp * dt * 0.6;
+      const lead = 0.6 + (sp > 0.8 ? 0.4 * Math.abs(Math.sin(ball.touch)) : 0);
       const want = { x: o.p.x + hd.x * lead, y: o.p.y + hd.y * lead + 0.4 };
-      const k = 1 - Math.exp(-dt * 12);
+      const k = 1 - Math.exp(-dt * 9);
       ball.p = lerpP(ball.p, want, k);
       ball.h += (0 - ball.h) * k;
     } else if (ball.mode === 'hover' && ball.holder) {
@@ -861,8 +862,25 @@
     // a ball into the box is only delivered once the runner can get on the end of it
     // (a little longer if it is to be headed: nobody heads a cross from 30 m out)
     if (setPiece || flank) await waitForRun(r, A, prof, header ? 3.4 : 2.4);
+    // a pass into a shooting chance: the receiver runs into the area he will shoot from (staying
+    // onside until the ball is played) and the ball is played into his path, so he does not have to carry it there
+    const intoRun = ev.nextShot && !setPiece && !flank && ev.kind !== 'throw' && !ev.fk && !skipping;
+    if (intoRun) {
+      const spot = shotSpot(r, S, ev.nextShot);
+      if (dist(r.p, spot) > 4) {
+        const dir = dirOf(S);
+        const onside = () => (spot.x * dir > offsideLine(S) - 1 ? { x: (offsideLine(S) - 1) * dir, y: spot.y } : spot);
+        for (let t = 0; t < 2 && !skipping; t += 0.15) {
+          r.ov = { t: onside(), spd: 'sprint' };
+          if (dist(r.p, spot) <= r.sprint * 0.7 * flightTime(dist(ball.p, spot), prof) + 1 || dist(r.p, onside()) < 1.5) break;
+          await simWait(0.15);
+        }
+        A = spot;
+        r.ov = { t: A, spd: 'sprint' };
+      }
+    }
     // a pass along the ground looks for a clear line first
-    if (!setPiece && !flank && !prof.air && ev.kind !== 'throw' && !ev.fk) {
+    if (!intoRun && !setPiece && !flank && !prof.air && ev.kind !== 'throw' && !ev.fk) {
       A = await openLane(agents[fromK], r, A, S, prof);
       r.ov = { t: A, spd: 'sprint' };
     }
@@ -977,22 +995,31 @@
   // Engine depth (0..100, x >= 70 = in the box) -> distance up the pitch, as a fraction of W.
   // Outside the box: x 54..58 are long-range efforts (~27-30 m out), 58..70 the edge of the box (27 -> 18 m).
   const shotDepth = (x) => (x >= 70 ? Math.min(0.95, 0.83 + (x - 70) * 0.006) : 0.68 + (x - 50) * 0.0075);
-  // Carries the ball up to where the engine took the shot from, if the shooter is short of it.
+  // Where the shot is taken from: the engine's depth, never further from goal than he already is,
+  // and inside from a hopeless angle near the byline or out wide.
+  function shotSpot(c, S, ev) {
+    const own = S === 'home' ? c.p.x : W - c.p.x;
+    const fx = Math.min(Math.max(shotDepth(ev.x) * W, own), 0.93 * W);
+    const wide = ev.x >= 70 ? 13 : ev.kind === 'long' ? 11 : 18;
+    return inPitch({ x: S === 'home' ? fx : W - fx, y: clamp(c.p.y, H / 2 - wide, H / 2 + wide) }, 3);
+  }
+  // Carries the ball up to where the engine took the shot from, if the shooter is short of it
+  // (usually he is not: he made his run into that area before the pass, see doPass).
   async function toShotSpot(k, S, ev) {
     if (ev.x == null || skipping) return;
     const c = agents[k];
     await collect(k);
-    // never backs away from goal to shoot (keeps his depth if he is already beyond the spot),
-    // and comes inside from a hopeless angle near the byline or out wide
-    const own = S === 'home' ? c.p.x : W - c.p.x;
-    const fx = Math.min(Math.max(shotDepth(ev.x) * W, own), 0.93 * W);
-    const wide = ev.x >= 70 ? 13 : ev.kind === 'long' ? 11 : 18;
-    const want = inPitch({ x: S === 'home' ? fx : W - fx, y: clamp(c.p.y, H / 2 - wide, H / 2 + wide) }, 3);
+    const want = shotSpot(c, S, ev);
     if (dist(c.p, want) < 2) return;
     c.ov = { t: want, spd: 'sprint' };
-    // a second ball is hit at once; otherwise he drives forward until he is in range
+    // a second ball is hit at once; otherwise a few touches into range. Only from out of range
+    // (after a take-on or a break, where nobody passed him into the area) is it a longer run with the ball.
+    const goal = { x: goalLineX(S), y: H / 2 };
     const maxSec = ev.rebound ? 1.5 : 4.5;
-    for (let t = 0; t < maxSec && dist(c.p, want) > 2 && !skipping; t += 0.15) await simWait(0.15);
+    for (let t = 0; t < maxSec && dist(c.p, want) > 2 && !skipping; t += 0.15) {
+      if (t >= 2.2 && dist(c.p, goal) <= 28) break;
+      await simWait(0.15);
+    }
     c.ov = null;
   }
 
@@ -1488,7 +1515,13 @@
         await collect(key(ev.side, ev.holder), 3);
         return simWait(0.9);
       case 'pass':
-        return doPass({ ...ev, nextHeader: next && next.kind === 'header' && next.side === ev.side });
+        return doPass({
+          ...ev,
+          nextHeader: next && next.kind === 'header' && next.side === ev.side,
+          // the receiver shoots next (not a rebound): he makes his run into the shooting area for the pass
+          nextShot: next && ['goal', 'save', 'miss', 'nogoal'].includes(next.type) && next.side === ev.side && next.from === ev.to
+            && (next.kind === 'shot' || next.kind === 'long') && !next.rebound && next.x != null ? next : null,
+        });
       case 'intercept':
         return doIntercept(ev, next);
       case 'foul':
