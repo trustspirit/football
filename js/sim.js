@@ -30,9 +30,9 @@
   };
   const SHOT_MOD = {
     shot: { on: 0.06, goal: 0.06 },
-    long: { on: -0.1, goal: -0.12 },
-    header: { on: 0.04, goal: 0.09 },
-    freekick: { on: -0.12, goal: -0.1 },
+    long: { on: -0.1, goal: -0.05 },
+    header: { on: 0.04, goal: 0.05 },
+    freekick: { on: -0.12, goal: 0 },
   };
   const MENTALITY = {
     defensive: { shoot: 0.85, forward: 0.85, defLine: 3 },
@@ -222,6 +222,7 @@
     let wingRun = false;      // just went down the line on the flank: look to cross
     let inBehind = false;     // the chance came from a run in behind: an offside flag may follow
     let rebound = false;      // the next shot is a second ball (parry / woodwork)
+    let fresh = false;        // play has just restarted (kick-off, goal kick, keeper's ball)
 
     // Game state: late on, a team behind throws men forward and a team ahead sits on its lead.
     const gameState = (s) => {
@@ -281,13 +282,18 @@
       if (role === 'FWD') p += PRESS[tac.press].fwdLine;
       return p;
     };
+    // How often the keeper comes off his line to claim a high ball: a commanding (strong) keeper more often.
+    const claimP = (s) => {
+      const g = T[s].lineup[gkOf(s)];
+      return g.player.pos === 'GK' ? clamp(0.3 + (eff(g, 'phy') - 80) / 100, 0.12, 0.5) : 0.1;
+    };
     const hasFullbacks = (s) => active(s).some((o) => o.e.slot.role === 'DEF' && (o.e.slot.y <= 25 || o.e.slot.y >= 75));
     const menDown = (s) => T[s].off.size;
 
     const restart = (s, idx, type) => {
       carry = { key: null, adv: 0, n: 0 };
       side = s; holder = idx; lastPasser = null; fromCross = false; counterLeft = 0; space = 0; chance = false; wingRun = false;
-      inBehind = false; rebound = false;
+      inBehind = false; rebound = false; fresh = true;
       // the kick-off is taken on the halfway line, not from the forward's usual spot
       if (type === 'kickoff') carry = { key: s + idx, adv: 50 - T[s].lineup[idx].slot.x, n: 2 };
       events.push({ type, side, holder, minute: Math.floor(minute) });
@@ -304,7 +310,8 @@
 
     // ---------- shots ----------
     // x: depth the shot is taken from (team frame), recorded on the event.
-    function shoot(kind, idx, edge = false, x = null) {
+    // clear: a one-on-one (through on goal, beat the last man, arriving unmarked) — easier to finish
+    function shoot(kind, idx, edge = false, x = null, clear = false) {
       const team = T[side];
       const oppSide = other(side);
       const sh = team.lineup[idx];
@@ -316,10 +323,11 @@
       // shooting skill drives every kind of shot; power (fk) and heading (phy) mix in
       const sho = eff(sh, 'sho');
       let a = 0.75 * sho + 0.25 * eff(sh, 'att');
-      if (kind === 'long') a = 0.6 * sho + 0.4 * sh.player.fk;
-      if (kind === 'header') a = 0.4 * sho + 0.6 * sh.player.phy;
-      if (kind === 'freekick') a = 0.15 * sho + 0.85 * sh.player.fk; // free-kick specialists
-      if (kind === 'penalty') a = 0.6 * sho + 0.4 * sh.player.fk;
+      // (pace, strength and kicking go through eff() too: tired legs and form on the day count for them)
+      if (kind === 'long') a = 0.6 * sho + 0.4 * eff(sh, 'fk');
+      if (kind === 'header') a = 0.5 * sho + 0.5 * eff(sh, 'phy');
+      if (kind === 'freekick') a = 0.15 * sho + 0.85 * eff(sh, 'fk'); // free-kick specialists
+      if (kind === 'penalty') a = 0.6 * sho + 0.4 * eff(sh, 'fk');
 
       let onTarget;
       let pGoal;
@@ -330,8 +338,11 @@
       } else {
         const mod = SHOT_MOD[kind];
         const range = edge ? 0.03 : 0;
-        onTarget = clamp(0.17 + (a - 70) / 90 + mod.on - range, 0.1, 0.6);
-        pGoal = clamp(0.2 + (a - gk) / 110 + mod.goal - range + menDown(oppSide) * 0.03, 0.04, 0.5);
+        // a one-on-one is easier to finish, the more so for a quick, close-control forward who has left his marker behind
+        const open = clear && kind === 'shot' ? 1 : 0;
+        const away = open * clamp((0.5 * eff(sh, 'pac') + 0.5 * eff(sh, 'dri') - 75) / 200, -0.04, 0.1);
+        onTarget = clamp(0.17 + (a - 70) / 90 + mod.on - range + open * 0.04, 0.1, 0.65);
+        pGoal = clamp(0.18 + (a - gk) / 110 + mod.goal - range + menDown(oppSide) * 0.03 + open * 0.04 + away, 0.04, 0.55);
       }
       const spot = x ?? (kind === 'penalty' ? 89 : kind === 'header' ? 90 : 70);
       const xg = Math.round(clamp(onTarget * pGoal, 0.01, 0.95) * 100) / 100;
@@ -433,7 +444,7 @@
 
       // forwards' slots sit at x ~70-76: treat fouls there as in/around the box
       const inBox = t.x >= 68 && Math.abs(t.y - 50) < 30;
-      if (inBox && rng() < 0.12) setPiece = { type: 'penalty', side };
+      if (inBox && rng() < 0.07) setPiece = { type: 'penalty', side };
       else {
         const x = inBox ? 68 : t.x;
         const central = Math.abs(t.y - 50) < 28;
@@ -449,8 +460,8 @@
       const targets = active(side).filter((o) => o.i !== takerIdx && o.e.slot.role !== 'GK');
       const tgt = pickWeighted(rng, targets, (o) => Math.pow(o.e.player.phy / 70, 3) * (o.e.slot.role === 'FWD' ? 1.4 : 1));
       const marker = bestBy(oppSide, (e) => e.player.phy, (e) => e.slot.role !== 'GK');
-      const markerPhy = T[oppSide].lineup[marker].player.phy;
-      const p = clamp(0.45 + (taker.fk - 75) / 150 + (tgt.e.player.phy - markerPhy) / 120 + PASS_MOD[kind], 0.2, 0.75);
+      const markerPhy = eff(T[oppSide].lineup[marker], 'phy');
+      const p = clamp(0.45 + (eff(T[side].lineup[takerIdx], 'fk') - 75) / 150 + (eff(tgt.e, 'phy') - markerPhy) / 120 + PASS_MOD[kind], 0.2, 0.75);
       stats[side].passes++;
       minute += 0.3;
       if (rng() < p) {
@@ -460,7 +471,7 @@
         holder = tgt.i;
         fromCross = true;
       } else {
-        const keeperClaims = rng() < 0.3;
+        const keeperClaims = rng() < claimP(oppSide);
         const by = keeperClaims ? gkOf(oppSide) : marker;
         events.push({ type: 'intercept', kind, side, from: takerIdx, to: tgt.i, by, minute: Math.floor(minute) });
         if (!keeperClaims && rng() < 0.2) { setPiece = { type: 'corner', side }; return; }
@@ -475,7 +486,7 @@
       const st = stats[side];
       if (sp.type === 'penalty') {
         st.penalties++;
-        const taker = bestBy(side, (e) => 0.6 * e.player.att + 0.4 * e.player.fk, (e) => e.slot.role !== 'GK');
+        const taker = bestBy(side, (e) => 0.6 * eff(e, 'sho') + 0.4 * eff(e, 'fk'), (e) => e.slot.role !== 'GK');
         events.push({ type: 'penalty', side, holder: taker, minute: Math.floor(minute) });
         holder = taker;
         shoot('penalty', taker);
@@ -611,26 +622,38 @@
       // pull the trigger more readily (poor ones look for a pass instead).
       let shotKind = null;
       let edge = false; // shot from the edge of the box (attacking midfielders)
+      let stepUp = false; // a midfielder moving forward to shoot from distance
+      const wasFresh = fresh; // first touch after a restart (kick-off, goal kick...): nobody shoots from there
+      fresh = false;
       const shooter = clamp((eff(h, 'sho') - 55) / 30, 0.3, 1.45); // sho 85 -> 1
-      const longRange = clamp((0.6 * eff(h, 'sho') + 0.4 * h.player.fk - 68) / 18, 0.15, 1.4);
+      const longRange = clamp((0.6 * eff(h, 'sho') + 0.4 * eff(h, 'fk') - 68) / 18, 0.15, 1.4);
       const onGoal = chance && !isGK && depth >= 60;
       chance = false;
       if (fromCross) {
         // met in the air: strong players head it, good finishers may volley or control and shoot
         const r = rng();
-        const pHead = clamp(0.32 + (h.player.phy - 70) / 70, 0.18, 0.62);
+        const pHead = clamp(0.32 + (eff(h, 'phy') - 70) / 70, 0.18, 0.62);
         if (r < pHead) shotKind = 'header';
         else if (r < pHead + 0.22 * shooter) shotKind = 'shot';
       }
       else if (onGoal) { if (rng() < clamp(0.6 * men.shoot * shooter, 0.35, 0.85)) shotKind = 'shot'; }
       else if (depth >= 70) { if (rng() < 0.15 * men.shoot * shooter) shotKind = 'shot'; }
-      else if (depth >= 58 && h.slot.role !== 'DEF') { if (rng() < 0.08 * men.shoot * shooter) { shotKind = 'shot'; edge = true; } }
-      else if (depth >= 54 && (h.slot.role === 'MID' || h.slot.role === 'FWD')) {
-        if (rng() < 0.04 * men.shoot * longRange) shotKind = 'long';
+      else if (depth >= 58 && h.slot.role !== 'DEF') {
+        if (rng() < 0.08 * men.shoot * shooter) { shotKind = 'shot'; edge = true; }
+        // nothing on: a player who can hit them has a go from distance
+        else if (depth < 66 && rng() < 0.03 * men.shoot * longRange) shotKind = 'long';
+      }
+      else if (depth >= 52 && (h.slot.role === 'MID' || h.slot.role === 'FWD')) {
+        if (rng() < 0.045 * men.shoot * longRange) shotKind = 'long';
+      }
+      // a central midfielder on the ball in the opposition half steps up and lets fly now and then
+      // (midfield slots sit at depth 40-46, so without this only a No. 10 ever shot from range)
+      else if (depth >= 40 && h.slot.role === 'MID' && !wasFresh) {
+        if (rng() < 0.02 * men.shoot * longRange) { shotKind = 'long'; stepUp = true; }
       }
       const crossShot = fromCross;
       fromCross = false;
-      if (shotKind) { shoot(shotKind, holder, edge, shotKind === 'header' || crossShot ? 88 : depth); continue; }
+      if (shotKind) { shoot(shotKind, holder, edge, shotKind === 'header' || crossShot ? 88 : stepUp ? Math.max(depth, 54) : depth, onGoal && !crossShot); continue; }
 
       // --- Wing play: a wide player runs down the line to get to the byline ------
       const onFlank = Math.abs(h.slot.y - 50) >= 30; // real wide players (wingers, full-backs, wide mids)
@@ -701,11 +724,11 @@
           ? Math.pow(o.e.player.phy / 70, 3) * (o.e.slot.role === 'FWD' ? 1.5 : 0.8)
           : (o.e.slot.role === 'MID' ? 1.4 : 1) * Math.pow(eff(o.e, 'sho') / 75, 2)));
         const markerIdx = nearestOpponent(oppSide, 76, tgt.e.slot.y, (e) => e.slot.role !== 'GK');
-        const marker = T[oppSide].lineup[markerIdx].player;
-        const deliverer = 0.5 * eff(h, 'pas') + 0.5 * h.player.fk;
+        const marker = T[oppSide].lineup[markerIdx];
+        const deliverer = 0.5 * eff(h, 'pas') + 0.5 * eff(h, 'fk');
         let p = 0.6 + (deliverer - pressure(oppSide, 75)) / 140 + PASS_MOD[kind] + (wasWingRun ? 0.1 : 0);
-        p += kind === 'cross' ? (tgt.e.player.phy - marker.phy) / 120 + (sty.aerial || 0) + (hasFullbacks(oppSide) ? 0 : 0.08)
-          : (eff(tgt.e, 'pac') - marker.pac) / 200;
+        p += kind === 'cross' ? (eff(tgt.e, 'phy') - eff(marker, 'phy')) / 120 + (sty.aerial || 0) + (hasFullbacks(oppSide) ? 0 : 0.08)
+          : (eff(tgt.e, 'pac') - eff(marker, 'pac')) / 200;
         stats[side].passes++;
         minute += 0.35 + rng() * 0.2;
         if (rng() < clamp(p, 0.3, 0.85)) {
@@ -716,7 +739,7 @@
           if (kind === 'cross') { carry = { key: null, adv: 0, n: 0 }; fromCross = true; }
           else { carry = { key: side + tgt.i, adv: Math.max(0, 74 - tgt.e.slot.x), n: 2 }; chance = true; }
         } else {
-          const keeper = kind === 'cross' && rng() < 0.3;
+          const keeper = kind === 'cross' && rng() < claimP(oppSide);
           const by = keeper ? gkOf(oppSide) : markerIdx;
           events.push({ type: 'intercept', kind, side, from: holder, to: tgt.i, by, minute: Math.floor(minute) });
           if (!keeper && rng() < (kind === 'cross' ? 0.35 : 0.2)) { setPiece = { type: 'corner', side }; continue; }
@@ -759,7 +782,7 @@
       else if (dx >= 30 && dist >= 38 && rng() < Math.min(0.95, 0.6 * sty.long * (countering ? 1.3 : 1))) kind = 'long';
       else if (dx >= 10 && t.x >= 55 && rng() < Math.min(0.9, 0.4 * sty.through * (countering ? 1.8 : 1))) kind = 'through';
 
-      const passer = AERIAL.has(kind) ? 0.6 * eff(h, 'pas') + 0.4 * h.player.fk : eff(h, 'pas');
+      const passer = AERIAL.has(kind) ? 0.6 * eff(h, 'pas') + 0.4 * eff(h, 'fk') : eff(h, 'pas');
       let p = 0.82 + (passer - pressure(oppSide, t.x)) / 140 + PASS_MOD[kind];
       if (kind === 'short') p += sty.short;
       if (t.x >= 60 && kind !== 'cross') p -= 0.1;
@@ -771,9 +794,9 @@
       p += menDown(oppSide) * 0.03 - menDown(side) * 0.02;
       // pace and aerial battles against the nearest marker
       const markerIdx = nearestOpponent(oppSide, t.x, t.y, (e) => e.slot.role !== 'GK');
-      const marker = T[oppSide].lineup[markerIdx].player;
-      if (kind === 'through') p += (target.e.player.pac - marker.pac) / 120;
-      if (AERIAL.has(kind)) p += (target.e.player.phy - marker.phy) / 120 + (sty.aerial || 0);
+      const marker = T[oppSide].lineup[markerIdx];
+      if (kind === 'through') p += (eff(target.e, 'pac') - eff(marker, 'pac')) / 120;
+      if (AERIAL.has(kind)) p += (eff(target.e, 'phy') - eff(marker, 'phy')) / 120 + (sty.aerial || 0);
       if (kind === 'cross' && !hasFullbacks(oppSide)) p += 0.08;
       const pSuccess = clamp(p, 0.35, 0.96);
 

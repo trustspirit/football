@@ -426,3 +426,60 @@ test('legends: a pool of all-time greats with full skills that plays like anyone
   }
   assert.ok(w > l * 2, `legends ${w} wins vs ${l} losses`);
 });
+
+// ---------- every skill is wired into the match ----------
+const clones = (over = {}, roles = null) => global.FORMATIONS['4-3-3'].map((slot, i) => {
+  const player = { id: `c${i}`, name: `C${i}`, ko: 'C', short: 'C', pos: slot.role, ovr: 75, att: 75, pas: 75, def: 75, pac: 75, dri: 75, phy: 75, fk: 75, sho: 75 };
+  if (!roles || roles.includes(slot.role)) Object.assign(player, over);
+  return { player, slot };
+});
+
+test('long-range shots happen, and players who strike the ball well take more of them', () => {
+  const longShots = (lu) => {
+    let n = 0;
+    for (let s = 1; s <= 400; s++) n += simulate(lu, clones(), s).events.filter((e) => isShot(e) && e.kind === 'long' && e.side === 'home').length;
+    return n / 400;
+  };
+  const average = longShots(clones());
+  const strikers = longShots(clones({ sho: 92, fk: 92 }, ['MID']));
+  assert.ok(average > 0.08, `long shots per match (average side) ${average}`);
+  assert.ok(strikers > average * 1.6, `long shots: strikers of the ball ${strikers} vs average ${average}`);
+});
+
+test('a commanding goalkeeper claims more crosses and corners', () => {
+  const claims = (phy) => {
+    let n = 0;
+    const home = clones({ phy }, ['GK']);
+    for (let s = 1; s <= 400; s++) n += simulate(home, clones(), s).events.filter((e) => e.type === 'intercept' && e.side === 'away' && e.by === 0).length;
+    return n;
+  };
+  const strong = claims(95);
+  const weak = claims(55);
+  assert.ok(strong > weak * 1.5, `high balls claimed: phy 95 ${strong} vs phy 55 ${weak}`);
+});
+
+test('the best penalty taker steps up (shooting and kicking, not general attacking play)', () => {
+  // index 9 is the best finisher; index 8 has the higher "att" but is a poor striker of the ball
+  const home = clones().map((e, i) => (i === 9 ? { ...e, player: { ...e.player, sho: 95, fk: 90 } }
+    : i === 8 ? { ...e, player: { ...e.player, att: 99, sho: 60, fk: 60 } } : e));
+  let n = 0;
+  for (let s = 1; s <= 400; s++) {
+    simulate(home, clones(), s).events.forEach((e) => {
+      if (e.type === 'penalty' && e.side === 'home') { n++; assert.equal(e.holder, 9, `seed ${s}`); }
+    });
+  }
+  assert.ok(n > 20, `penalties seen ${n}`);
+});
+
+test('pace, dribbling and strength each help a side win', () => {
+  const diff = (over) => {
+    let gd = 0;
+    for (let s = 1; s <= 1200; s++) { const r = simulate(clones(over), clones(), s); gd += r.score.home - r.score.away; }
+    return gd / 1200;
+  };
+  const even = diff({});
+  for (const k of ['pac', 'dri', 'phy', 'sho', 'pas', 'def', 'att', 'fk']) {
+    const d = diff({ [k]: 93 });
+    assert.ok(d > even, `${k} +18 on every player: goal difference ${d.toFixed(2)} vs ${even.toFixed(2)} for equal sides`);
+  }
+});
