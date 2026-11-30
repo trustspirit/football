@@ -81,14 +81,16 @@
       rs: { type: '', side: 'home', taker: -1, partner: -1, x: 0, y: 0, sx: 0, sy: 0, top: false, n0: 0, setN: -1, target: -1, forced: false },
       fl: { type: Play.NONE, from: -1, to: -1, side: 'home', kind: 'short', fk: false },
       sh: { on: false, shooter: -1, side: 'home', kind: 'shot', x: 0, aimY: 50, xg: 0, assist: null, gk: -1, n0: 0,
-        goal: false, save: false, caught: false, woodwork: false, deflected: false, over: false, bar: false, reach: true, dive: false },
+        rebound: false, goal: false, save: false, caught: false, woodwork: false, deflected: false, over: false, bar: false, reach: true, dive: false },
       owed: new Int16Array(2), // goals the pitch added over the draw, owed back per keeper (home, away)
       roll: new Uint8Array(22), // this ball: 0 not tried yet, 1 gets a touch, 2 missed it
       pbx: W / 2, pby: H / 2, pbh: 0, // ball before this tick's step
       rcvP: -1, rcvX: 0, rcvY: 0, // the receiver's meeting point
       chH: -1, chA: -1, chN: -1, chType: 0, // who goes for the loose ball, chosen at tick chN
       dkx: 0, dky: 0, dtx: 0, dty: 0, // keeper's dive: take-off this tick, target
-      lp: { side: '', from: -1, to: -1, n: -1 }, // last completed pass
+      lp: { side: '', from: -1, to: -1, n: -1, ax: 0 }, // last completed pass (ax: where the passer stood)
+      passY: 0, passFrom: 0, swS: 0, // the pass in flight: where it was played from, the flank it was drawn to
+      rbN: -1, rbSide: '', // the last save / woodwork: tick, side that shot
       cel: { side: 'home', scorer: -1, n0: 0 },
       kickN: -1, toAtt: -1, toDef: -1, toN: 0, // take-on in progress
       out: { action: 'hold', to: -1, tx: 0, ty: 0, speed: 0, loft: 0, placement: 0, takeOn: -1 },
@@ -557,7 +559,7 @@
       // off a defender it is turned round the post for a corner (no own goals yet)
       if (b.last >= 0 && sideOf(b.last) === side) {
         const p = b.last;
-        S.shooter = p; S.side = side; S.kind = 'shot'; S.x = Math.round(World.frameD(side, w.px[p]));
+        S.shooter = p; S.side = side; S.kind = 'shot'; S.rebound = false; S.x = Math.round(World.frameD(side, w.px[p]));
         const yt = side === 'home' ? b.y : H - b.y;
         S.aimY = round1(50 + ((yt - GOAL_Y) * 12) / 3.66); S.xg = 0.05;
         const lp = M.lp;

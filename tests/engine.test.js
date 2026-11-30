@@ -9,6 +9,8 @@ const Sim = require('../js/sim.js');
 const Track = require('../js/e2-track.js');
 const Rules = require('../js/e2-rules.js');
 const Engine = require('../js/engine.js');
+const World = require('../js/e2-world.js');
+const Label = require('../js/e2-label.js');
 
 const P = global.PLAYER_BY_ID;
 const lineup = (formation, ids) => global.FORMATIONS[formation].map((slot, i) => ({ player: P[ids[i]], slot }));
@@ -783,4 +785,130 @@ test('a whole match is simulated within budget', () => {
   for (let s = 101; s <= 105; s++) Engine.simulate(strong, weaker, s);
   const ms = Number(process.hrtime.bigint() - t0) / 1e6 / 5;
   assert.ok(ms < 300, `${ms.toFixed(1)} ms per match`);
+});
+
+// A world with the keepers and the listed players on: [pid, x, y]. Home attacks +x (pids 0-10), away 11-21.
+function labelScene(cast) {
+  const w = World.create({ home: { lineup: strong, bench: [] }, away: { lineup: weaker, bench: [] }, seed: 7 });
+  w.on.fill(0);
+  w.on[0] = 1; w.on[11] = 1;
+  World.place(w, 0, 3, 34);
+  World.place(w, 11, 102, 34);
+  for (const [p, x, y] of cast) { w.on[p] = 1; World.place(w, p, x, y); }
+  return w;
+}
+const flank = (ys) => ys.map((y, i) => [12 + i, 60 + i, y]); // away outfielders at y
+
+test('a switch needs the opposition crowded to the ball side and a 30 m move to the far flank', () => {
+  const w = labelScene(flank([52, 55, 58, 50, 56, 60, 53, 57, 59, 54]));
+  assert.equal(Label.crowd(w, 'home', 60), 1);
+  assert.equal(Label.crowd(w, 'home', 10), 0, 'the ball is on the side they are not');
+  assert.ok(Label.switchPlay(1, 60, 12));
+  assert.ok(!Label.switchPlay(1, 60, 34), 'only 26 m across');
+  assert.ok(!Label.switchPlay(0, 60, 8), 'nobody was drawn over');
+  const c = labelScene(flank([30, 38, 34, 36, 32, 35, 33, 34, 37, 31]));
+  assert.equal(Label.crowd(c, 'home', 60), 0, 'a compact block is not drawn over');
+  const l = labelScene(flank([10, 12, 8, 14, 9, 11, 13, 7, 12, 10]));
+  assert.equal(Label.crowd(l, 'home', 8), -1);
+  assert.equal(Label.crowd(l, 'away', 8), 0, 'the far side judges its own opponents');
+});
+
+test('a one-two: back to the first passer inside 3 s with a defender left behind', () => {
+  const w = labelScene([[8, 66, 30], [9, 70, 36], [12, 60, 30], [13, 80, 20]]);
+  const lp = { side: 'home', from: 8, to: 9, n: 100, ax: 52 };
+  assert.ok(Label.oneTwo(w, lp, 9, 8, 125), 'A (66) is past the defender (60) he started behind (52)');
+  assert.ok(!Label.oneTwo(w, lp, 9, 8, 131), 'more than 3 s later');
+  assert.ok(!Label.oneTwo(w, lp, 9, 10, 120), 'not back to the first passer');
+  assert.ok(!Label.oneTwo(w, { ...lp, ax: 62 }, 9, 8, 120), 'nobody was passed');
+  assert.ok(!Label.oneTwo(w, { ...lp, side: 'away' }, 9, 8, 120), 'a different side played the first pass');
+  const a = labelScene([[12, 40, 30], [13, 60, 20], [3, 50, 25]]);
+  const lpa = { side: 'away', from: 12, to: 13, n: 100, ax: 60 };
+  assert.ok(Label.oneTwo(a, lpa, 13, 12, 110), 'away attacks -x: he ran from 60 to 40 past a home man at 50');
+  assert.ok(!Label.oneTwo(a, { ...lpa, ax: 45 }, 13, 12, 110), 'the home man was already behind him');
+});
+
+test('a take-on on the wing is one on the first 14 m or the last 14 m of the width', () => {
+  const w = labelScene([[8, 60, 6], [9, 60, 34], [10, 60, 60]]);
+  assert.ok(Label.wing(w, 8));
+  assert.ok(Label.wing(w, 10));
+  assert.ok(!Label.wing(w, 9));
+});
+
+test('a shot within 3 s of the keeper saving or the post by the same side is a rebound', () => {
+  assert.ok(Label.rebound(130, 105, 'home', 'home'));
+  assert.ok(!Label.rebound(140, 105, 'home', 'home'), '3.5 s later');
+  assert.ok(!Label.rebound(110, 105, 'home', 'away'), 'the other side');
+  assert.ok(!Label.rebound(110, -1, '', 'home'), 'no save yet');
+});
+
+// 200 matches in worker threads: stats and labelled events.
+async function manyMatches(from, to) {
+  const { Worker } = require('node:worker_threads');
+  const path = require('node:path');
+  const os = require('node:os');
+  const N = to - from;
+  const K = Math.max(1, Math.min(7, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));
+  const src = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    global.window = global;
+    require(workerData.dir + '/players.js');
+    require(workerData.dir + '/formations.js');
+    const Engine = require(workerData.dir + '/engine.js');
+    const P = global.PLAYER_BY_ID;
+    const lineup = (f, ids) => global.FORMATIONS[f].map((slot, i) => ({ player: P[ids[i]], slot }));
+    const a = lineup('4-3-3', ${JSON.stringify(['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'])});
+    const b = lineup('4-4-2', ${JSON.stringify(['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son'])});
+    const tot = { flags: { switchPlay: 0, onetwo: 0, wing: 0, rebound: 0, onetwoLost: 0 }, bad: [] };
+    for (const side of ['home', 'away']) tot[side] = {};
+    for (let s = workerData.from; s < workerData.to; s++) {
+      const r = Engine.simulate(a, b, s);
+      for (const side of ['home', 'away']) for (const k of Object.keys(r.stats[side])) tot[side][k] = (tot[side][k] || 0) + r.stats[side][k];
+      const ev = r.events;
+      for (let i = 0; i < ev.length; i++) {
+        const e = ev[i];
+        if (e.switchPlay) { tot.flags.switchPlay++; if (e.type !== 'pass') tot.bad.push('switchPlay on ' + e.type); }
+        if (e.onetwo) { if (e.type === 'pass') tot.flags.onetwo++; else if (e.type === 'intercept') tot.flags.onetwoLost++; else tot.bad.push('onetwo on ' + e.type); }
+        if (e.wing) { tot.flags.wing++; if (e.type !== 'dribble' || !e.ok) tot.bad.push('wing on ' + e.type); }
+        if (e.rebound) {
+          tot.flags.rebound++;
+          if (!['goal', 'save', 'miss'].includes(e.type)) tot.bad.push('rebound on ' + e.type);
+          let ok = false;
+          for (let j = i - 1; j >= 0 && e.t - ev[j].t <= 8; j--) {
+            const q = ev[j];
+            if (q.side === e.side && (q.type === 'save' && !q.caught || q.type === 'miss' && q.woodwork)) ok = true;
+          }
+          if (!ok) tot.bad.push('rebound without a save/post before it at ' + e.t);
+        }
+      }
+    }
+    parentPort.postMessage(tot);
+  `;
+  const dir = path.join(__dirname, '..', 'js');
+  const parts = await Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
+    const f = from + Math.floor((k * N) / K); const t = from + Math.floor(((k + 1) * N) / K);
+    const wk = new Worker(src, { eval: true, workerData: { dir, from: f, to: t } });
+    let got = false;
+    wk.once('message', (m) => { got = true; resolve(m); });
+    wk.once('error', reject);
+    wk.once('exit', (code) => { if (!got) reject(new Error(`worker ${k} exited (code ${code}) without a result`)); });
+  })));
+  const tot = { flags: {}, bad: [], home: {}, away: {}, sum: {} };
+  for (const m of parts) {
+    for (const k of Object.keys(m.flags)) tot.flags[k] = (tot.flags[k] || 0) + m.flags[k];
+    tot.bad.push(...m.bad);
+    for (const side of ['home', 'away']) for (const k of Object.keys(m[side])) tot[side][k] = (tot[side][k] || 0) + m[side][k];
+  }
+  for (const k of Object.keys(tot.home)) tot.sum[k] = tot.home[k] + tot.away[k];
+  return tot;
+}
+
+test('result screen rows are filled', async () => {
+  const tot = await manyMatches(1, 201);
+  if (process.env.E2_COUNTS) console.log(JSON.stringify({ sum: tot.sum, flags: tot.flags }));
+  assert.deepEqual(tot.bad, []);
+  for (const k of ['switches', 'oneTwos', 'dribbles', 'fkShots']) assert.ok(tot.sum[k] > 0, `${k} ${tot.sum[k]}`);
+  assert.ok(tot.flags.wing > 0 && tot.flags.rebound > 0, JSON.stringify(tot.flags));
+  assert.equal(tot.sum.oneTwosWon, tot.flags.onetwo);
+  assert.equal(tot.sum.oneTwos, tot.flags.onetwo + tot.flags.onetwoLost);
+  assert.ok(tot.sum.oneTwosWon <= tot.sum.oneTwos);
 });

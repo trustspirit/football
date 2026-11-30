@@ -167,6 +167,8 @@
 
   // A pass to `to` aimed at (tx, ty); the kick goes astray by the passer's skill and the length.
   // Offside is judged now, where everyone stands as the ball is played (markOffside).
+  const isRestart = (kind) => kind === 'throw' || kind === 'corner' || kind === 'fkcross';
+
   function doPass(M, p, to, tx, ty, speed, loft, restart, skill, noOffside) {
     const w = M.world; const b = w.ball; const side = sideOf(p);
     KICK.x0 = b.x; KICK.y0 = b.y; KICK.tx = tx; KICK.ty = ty; KICK.loft = loft; KICK.restart = restart;
@@ -183,6 +185,7 @@
     fl.type = PASS; fl.from = p; fl.to = to; fl.side = side; fl.kind = kind; fl.fk = false;
     M.kickN = M.n; M.toAtt = -1; M.roll.fill(0); M.rcvP = -1;
     M.stats[side].passes++;
+    M.passY = KICK.y0; M.passFrom = w.px[p]; M.swS = restart ? 0 : Label.crowd(w, side, KICK.y0);
     w.poss = side;
     w.brain.nextOff[p] = w.t; // the passer moves on
   }
@@ -289,6 +292,7 @@
     const lp = M.lp;
     S.assist = lp.to === p && lp.side === side && M.n - lp.n <= ASSIST_T ? idxOf(lp.from) : null;
     S.gk = gk; S.n0 = M.n;
+    S.rebound = Label.rebound(M.n, M.rbN, M.rbSide, side);
     M.fl.type = NONE; M.kickN = M.n; M.toAtt = -1; M.roll.fill(0);
     markOffside(M, p, S.kind, false); // (a rebound to a man offside when it was struck is offside)
     w.poss = side;
@@ -344,6 +348,7 @@
   function shotEvent(M, type) {
     const S = M.sh;
     const ev = { type, side: S.side, from: idxOf(S.shooter), kind: S.kind, x: S.x, aimY: S.aimY, xg: S.xg, assist: S.assist };
+    if (S.rebound) ev.rebound = true;
     return ev;
   }
 
@@ -421,6 +426,7 @@
           b.h = Math.max(b.h, 0.3); b.vh = 2 + rng() * 2;
           b.last = k; b.owner = -1;
           M.fl.type = LOOSE; M.fl.side = sideOf(k); M.fl.from = k; M.kickN = M.n; M.roll.fill(0);
+          M.rbN = M.n; M.rbSide = S.side;
         }
         return;
       }
@@ -433,6 +439,7 @@
       if (S.bar) b.vh = -Math.abs(b.vh) * 0.3;
       b.x = gx - dir * 0.2;
       M.fl.type = LOOSE; M.fl.side = S.side; M.fl.from = S.shooter; M.kickN = M.n - KICKER_OFF; M.roll.fill(0);
+      M.rbN = M.n; M.rbSide = S.side;
       return;
     }
     if (M.n - S.n0 > 40) { // never got there (should not happen): it's a miss, ball loose
@@ -515,10 +522,17 @@
         // pass and assist follow the real receiver. An interception names the intended one in `to`.
         const ev = { type: 'pass', kind: fl.kind, side, from: idxOf(fl.from), to: idxOf(p) };
         if (fl.fk) ev.fk = true;
+        const lp = M.lp;
+        if (!isRestart(fl.kind)) {
+          if (M.swS !== 0 && p === fl.to && Label.switchPlay(M.swS, M.passY, w.py[p])) ev.switchPlay = true;
+          if (Label.oneTwo(w, lp, fl.from, p, M.n)) ev.onetwo = true;
+        }
         M.emit(ev);
-        M.lp.side = side; M.lp.from = fl.from; M.lp.to = p; M.lp.n = M.n;
+        lp.side = side; lp.from = fl.from; lp.to = p; lp.n = M.n; lp.ax = M.passFrom;
       } else {
-        M.emit({ type: 'intercept', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(p) });
+        const ev = { type: 'intercept', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(p) };
+        if (!isRestart(fl.kind) && Label.oneTwo(w, M.lp, fl.from, fl.to, M.n)) ev.onetwo = true; // the return was cut out
+        M.emit(ev);
       }
     }
     fl.type = NONE; M.rcvP = -1;
@@ -571,7 +585,9 @@
       const d = M.toDef;
       if (!w.on[d] || M.n - M.toN > 30) M.toAtt = -1;
       else if ((w.px[d] - w.px[o]) * dir < -0.5) {
-        M.emit({ type: 'dribble', side, from: idxOf(o), by: idxOf(d), ok: true });
+        const ev = { type: 'dribble', side, from: idxOf(o), by: idxOf(d), ok: true };
+        if (Label.wing(w, o)) ev.wing = true;
+        M.emit(ev);
         M.toAtt = -1;
       }
     }

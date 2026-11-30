@@ -50,6 +50,52 @@
     return 'short';
   }
 
+  // ---------- scenes recognised after the fact (from where the players really are) ----------
+  const MID_Y = 34;
+  const CROWD = 8; // m the opposition's outfield mean y is drawn towards the ball's flank
+  const SWITCH_MOVE = 30; // m across
+  const ONETWO_N = 30; // ticks (3 s)
+
+  // The ball's flank (+1 y > 34, -1 y < 34) when the opposition of `side` has been drawn over to it, else 0.
+  function crowd(world, side, y0) {
+    const lo = side === 'home' ? 11 : 0;
+    let sum = 0; let n = 0;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!world.on[q] || world.entry[q].slot.role === 'GK') continue;
+      sum += world.py[q]; n++;
+    }
+    if (!n) return 0;
+    const dev = sum / n - MID_Y;
+    const s = y0 >= MID_Y ? 1 : -1;
+    return dev * s >= CROWD ? s : 0;
+  }
+
+  // s = crowd()'s answer when the ball was played: it went 30 m or more across to the far flank.
+  function switchPlay(s, y0, y1) {
+    return s !== 0 && (y0 - y1) * s >= SWITCH_MOVE && (y1 - MID_Y) * s < 0;
+  }
+
+  // The return pass of a one-two: `from` (B) plays it back to `to` (A) within 3 s of A's pass to him
+  // (lp: the last completed pass, ax = where A stood playing it), A now beyond a defender who was
+  // ahead of him then.
+  function oneTwo(world, lp, from, to, n) {
+    if (lp.from !== to || lp.to !== from || n - lp.n > ONETWO_N || sideOf(from) !== lp.side) return false;
+    const dir = lp.side === 'home' ? 1 : -1;
+    const lo = lp.side === 'home' ? 11 : 0;
+    const x = world.px[to];
+    for (let q = lo; q < lo + 11; q++) {
+      if (!world.on[q] || world.entry[q].slot.role === 'GK') continue;
+      if ((world.px[q] - lp.ax) * dir > 0 && (world.px[q] - x) * dir < 0) return true;
+    }
+    return false;
+  }
+
+  // A take-on on the wing: the man is out on the first or last 14 m of the width.
+  function wing(world, p) { return world.py[p] < WING_Y0 || world.py[p] > WING_Y1; }
+
+  // A shot within 3 s of the keeper saving (or the woodwork turning away) one by the same side.
+  function rebound(n, saveN, saveSide, side) { return saveN >= 0 && n - saveN <= ONETWO_N && saveSide === side; }
+
   // Add one event to the stats ({ home, away } of Sim.newStats()). Pass attempts are counted by the
   // engine when the ball is kicked (a pass that runs out of play has no event).
   function tally(stats, ev) {
@@ -58,8 +104,10 @@
     switch (ev.type) {
       case 'pass':
         st.completed++;
-        if (ev.kind === 'switch') st.switches++;
+        if (ev.kind === 'switch' || ev.switchPlay) st.switches++;
+        if (ev.onetwo) { st.oneTwos++; st.oneTwosWon++; }
         break;
+      case 'intercept': if (ev.onetwo) st.oneTwos++; break; // side = the side that passed
       case 'goal': st.shots++; st.onTarget++; st.goals++; st.xg += ev.xg; break;
       case 'save': st.shots++; st.onTarget++; st.xg += ev.xg; break;
       case 'miss':
@@ -85,7 +133,7 @@
     }
   }
 
-  const api = { pass, tally };
+  const api = { pass, tally, crowd, switchPlay, oneTwo, wing, rebound };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Label = api; }
 })(typeof window !== 'undefined' ? window : globalThis);
