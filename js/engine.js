@@ -1,0 +1,579 @@
+// Engine 2 match flow: a whole match from the spatial world (e2-world), the rules (e2-rules) and the
+// players' decisions (e2-brain), ticked at DT = 0.1 s. Emits the old engine's result shape
+// ({ events, score, stats, ... } of Sim.simulate) plus a position track (e2-track).
+//
+//   Engine.create(home, away, seed, tactics, opts) -> match
+//   match.advance(untilT) -> events emitted up to sim time untilT (s); Infinity = to the end
+//   match.done, match.t, match.events, match.track, match.minuteAt(t), match.result()
+//   Engine.simulate(...) = create(...).advance(Infinity) then result()
+//
+// Every state change happens inside a whole tick, so advancing in any chunks gives the same match.
+// Phases: SETUP (dead ball: players walk to their places, the ball is fetched to the spot, then the
+// restart is taken), PLAY (open play), CELEB (3 s after a goal, then a kick-off). The clock runs
+// 600 s of sim time per half (13.3 s a minute). Event player references are lineup indices 0..10.
+// Fouls, cards, free kicks, penalties, offside and substitutions come later: see the HOOK notes.
+// Open-play mechanics (kicks, shots, pick-ups, tackles) live in e2-play.js.
+(function (root) {
+  const isNode = typeof module !== 'undefined' && module.exports;
+  const Sim = isNode ? require('./sim.js') : root.Sim;
+  const Shape = isNode ? require('./shape.js') : root.Shape;
+  const World = isNode ? require('./e2-world.js') : root.E2.World;
+  const Track = isNode ? require('./e2-track.js') : root.E2.Track;
+  const Brain = isNode ? require('./e2-brain.js') : root.E2.Brain;
+  const Label = isNode ? require('./e2-label.js') : root.E2.Label;
+  const Play = isNode ? require('./e2-play.js') : root.E2.Play;
+
+  const W = 105;
+  const H = 68;
+  const GOAL_Y = H / 2;
+  const DT = 0.1;
+  const HALF_T = 6000; // ticks per half (600 s)
+  const PLAY_ON_T = 200; // ticks: at most 1.5 clock minutes past the added time
+  const PREP = { throwin: 15, goalkick: 20, corner: 25 }; // ticks of set-up before the restart is taken
+  const CELEB_T = 30; // ticks of celebration after a goal
+  const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
+  const FETCH = 2.5; // m per tick the ball is brought back to a dead-ball spot
+  const SETUP = 0; const PLAY = 1; const CELEB = 2;
+  const clamp = Sim.clamp;
+  const eff = Sim.eff;
+  const sideOf = (p) => (p < 11 ? 'home' : 'away');
+  const idxOf = (p) => (p < 11 ? p : p - 11);
+  const other = (s) => (s === 'home' ? 'away' : 'home');
+  const dirOf = (s) => (s === 'home' ? 1 : -1);
+  const firstOf = (s) => (s === 'home' ? 0 : 11);
+  const round1 = (v) => Math.round(v * 10) / 10;
+  const SPOT = { d: 0, w: 0 };
+
+  function create(home, away, seed, tactics, opts) {
+    opts = opts || {};
+    const s = seed >>> 0;
+    const tac = {
+      home: { ...Sim.TACTIC_DEFAULT, ...(tactics && tactics.home) },
+      away: { ...Sim.TACTIC_DEFAULT, ...(tactics && tactics.away) },
+    };
+    const bench = opts.bench || {};
+    const world = World.create({
+      seed: s, stamina: !!opts.stamina,
+      home: { lineup: home, tactic: tac.home, bench: bench.home || [] },
+      away: { lineup: away, tactic: tac.away, bench: bench.away || [] },
+    });
+    world.tac = tac;
+    world.referee = Sim.pickReferee(s);
+    world.poss = 'home';
+    Brain.init(world);
+    const M = {
+      world, seed, track: Track.create(), flags: new Uint8Array(22), events: [],
+      stats: { home: Sim.newStats(), away: Sim.newStats() }, score: { home: 0, away: 0 },
+      n: 0, phase: SETUP, half: 1, done: false,
+      k1N: -1, h1N: -1, k2N: -1, kN: -1, // kick-off / half-time ticks; kN = this half's kick-off
+      added: false, limitN: -1, lastAttack: null, blowPending: false, halfSet: 0, halfGoals: 0,
+      rs: { type: '', side: 'home', taker: -1, partner: -1, x: 0, y: 0, sx: 0, sy: 0, top: false, n0: 0, setN: -1, target: -1, forced: false },
+      fl: { type: Play.NONE, from: -1, to: -1, side: 'home', kind: 'short' },
+      sh: { on: false, shooter: -1, side: 'home', kind: 'shot', x: 0, aimY: 50, xg: 0, assist: null, gk: -1, n0: 0,
+        goal: false, save: false, caught: false, woodwork: false, deflected: false, over: false, bar: false },
+      lp: { side: '', from: -1, to: -1, n: -1 }, // last completed pass
+      cel: { side: 'home', scorer: -1, n0: 0 },
+      kickN: -1, toAtt: -1, toDef: -1, toN: 0, // take-on in progress
+      out: { action: 'hold', to: -1, tx: 0, ty: 0, speed: 0, loft: 0, placement: 0, takeOn: -1 },
+      OV: new Uint8Array(22), OVP: new Uint8Array(22), // engine steers this player (this tick / last tick)
+      KX: new Float64Array(22), KY: new Float64Array(22), // kick-off spots
+      BOX: new Int8Array(22), MARK: new Int8Array(22), // corner: box spot of an attacker / man marked
+      BX: new Float64Array(4), BY: new Float64Array(4),
+      nextTk: new Int32Array(22), diveN: new Uint8Array(22), diveL: new Uint8Array(22),
+      jumpN: new Uint8Array(22), throwN: new Uint8Array(22),
+      refX: W / 2, refY: H / 2 + 10,
+      startIds: {
+        home: home.map((e) => e.player.id), away: away.map((e) => e.player.id),
+        gk: {
+          home: Math.max(0, home.findIndex((e) => e.slot.role === 'GK')),
+          away: Math.max(0, away.findIndex((e) => e.slot.role === 'GK')),
+        },
+      },
+      res: null,
+      emit: null,
+    };
+    M.emit = (ev) => emit(M, ev);
+    startRestart(M, 'kickoff', 'home', W / 2, GOAL_Y, false);
+    for (let p = 0; p < 22; p++) World.place(world, p, M.KX[p], M.KY[p]); // they walk out lined up
+    record(M);
+    const match = {
+      get done() { return M.done; },
+      get t() { return M.n / 10; },
+      events: M.events,
+      track: M.track,
+      advance(untilT) {
+        const from = M.events.length;
+        const last = untilT === Infinity ? Infinity : Math.floor(untilT * 10 + 1e-6);
+        while (!M.done && M.n + 1 <= last) tick(M);
+        return M.events.slice(from);
+      },
+      minuteAt(t) { return minuteAt(M, t); },
+      result() { return M.done ? result(M) : null; },
+    };
+    return match;
+  }
+
+  function simulate(home, away, seed, tactics, opts) {
+    const m = create(home, away, seed, tactics, opts);
+    m.advance(Infinity);
+    return m.result();
+  }
+
+  function result(M) {
+    if (M.res) return M.res;
+    const w = M.world;
+    const form = {};
+    for (let p = 0; p < 22; p++) form[w.entry[p].player.id] = w.entry[p].form;
+    M.res = {
+      events: M.events, score: M.score, stats: M.stats, seed: M.seed,
+      ratings: Sim.rateMatch(M.events, M.startIds, M.score),
+      referee: w.referee, form,
+      subs: { home: 0, away: 0 }, sentOff: { home: [], away: [] }, // HOOK(Task 7): substitutions, red cards
+      track: M.track,
+    };
+    return M.res;
+  }
+
+  // ---------- clock ----------
+  function minuteAt(M, t) {
+    const n = Math.round(t * 10);
+    let base; let k;
+    if (M.k2N >= 0 && n >= M.k2N) { base = 45; k = M.k2N; }
+    else if (M.h1N >= 0 && n >= M.h1N) return { minute: 45, plus: 0 };
+    else if (M.k1N >= 0) { base = 0; k = M.k1N; }
+    else return { minute: 0, plus: 0 };
+    let m = base + Math.floor((Math.max(0, n - k) * 45) / HALF_T);
+    let plus = 0;
+    if (m > base + 45) { plus = m - base - 45; m = base + 45; }
+    return { minute: m, plus };
+  }
+
+  function emit(M, ev) {
+    ev.t = M.n / 10;
+    if (ev.minute == null) {
+      const c = minuteAt(M, ev.t);
+      ev.minute = c.minute;
+      if (c.plus) ev.plus = c.plus;
+    }
+    M.events.push(ev);
+    Label.tally(M.stats, ev);
+    return ev;
+  }
+
+  function clock(M) {
+    if (M.kN < 0 || M.done) return;
+    if (!M.added && M.n - M.kN >= HALF_T) {
+      // stoppage: a minute, plus more for a stop-start half (restarts and goals)
+      const extra = clamp(1 + Math.floor(M.halfSet / 12 + M.halfGoals * 0.5), 1, 4);
+      M.added = true;
+      M.limitN = M.kN + HALF_T + Math.round((extra * HALF_T) / 45);
+      emit(M, { type: 'added', minute: M.half === 1 ? 45 : 90, extra });
+    }
+    if (M.limitN >= 0 && M.n >= M.limitN) whistle(M);
+  }
+
+  // Time is up: blow now, or let the attack in progress in the opposition half finish.
+  function whistle(M) {
+    if (M.done) return;
+    // HOOK(Task 7): a penalty awarded is always taken before the whistle
+    if (M.phase === SETUP) { blow(M); return; }
+    if (M.phase === CELEB) { M.blowPending = true; return; }
+    const w = M.world; const b = w.ball;
+    if (M.n >= M.limitN + PLAY_ON_T) { blow(M); return; }
+    if (M.sh.on) return; // a shot on its way
+    if (M.lastAttack == null) {
+      const att = w.poss === 'home' ? b.x > W / 2 : b.x < W / 2;
+      if (!att) { blow(M); return; }
+      M.lastAttack = w.poss;
+      return;
+    }
+    const side = M.lastAttack;
+    const lost = w.poss !== side || (b.owner >= 0 && sideOf(b.owner) !== side);
+    const back = side === 'home' ? b.x <= W / 2 : b.x >= W / 2;
+    if (lost || back) blow(M);
+  }
+
+  function blow(M) {
+    if (M.half === 1) {
+      emit(M, { type: 'half', minute: 45 });
+      M.half = 2; M.h1N = M.n; M.kN = -1;
+      M.added = false; M.limitN = -1; M.lastAttack = null; M.blowPending = false; M.halfSet = 0; M.halfGoals = 0;
+      // HOOK(Task 7): stamina recovery at half-time
+      startRestart(M, 'kickoff', 'away', W / 2, GOAL_Y, false);
+      return;
+    }
+    emit(M, { type: 'end', score: { ...M.score } });
+    M.done = true;
+  }
+
+  // ---------- the tick ----------
+  function tick(M) {
+    const w = M.world;
+    M.OV.fill(0);
+    if (M.phase === SETUP) setupTick(M);
+    else if (M.phase === CELEB) celebTick(M);
+    else Play.tick(M);
+    // a player the engine let go of decides again at once
+    for (let p = 0; p < 22; p++) {
+      if (M.OVP[p] && !M.OV[p]) w.brain.nextOff[p] = w.t;
+      M.OVP[p] = M.OV[p];
+    }
+    World.stepPlayers(w, DT);
+    M.n++;
+    w.t = M.n / 10;
+    if (M.phase === PLAY) {
+      World.stepBall(w, DT);
+      const out = Play.resolve(M);
+      if (out) handleOut(M, out);
+    } else deadBall(M);
+    clock(M);
+    record(M);
+  }
+
+  function record(M) {
+    const w = M.world; const f = M.flags; const b = w.ball;
+    f.fill(0);
+    if (b.owner >= 0) f[b.owner] |= Track.HAS_BALL;
+    for (let p = 0; p < 22; p++) {
+      if (M.diveN[p]) { f[p] |= M.diveL[p] ? Track.DIVE_L : Track.DIVE_R; M.diveN[p]--; }
+      if (M.jumpN[p]) { f[p] |= Track.JUMP; M.jumpN[p]--; }
+      if (M.throwN[p]) { f[p] |= Track.THROW; M.throwN[p]--; }
+    }
+    if (M.phase === CELEB) {
+      const s = M.cel.scorer; const lo = firstOf(M.cel.side);
+      for (let p = lo; p < lo + 11; p++) {
+        if (w.on[p] && Math.hypot(w.px[p] - w.px[s], w.py[p] - w.py[s]) < 6) f[p] |= Track.CELEBRATE;
+      }
+    }
+    // the referee keeps up with play from a few meters away, off the ball's line
+    const rx = clamp(b.x, 10, W - 10);
+    const ry = clamp(b.y + (b.y < GOAL_Y ? 9 : -9), 6, H - 6);
+    M.refX += clamp(rx - M.refX, -0.6, 0.6);
+    M.refY += clamp(ry - M.refY, -0.6, 0.6);
+    Track.push(M.track, w, f, M.refX, M.refY);
+  }
+
+  // ---------- dead ball ----------
+  function startRestart(M, type, side, x, y, top) {
+    const w = M.world; const b = w.ball; const R = M.rs;
+    R.type = type; R.side = side; R.top = top; R.n0 = M.n; R.setN = -1; R.target = -1; R.forced = false;
+    M.phase = SETUP;
+    b.owner = -1; b.live = false;
+    M.fl.type = Play.NONE; M.sh.on = false; M.toAtt = -1;
+    w.poss = side;
+    M.BOX.fill(-1); M.MARK.fill(-1);
+    const dir = dirOf(side);
+    if (type === 'kickoff') {
+      R.x = W / 2; R.y = GOAL_Y;
+      kickoffTakers(M, side);
+      R.sx = W / 2 - dir * 0.4; R.sy = GOAL_Y;
+      kickoffSpots(M, side);
+      return;
+    }
+    M.halfSet++;
+    if (type === 'throwin') {
+      R.x = clamp(x, 1, W - 1); R.y = y < GOAL_Y ? 0 : H;
+      R.taker = Play.nearestOf(w, side, R.x, R.y, false);
+      R.sx = R.x; R.sy = y < GOAL_Y ? 0.5 : H - 0.5;
+    } else if (type === 'goalkick') {
+      R.x = x; R.y = GOAL_Y;
+      R.taker = Play.keeperOf(w, side);
+      if (R.taker < 0) R.taker = Play.nearestOf(w, side, R.x, R.y, false);
+      R.sx = x - dir * 0.6; R.sy = GOAL_Y;
+    } else {
+      R.x = x > W / 2 ? W - 0.3 : 0.3; R.y = y < GOAL_Y ? 0.3 : H - 0.3;
+      R.taker = Play.bestFk(w, side);
+      R.sx = x > W / 2 ? W - 0.5 : 0.5; R.sy = y < GOAL_Y ? 0.5 : H - 0.5;
+      cornerRoles(M, side);
+    }
+  }
+
+  // The kick-off is taken by the most advanced central player; the next one stands by him.
+  function kickoffTakers(M, side) {
+    const w = M.world; const R = M.rs; const lo = firstOf(side);
+    let a = -1; let bp = -1; let sa = -Infinity; let sb = -Infinity;
+    for (let p = lo; p < lo + 11; p++) {
+      if (!w.on[p] || w.entry[p].slot.role === 'GK') continue;
+      const sl = w.entry[p].slot;
+      const sc = sl.x - Math.abs(sl.y - 50) * 0.6;
+      if (sc > sa) { sb = sa; bp = a; sa = sc; a = p; } else if (sc > sb) { sb = sc; bp = p; }
+    }
+    R.taker = a >= 0 ? a : lo;
+    R.partner = bp >= 0 ? bp : R.taker;
+  }
+
+  // Each side in its own half on its shape; the side not kicking off outside the centre circle.
+  function kickoffSpots(M, kickSide) {
+    const w = M.world; const R = M.rs;
+    for (let p = 0; p < 22; p++) {
+      if (!w.on[p]) continue;
+      const side = sideOf(p); const dir = dirOf(side);
+      let x; let y;
+      if (p === R.taker) { x = R.sx; y = R.sy; }
+      else if (p === R.partner) { x = W / 2 - dir * 1.5; y = GOAL_Y + 6; }
+      else {
+        Shape.shapeSpot(w.entry[p].slot, w.tac[side], 50, 50, side === kickSide, SPOT);
+        x = World.pitchX(side, SPOT.d); y = World.pitchY(side, SPOT.w);
+        x = side === 'home' ? Math.min(x, W / 2 - 1) : Math.max(x, W / 2 + 1);
+        if (side !== kickSide) {
+          const dx = x - W / 2; const dy = y - GOAL_Y;
+          const d = Math.hypot(dx, dy);
+          if (d < 10.5) { x = W / 2 + (dx / d) * 10.5; y = GOAL_Y + (dy / d) * 10.5; }
+        }
+      }
+      M.KX[p] = x; M.KY[p] = y;
+    }
+    // two spots on top of each other (a striker pushed out of the circle onto a midfielder's spot):
+    // the later one stands 3 m to the side, still outside the circle
+    for (let pass = 0; pass < 2; pass++) {
+      for (let p = 0; p < 22; p++) {
+        if (!w.on[p] || p === R.taker) continue;
+        for (let q = 0; q < p; q++) {
+          if (!w.on[q] || Math.hypot(M.KX[p] - M.KX[q], M.KY[p] - M.KY[q]) >= 2.6) continue;
+          M.KY[p] = clamp(M.KY[p] + (M.KY[p] >= M.KY[q] ? 3 : -3), 2, H - 2);
+          if (sideOf(p) !== kickSide) {
+            const dx = M.KX[p] - W / 2; const dy = M.KY[p] - GOAL_Y;
+            const d = Math.hypot(dx, dy);
+            if (d < 10.5) { M.KX[p] = W / 2 + (dx / d) * 10.5; M.KY[p] = GOAL_Y + (dy / d) * 10.5; }
+          }
+        }
+      }
+    }
+  }
+
+  function linedUp(M) {
+    const w = M.world; const R = M.rs;
+    for (let p = 0; p < 22; p++) {
+      if (!w.on[p]) continue;
+      const home = p < 11;
+      if (home ? w.px[p] > W / 2 : w.px[p] < W / 2) return false;
+      if (sideOf(p) !== R.side && Math.hypot(w.px[p] - W / 2, w.py[p] - GOAL_Y) < 9.25) return false;
+      const d = Math.hypot(w.px[p] - M.KX[p], w.py[p] - M.KY[p]);
+      if (d > (p === R.taker ? 0.5 : 8)) return false; // roughly in shape will do
+    }
+    return true;
+  }
+
+  // Corner: the four best in the air go into the box; the defenders pick them up goal side.
+  function cornerRoles(M, side) {
+    const w = M.world; const R = M.rs; const lo = firstOf(side);
+    const dir = dirOf(side); const gx = side === 'home' ? W : 0;
+    const near = R.y < GOAL_Y ? -1 : 1;
+    const dist = [6, 7, 11, 14]; const off = [3 * near, -3.5 * near, 0, -8 * near];
+    for (let k = 0; k < 4; k++) {
+      let best = -1; let bs = -Infinity;
+      for (let p = lo; p < lo + 11; p++) {
+        if (!w.on[p] || p === R.taker || M.BOX[p] >= 0) continue;
+        const e = w.entry[p];
+        if (e.slot.role === 'GK') continue;
+        const sc = eff(e, 'phy') + (e.slot.role === 'FWD' ? 12 : e.slot.role === 'DEF' ? 6 : 0);
+        if (sc > bs) { bs = sc; best = p; }
+      }
+      if (best < 0) break;
+      M.BOX[best] = k; M.BX[k] = gx - dir * dist[k]; M.BY[k] = GOAL_Y + off[k];
+      const olo = firstOf(other(side));
+      let mk = -1; let md = Infinity;
+      for (let q = olo; q < olo + 11; q++) {
+        if (!w.on[q] || M.MARK[q] >= 0 || w.entry[q].slot.role === 'GK') continue;
+        const d = Math.hypot(w.px[q] - M.BX[k], w.py[q] - M.BY[k]);
+        if (d < md) { md = d; mk = q; }
+      }
+      if (mk >= 0) M.MARK[mk] = best;
+    }
+  }
+
+  function setupTick(M) {
+    const w = M.world; const R = M.rs; const b = w.ball;
+    if (R.type === 'kickoff') {
+      for (let p = 0; p < 22; p++) {
+        if (!w.on[p]) continue;
+        // walking into an opponent head on: step round him (home to one side, away to the other)
+        let side = 0;
+        const olo = p < 11 ? 11 : 0;
+        for (let q = olo; q < olo + 11; q++) {
+          if (w.on[q] && Math.abs(w.px[q] - w.px[p]) < 2.2 && Math.abs(w.py[q] - w.py[p]) < 2.2) { side = p < 11 ? 3 : -3; break; }
+        }
+        Play.steerTo(M, p, M.KX[p], M.KY[p] + side, World.topSpeed(w, p));
+      }
+      const set = Math.hypot(b.x - R.x, b.y - R.y) < 0.05 && linedUp(M);
+      if (set) { if (R.setN < 0) R.setN = M.n; } else if (!R.forced) R.setN = -1;
+      // guard: nobody can get stuck out of place for ever (in practice they are set in a few seconds):
+      // after 15 s everyone is put on his spot and the whistle follows
+      if (R.setN < 0 && M.n - R.n0 > 150 && Math.hypot(b.x - R.x, b.y - R.y) < 0.05) {
+        for (let p = 0; p < 22; p++) if (w.on[p]) World.place(w, p, M.KX[p], M.KY[p]);
+        R.setN = M.n; R.forced = true;
+      }
+      if (R.setN >= 0 && M.n - R.setN >= SET_T) takeRestart(M);
+      return;
+    }
+    const dir = dirOf(R.side);
+    for (let p = 0; p < 22; p++) {
+      if (!w.on[p]) continue;
+      if (p === R.taker) { Play.steerTo(M, p, R.sx, R.sy, World.topSpeed(w, p)); continue; }
+      if (R.type === 'corner') {
+        if (M.BOX[p] >= 0) { Play.steerTo(M, p, M.BX[M.BOX[p]], M.BY[M.BOX[p]], World.topSpeed(w, p) * 0.85); continue; }
+        const a = M.MARK[p];
+        if (a >= 0) { Play.steerTo(M, p, w.px[a] + dir * 0.9, w.py[a], World.topSpeed(w, p)); continue; }
+      }
+      Brain.offBall(w, p);
+    }
+    const ready = M.n - R.n0 >= PREP[R.type] && Math.hypot(b.x - R.x, b.y - R.y) < 0.05
+      && Math.hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) < 0.8;
+    if (ready) takeRestart(M);
+  }
+
+  function takeRestart(M) {
+    const w = M.world; const R = M.rs; const b = w.ball; const t = R.taker;
+    M.phase = PLAY;
+    b.live = true;
+    w.poss = R.side;
+    switch (R.type) {
+      case 'kickoff': {
+        if (M.kN < 0) {
+          M.kN = M.n;
+          if (M.half === 1) M.k1N = M.n; else M.k2N = M.n;
+        }
+        emit(M, { type: 'kickoff', side: R.side, holder: idxOf(t) });
+        const q = R.partner !== t ? R.partner : Play.pickMate(M, t, 3, 30);
+        const len = Math.hypot(w.px[q] - b.x, w.py[q] - b.y);
+        Play.doPass(M, t, q, w.px[q], w.py[q], Play.groundSpeed(len), 0, null);
+        break;
+      }
+      case 'throwin': {
+        emit(M, { type: 'throwin', side: R.side, holder: idxOf(t), x: Math.round(World.frameD(R.side, R.x)), y: Math.round(World.frameW(R.side, R.y)) });
+        const q = Play.pickMate(M, t, 4, 25);
+        const len = Math.hypot(w.px[q] - b.x, w.py[q] - b.y);
+        M.throwN[t] = 5;
+        Play.doPass(M, t, q, w.px[q], w.py[q], clamp(Math.sqrt(2 * World.ROLL_DEC * len + 49), 8, 16), 0.3, 'throw');
+        break;
+      }
+      case 'goalkick': {
+        emit(M, { type: 'goalkick', side: R.side, holder: idxOf(t) });
+        b.owner = t;
+        const out = Brain.onBall(w, t, M.out);
+        if (out.action === 'pass') Play.doPass(M, t, out.to, out.tx, out.ty, out.speed, out.loft, null);
+        else punt(M, t);
+        break;
+      }
+      default: { // corner
+        emit(M, { type: 'corner', side: R.side, holder: idxOf(t), top: R.top });
+        const q = cornerTarget(M);
+        const dir = dirOf(R.side);
+        Play.doPass(M, t, q, w.px[q] + dir * 0.5, w.py[q], 20, 1, 'corner', eff(w.entry[t], 'fk'));
+        break;
+      }
+    }
+  }
+
+  function cornerTarget(M) {
+    const w = M.world; const rng = w.rng;
+    let sum = 0;
+    for (let p = 0; p < 22; p++) if (M.BOX[p] >= 0) sum += cornerWeight(w, p);
+    let r = rng() * sum;
+    let last = -1;
+    for (let p = 0; p < 22; p++) {
+      if (M.BOX[p] < 0) continue;
+      last = p;
+      r -= cornerWeight(w, p);
+      if (r <= 0) return p;
+    }
+    return last >= 0 ? last : Play.pickMate(M, M.rs.taker, 3, 40);
+  }
+
+  const cornerWeight = (w, p) => Math.pow(eff(w.entry[p], 'phy') / 70, 3) * (w.entry[p].slot.role === 'FWD' ? 1.4 : 1);
+
+  // Keeper's long ball up to the most advanced team-mate.
+  function punt(M, p) {
+    const w = M.world; const side = sideOf(p); const lo = firstOf(side); const dir = dirOf(side);
+    let best = -1; let bx = -Infinity;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!w.on[q] || q === p) continue;
+      const x = w.px[q] * dir;
+      if (x > bx) { bx = x; best = q; }
+    }
+    Play.doPass(M, p, best, w.px[best], w.py[best], 20, 1, null);
+  }
+
+  function celebTick(M) {
+    const w = M.world; const C = M.cel; const s = C.scorer;
+    const dir = dirOf(C.side);
+    for (let p = 0; p < 22; p++) {
+      if (!w.on[p]) continue;
+      if (p === s) {
+        // off to the corner flag
+        Play.steerTo(M, p, (C.side === 'home' ? W : 0) - dir * 4, w.py[s] < GOAL_Y ? 4 : H - 4, World.topSpeed(w, p) * 0.8);
+      } else if (sideOf(p) === C.side && w.entry[p].slot.role !== 'GK') {
+        Play.steerTo(M, p, w.px[s], w.py[s], World.topSpeed(w, p) * 0.9);
+      } else Play.steerTo(M, p, M.KX[p], M.KY[p], World.topSpeed(w, p) * 0.7);
+    }
+    if (M.n - C.n0 >= CELEB_T) {
+      if (M.blowPending) { M.phase = SETUP; blow(M); return; }
+      startRestart(M, 'kickoff', other(C.side), W / 2, GOAL_Y, false);
+    }
+  }
+
+  // The ball is fetched to the restart spot (in the net for a second after a goal).
+  function deadBall(M) {
+    const b = M.world.ball;
+    let tx; let ty;
+    if (M.phase === CELEB) {
+      if (M.n - M.cel.n0 < 10) return;
+      tx = W / 2; ty = GOAL_Y;
+    } else { tx = M.rs.x; ty = M.rs.y; }
+    const dx = tx - b.x; const dy = ty - b.y;
+    const d = Math.hypot(dx, dy);
+    if (d <= FETCH) { b.x = tx; b.y = ty; } else { b.x += (dx / d) * FETCH; b.y += (dy / d) * FETCH; }
+    b.h = Math.max(0, b.h - 0.5);
+    b.vx = 0; b.vy = 0; b.vh = 0;
+  }
+
+  function handleOut(M, r) {
+    const w = M.world; const b = w.ball; const S = M.sh;
+    b.vx = 0; b.vy = 0; b.vh = 0; b.h = 0;
+    let type = r.type; let side = r.side;
+    if (S.on) {
+      S.on = false;
+      if (type === 'goal' && side === S.side) { goal(M, Play.shotEvent(M, 'goal')); return; }
+      const ev = Play.shotEvent(M, 'miss');
+      if (S.over) ev.over = true;
+      if (S.deflected) ev.deflected = true;
+      emit(M, ev);
+    } else if (type === 'goal') {
+      // in without a shot: a ball from the scoring side that drifts in counts for its last toucher;
+      // off a defender it is turned round the post for a corner (no own goals yet)
+      if (b.last >= 0 && sideOf(b.last) === side) {
+        const p = b.last;
+        S.shooter = p; S.side = side; S.kind = 'shot'; S.x = Math.round(World.frameD(side, w.px[p]));
+        const yt = side === 'home' ? b.y : H - b.y;
+        S.aimY = round1(50 + ((yt - GOAL_Y) * 12) / 3.66); S.xg = 0.05;
+        const lp = M.lp;
+        S.assist = lp.to === p && lp.side === side && M.n - lp.n <= Play.ASSIST_T ? idxOf(lp.from) : null;
+        goal(M, Play.shotEvent(M, 'goal'));
+        return;
+      }
+      type = 'corner';
+    }
+    M.fl.type = Play.NONE;
+    startRestart(M, type, side, r.x, type === 'corner' ? (b.y < GOAL_Y ? 0 : H) : r.y, b.y < GOAL_Y);
+  }
+
+  function goal(M, ev) {
+    const w = M.world; const b = w.ball; const side = ev.side;
+    M.score[side]++;
+    ev.score = { ...M.score };
+    emit(M, ev);
+    M.halfGoals++;
+    M.phase = CELEB;
+    M.cel.side = side; M.cel.scorer = M.sh.shooter; M.cel.n0 = M.n;
+    b.owner = -1; b.live = false;
+    M.fl.type = Play.NONE; M.sh.on = false; M.toAtt = -1;
+    M.rs.type = 'kickoff'; M.rs.side = other(side);
+    kickoffTakers(M, other(side));
+    M.rs.sx = W / 2 - dirOf(other(side)) * 0.4; M.rs.sy = GOAL_Y;
+    kickoffSpots(M, other(side));
+  }
+
+  const api = { DT, HALF_T, create, simulate };
+  if (isNode) module.exports = api;
+  else root.Engine = api;
+})(typeof window !== 'undefined' ? window : globalThis);
