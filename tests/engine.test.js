@@ -352,6 +352,341 @@ test('the whistle waits for a penalty and for the attack in progress', () => {
   assert.ok(onTime > 0, 'no half ended on time');
 });
 
+// ---------- fouls, cards, set pieces, offside, sending-offs, substitutions ----------
+const pidOf = (side, i) => (side === 'home' ? i : 11 + i);
+// event x / y (0..100 in that side's frame) -> pitch meters
+const toPitch = (side, x, y) => (side === 'home' ? { x: (x * W) / 100, y: (y * H) / 100 } : { x: W - (x * W) / 100, y: H - (y * H) / 100 });
+// (event x / y are rounded to whole frame units: m = 1 keeps clear of the edge of the box)
+const inBoxFrame = (x, y, m = 0) => x >= ((W - 16.5) / W) * 100 + m && y > (13.84 / H) * 100 + m && y < (54.16 / H) * 100 - m;
+const outBoxFrame = (x, y) => !inBoxFrame(x, y, -1);
+const RESTARTS = ['freekick', 'penalty', 'corner', 'throwin', 'goalkick', 'kickoff'];
+const SHOTS = ['goal', 'save', 'miss'];
+const isOff = (tr, f, p) => tr.pos[f * 44 + 2 * p] === Track.OFF;
+const bench = {
+  home: ['alisson', 'dias', 'pedri', 'kane', 'salah'].map((id) => P[id]),
+  away: ['raya', 'gabriel', 'odegaard', 'saka', 'kvara'].map((id) => P[id]),
+};
+// every tackle on a man in the opposition box is a foul (the referee may still wave it on)
+function withBoxFouls(fn) {
+  const tackle = Rules.tackle;
+  Rules.tackle = function (w, d, a) {
+    const r = tackle.call(this, w, d, a);
+    const x = a < 11 ? w.px[a] : W - w.px[a];
+    if (x > W - 16.5 && w.py[a] > 13.84 && w.py[a] < 54.16) { r.foul = true; r.won = false; }
+    return r;
+  };
+  try { return fn(); } finally { Rules.tackle = tackle; }
+}
+
+test('fouls are given where the tackle happened, and the free kick is taken from there', () => {
+  let fouls = 0; let fks = 0;
+  for (const s of SEEDS) {
+    const r = play(s);
+    const tr = r.track;
+    r.events.forEach((e, i) => {
+      if (e.type !== 'foul') return;
+      fouls++;
+      assert.notEqual(e.side, e.victimSide);
+      assert.ok(Number.isInteger(e.by) && Number.isInteger(e.on));
+      assert.ok([null, 'yellow', 'second-yellow', 'red'].includes(e.card), `card ${e.card}`);
+      const f = frameOf(e.t);
+      const spot = toPitch(e.victimSide, e.x, e.y);
+      const a = posAt(tr, f, pidOf(e.side, e.by));
+      const v = posAt(tr, f, pidOf(e.victimSide, e.on));
+      // where the two met (event x / y are whole frame units: up to 0.6 m off)
+      assert.ok(Math.hypot(a.x - spot.x, a.y - spot.y) < 2.6, `seed ${s}: fouler ${Math.hypot(a.x - spot.x, a.y - spot.y).toFixed(2)} m from the foul`);
+      assert.ok(Math.hypot(v.x - spot.x, v.y - spot.y) < 1.6, `seed ${s}: victim ${Math.hypot(v.x - spot.x, v.y - spot.y).toFixed(2)} m from the foul`);
+      const nx = r.events.slice(i + 1).find((x) => RESTARTS.includes(x.type) || x.type === 'half' || x.type === 'end');
+      assert.ok(nx && (nx.type === 'freekick' || nx.type === 'penalty' || nx.type === 'half' || nx.type === 'end'), `seed ${s}: ${nx && nx.type} after a foul`);
+      if (nx.type !== 'freekick') return;
+      fks++;
+      assert.equal(nx.side, e.victimSide);
+      assert.deepEqual([nx.x, nx.y], [e.x, e.y]);
+      const b = ballAt(tr, frameOf(nx.t));
+      assert.ok(Math.hypot(b.x - spot.x, b.y - spot.y) < 1, `seed ${s}: free kick taken ${Math.hypot(b.x - spot.x, b.y - spot.y).toFixed(2)} m from the foul`);
+      assert.ok(typeof nx.direct === 'boolean' && typeof nx.routine === 'boolean' && typeof nx.range === 'boolean');
+      assert.ok(Number.isInteger(nx.holder));
+    });
+    for (const side of ['home', 'away']) {
+      const ev = r.events.filter((e) => e.type === 'foul' && e.side === side);
+      const st = r.stats[side];
+      assert.equal(st.fouls, ev.length);
+      assert.equal(st.yellows, ev.filter((e) => e.card === 'yellow' || e.card === 'second-yellow').length);
+      assert.equal(st.reds, ev.filter((e) => e.card === 'red' || e.card === 'second-yellow').length);
+      assert.equal(st.freekicks, r.events.filter((e) => e.type === 'freekick' && e.side === side).length);
+      assert.equal(st.offsides, r.events.filter((e) => e.type === 'offside' && e.side === side).length);
+    }
+  }
+  assert.ok(fouls >= 12, `only ${fouls} fouls in ${SEEDS.length} matches`);
+  assert.ok(fks >= 8, `only ${fks} free kicks`);
+});
+
+test('a stricter referee shows more cards', async () => {
+  // 1,000 matches: run in worker threads (one match is ~0.2 s)
+  const { Worker } = require('node:worker_threads');
+  const path = require('node:path');
+  const N = 1000; const K = 7;
+  const src = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    global.window = global;
+    require(workerData.dir + '/players.js');
+    require(workerData.dir + '/formations.js');
+    const Engine = require(workerData.dir + '/engine.js');
+    const P = global.PLAYER_BY_ID;
+    const lineup = (f, ids) => global.FORMATIONS[f].map((slot, i) => ({ player: P[ids[i]], slot }));
+    const a = lineup('4-3-3', ${JSON.stringify(['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'])});
+    const b = lineup('4-4-2', ${JSON.stringify(['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son'])});
+    const out = [];
+    for (let s = workerData.from; s < workerData.to; s++) {
+      const r = Engine.simulate(a, b, s);
+      const st = r.stats;
+      out.push([r.referee.strict, st.home.yellows + st.away.yellows + st.home.reds + st.away.reds - (r.events.filter((e) => e.card === 'second-yellow').length)]);
+    }
+    parentPort.postMessage(out);
+  `;
+  const dir = path.join(__dirname, '..', 'js');
+  const parts = await Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
+    const from = 1 + Math.floor((k * N) / K); const to = 1 + Math.floor(((k + 1) * N) / K);
+    const wk = new Worker(src, { eval: true, workerData: { dir, from, to } });
+    wk.once('message', resolve);
+    wk.once('error', reject);
+  })));
+  const all = parts.flat().sort((p, q) => p[0] - q[0]);
+  assert.equal(all.length, N);
+  const q = Math.floor(N / 4);
+  const avg = (a) => a.reduce((s, p) => s + p[1], 0) / a.length;
+  const lenient = avg(all.slice(0, q)); const strict = avg(all.slice(N - q));
+  assert.ok(strict > lenient * 1.3, `strictest quarter ${strict.toFixed(2)} cards a match, most lenient ${lenient.toFixed(2)}`);
+});
+
+test('a foul in the box is a penalty, and the best taker steps up', () => {
+  let pens = 0; let boxFouls = 0;
+  withBoxFouls(() => {
+    for (let s = 301; s <= 304; s++) {
+      const r = Engine.simulate(strong, weaker, s);
+      const off = { home: new Set(), away: new Set() };
+      r.events.forEach((e, i) => {
+        if (e.type === 'foul' && (e.card === 'red' || e.card === 'second-yellow')) off[e.side].add(e.by);
+        if (e.type === 'foul') {
+          const nx = r.events.slice(i + 1).find((x) => RESTARTS.includes(x.type) || x.type === 'half' || x.type === 'end');
+          if (inBoxFrame(e.x, e.y, 1)) {
+            boxFouls++;
+            assert.ok(nx.type === 'penalty' || nx.type === 'half' || nx.type === 'end', `seed ${s}: ${nx.type} after a foul in the box`);
+          } else if (outBoxFrame(e.x, e.y)) assert.notEqual(nx.type, 'penalty', `seed ${s}: penalty for a foul outside the box (${e.x}, ${e.y})`);
+        }
+        if (e.type !== 'penalty') return;
+        pens++;
+        // the foul that gave it
+        const foul = r.events.slice(0, i).reverse().find((x) => x.type === 'foul');
+        assert.ok(foul && foul.victimSide === e.side && inBoxFrame(foul.x, foul.y, -1));
+        // the best 0.6 shooting + 0.4 kicking outfield player still on the pitch (form counts)
+        const lu = e.side === 'home' ? strong : weaker;
+        let best = -1; let bv = -Infinity;
+        lu.forEach((en, k) => {
+          if (en.slot.role === 'GK' || off[e.side].has(k)) return;
+          const v = (0.6 * en.player.sho + 0.4 * en.player.fk) * r.form[en.player.id];
+          if (v > bv) { bv = v; best = k; }
+        });
+        assert.equal(e.holder, best, `seed ${s}: penalty taken by ${e.holder}, best taker ${best}`);
+        // struck from the spot at once
+        const shot = r.events[i + 1];
+        assert.ok(SHOTS.includes(shot.type) && shot.kind === 'penalty' && shot.from === e.holder && shot.side === e.side, `seed ${s}: ${shot.type}/${shot.kind} after the penalty`);
+        const wh = r.events.find((x) => (x.type === 'half' || x.type === 'end') && x.t >= e.t);
+        assert.ok(shot.t <= wh.t, `seed ${s}: whistle before the penalty kick`);
+        const b = ballAt(r.track, frameOf(e.t));
+        const spotX = e.side === 'home' ? W - 11 : 11;
+        assert.ok(Math.hypot(b.x - spotX, b.y - H / 2) < 0.3, `penalty spot ${b.x},${b.y}`);
+        assert.equal(r.stats[e.side].penalties, r.events.filter((x) => x.type === 'penalty' && x.side === e.side).length);
+      });
+    }
+  });
+  assert.ok(boxFouls > 0 && pens > 0, `${boxFouls} fouls in the box, ${pens} penalties`);
+});
+
+test('offside is judged at the moment of the pass', () => {
+  let n = 0;
+  for (const s of SEEDS) {
+    const r = play(s);
+    const tr = r.track;
+    assert.equal(r.events.filter((e) => e.type === 'nogoal').length, 0);
+    r.events.forEach((e, i) => {
+      if (e.type !== 'offside') return;
+      n++;
+      const fp = pidOf(e.side, e.from); const rp = pidOf(e.side, e.to);
+      // the pass: the last frame the passer had the ball, or the restart he took
+      let f = frameOf(e.t);
+      while (f > 0 && !(tr.flags[f * 22 + fp] & Track.HAS_BALL)) f--;
+      const rs = r.events.slice(0, i).reverse().find((x) => RESTARTS.includes(x.type));
+      if (rs && rs.side === e.side && rs.holder === e.from && frameOf(rs.t) > f) f = frameOf(rs.t);
+      assert.ok(frameOf(e.t) - f < 120, `seed ${s}: no pass found for the offside at ${e.t}`);
+      const home = e.side === 'home';
+      const xs = [];
+      for (let q = home ? 11 : 0; q < (home ? 22 : 11); q++) {
+        if (isOff(tr, f, q) || (tr.flags[f * 22 + q] & Track.LEAVING)) continue;
+        xs.push(posAt(tr, f, q).x);
+      }
+      xs.sort((a, b) => (home ? b - a : a - b));
+      const b = ballAt(tr, f).x;
+      const line = home ? Math.max(xs[1], b, W / 2) : Math.min(xs[1], b, W / 2);
+      const x = posAt(tr, f, rp).x;
+      assert.ok(home ? x > line + 0.1 : x < line - 0.1, `seed ${s}: offside at ${e.t}, receiver x ${x}, line ${line}`);
+      // an indirect free kick to the defending side, where he stood
+      const fk = r.events.slice(i + 1).find((x) => RESTARTS.includes(x.type) || x.type === 'half' || x.type === 'end');
+      if (fk.type !== 'freekick') return;
+      assert.equal(fk.side, home ? 'away' : 'home');
+      assert.equal(fk.direct, false);
+      const spot = toPitch(fk.side, fk.x, fk.y);
+      const at = posAt(tr, f, rp);
+      assert.ok(Math.hypot(spot.x - at.x, spot.y - at.y) < 1, `free kick ${Math.hypot(spot.x - at.x, spot.y - at.y).toFixed(2)} m from where he stood`);
+    });
+  }
+  assert.ok(n > 0, 'no offside in the sample');
+});
+
+test('ten men keep playing', () => {
+  const r = Engine.simulate(strong, weaker, 21, null, { forceRed: { pid: 3, t: 300 } });
+  const tr = r.track;
+  const red = r.events.find((e) => e.type === 'foul' && e.card === 'red');
+  assert.ok(red && red.side === 'home' && red.by === 3, 'the red card');
+  assert.deepEqual(r.sentOff, { home: [3], away: [] });
+  assert.equal(r.stats.home.reds, 1);
+  const f0 = frameOf(red.t);
+  // he walks off (no jump), then he is off the pitch for the rest of the match
+  let gone = -1;
+  for (let f = f0; f < tr.n; f++) {
+    if (isOff(tr, f, 3)) { if (gone < 0) gone = f; } else assert.ok(gone < 0, `back on at frame ${f}`);
+  }
+  assert.ok(gone > f0 && gone - f0 <= 200, `off the pitch after ${(gone - f0) / 10} s`);
+  for (let f = f0 + 1; f < gone; f++) assert.ok(tr.flags[f * 22 + 3] & Track.LEAVING, `frame ${f}: not flagged as leaving`);
+  for (let f = gone; f < tr.n; f += 50) {
+    let on = 0;
+    for (let p = 0; p < 11; p++) if (!isOff(tr, f, p)) on++;
+    assert.equal(on, 10);
+  }
+  // the ten play on, without him
+  const after = r.events.slice(r.events.indexOf(red) + 1);
+  assert.ok(after.filter((e) => e.type === 'pass' && e.side === 'home').length > 50, 'home keep passing');
+  for (const e of after) {
+    if (e.side === 'home') for (const k of ['from', 'to', 'holder']) assert.notEqual(e[k], 3, `${e.type}.${k} after the red`);
+    if (e.side === 'home' && e.type === 'foul') assert.notEqual(e.by, 3);
+    if (e.side === 'away' && ['intercept', 'dribble'].includes(e.type)) assert.notEqual(e.by, 3);
+    if (e.side === 'away' && e.type === 'foul') assert.notEqual(e.on, 3);
+  }
+  assert.equal(r.events.at(-1).type, 'end');
+});
+
+test('an outfield player goes in goal when the keeper is sent off', () => {
+  const r = Engine.simulate(strong, weaker, 22, null, { forceRed: { pid: 0, t: 300 } });
+  const tr = r.track;
+  const red = r.events.find((e) => e.type === 'foul' && e.card === 'red');
+  assert.ok(red && red.side === 'home' && red.by === 0);
+  assert.deepEqual(r.sentOff.home, [0]);
+  // the defender strongest in the air
+  let sub = -1; let phy = -1;
+  strong.forEach((e, i) => { if (e.slot.role === 'DEF' && e.player.phy > phy) { phy = e.player.phy; sub = i; } });
+  const f0 = frameOf(red.t) + 200;
+  let near = 0; let frames = 0;
+  for (let f = f0; f < tr.n; f++) {
+    const b = ballAt(tr, f);
+    if (b.x > 35 || b.x < 0) continue;
+    frames++;
+    const q = posAt(tr, f, sub);
+    if (q.x <= 8.5 && Math.abs(q.y - H / 2) <= 8) near++;
+  }
+  assert.ok(frames > 300, `ball near the home goal in only ${frames} frames`);
+  assert.ok(near / frames > 0.85, `stand-in keeper in goal ${(100 * near / frames).toFixed(1)} % of the time`);
+  // his saves are his
+  for (const e of r.events.filter((x) => x.type === 'save' && x.side === 'away' && x.t > red.t)) assert.equal(e.keeper, sub);
+  assert.equal(r.events.at(-1).type, 'end');
+});
+
+test('the whistle waits for a penalty', () => {
+  // A penalty given just before time is up is taken after it, and the whistle goes once it is over.
+  // Scenario: a home player on the ball 2 s before the first half's time is up is put in the away box,
+  // where the forceRed test hook makes an away defender bring him down.
+  const World = require('../js/e2-world.js');
+  let found = 0;
+  for (let s = 501; s <= 530 && !found; s++) {
+    const first = Engine.create(strong, weaker, s);
+    let board = null;
+    while (!board) board = first.advance(first.t + 10).find((e) => e.type === 'added') || null;
+    const limit = board.t + (board.extra * 600) / 45;
+    // (nothing before the hook's time differs: it only reads the clock)
+    const m = Engine.create(strong, weaker, s, null, { forceRed: { pid: 12, t: limit - 2 } });
+    m.advance(limit - 2.1);
+    const w = m.world;
+    while (!m.done && m.t < limit - 0.5 && !m.events.some((e) => e.type === 'foul' && e.card === 'red')) {
+      const o = w.ball.owner;
+      if (o >= 0 && o < 11 && m.t >= limit - 2.05) World.place(w, o, W - 12, H / 2);
+      m.advance(m.t + 0.1);
+    }
+    m.advance(Infinity);
+    const ev = m.events;
+    const foul = ev.find((e) => e.type === 'foul' && e.card === 'red');
+    const half = ev.find((e) => e.type === 'half');
+    if (!foul || foul.t > half.t) continue;
+    const i = ev.indexOf(foul);
+    const pen = ev[ev.findIndex((e, k) => k > i && RESTARTS.includes(e.type))];
+    if (pen.type !== 'penalty') continue;
+    found++;
+    assert.ok(pen.t > limit, `seed ${s}: penalty at ${pen.t}, time up at ${limit}`);
+    const shot = ev[ev.indexOf(pen) + 1];
+    assert.ok(SHOTS.includes(shot.type) && shot.kind === 'penalty');
+    assert.ok(half.t >= shot.t && half.t <= shot.t + 3.5, `seed ${s}: kick at ${shot.t}, whistle at ${half.t}`);
+    // nothing else happened in between: a save is followed by the whistle, a goal by the celebration
+    const between = ev.slice(ev.indexOf(shot) + 1, ev.indexOf(half)).map((e) => e.type);
+    assert.ok(between.every((t) => t === 'gkball'), `seed ${s}: ${between} before the whistle`);
+  }
+  assert.ok(found > 0, 'no penalty given at the end of a half');
+});
+
+test('with stamina on, tired players are replaced after the hour, at most five', () => {
+  let total = 0;
+  for (let s = 1; s <= 4; s++) {
+    const r = Engine.simulate(strong, weaker, s, null, { stamina: true, bench });
+    const tr = r.track;
+    const ids = { home: strong.map((e) => e.player.id), away: weaker.map((e) => e.player.id) };
+    const used = new Set();
+    const subs = r.events.filter((e) => e.type === 'sub');
+    const half = r.events.find((e) => e.type === 'half');
+    for (const e of subs) {
+      assert.ok(e.minute >= 58 && e.t > half.t, `sub at ${e.minute}'`);
+      assert.equal(e.out, ids[e.side][e.i], 'the player at that index goes off');
+      assert.ok(bench[e.side].some((p) => p.id === e.in) && !used.has(e.in), `${e.in} from the bench, once`);
+      assert.notEqual((e.side === 'home' ? strong : weaker)[e.i].slot.role, 'GK');
+      used.add(e.in);
+      ids[e.side][e.i] = e.in;
+      // he comes on at the touchline
+      const q = posAt(tr, frameOf(e.t), pidOf(e.side, e.i));
+      assert.ok(q.y < 1.6 || q.y > H - 1.6, `seed ${s}: substitute starts at y ${q.y}`);
+      // and only while the ball is dead
+      assert.ok(ownerAt(tr, frameOf(e.t)) < 0);
+    }
+    for (const side of ['home', 'away']) {
+      const n = subs.filter((e) => e.side === side).length;
+      assert.ok(n <= 5);
+      assert.equal(r.subs[side], n);
+    }
+    total += subs.length;
+  }
+  assert.ok(total >= 8, `${total} subs in 4 matches`);
+  // tiredness: energy runs down over a half at the old engine's rate, and the break gives back 10
+  const m = Engine.create(strong, weaker, 5, null, { stamina: true, bench });
+  while (!m.events.some((e) => e.type === 'half')) m.advance(m.t + 0.1);
+  const w = m.world;
+  // one clock minute = 600 / 45 s of sim time, from the kick-off to the half-time whistle
+  const played = ((m.events.find((x) => x.type === 'half').t - m.events[0].t) * 45) / 600;
+  for (let p = 0; p < 22; p++) {
+    const e = w.entry[p];
+    const rate = e.slot.role === 'GK' ? 0.12 : Math.max(0.2, 0.56 - (e.player.phy - 70) / 300);
+    const press = p < 11 ? 1 : 1; // default tactics: mid press
+    const want = Math.min(100, 100 - rate * press * played + 10);
+    assert.ok(Math.abs(e.energy - want) < 0.2, `pid ${p}: energy ${e.energy.toFixed(2)}, expected ${want.toFixed(2)}`);
+  }
+  // no subs without the option
+  assert.equal(Engine.simulate(strong, weaker, 3, null, { bench }).events.filter((e) => e.type === 'sub').length, 0);
+});
+
 test('a whole match is simulated within budget', () => {
   Engine.simulate(strong, weaker, 100); // warm up
   const t0 = process.hrtime.bigint();

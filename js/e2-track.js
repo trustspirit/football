@@ -1,10 +1,11 @@
 // Engine 2 track: compact recording of player, ball and referee positions, one frame per 0.1 s.
-// Positions are Int16 in 0.1 m units; a sent-off player is written as OFF (-32768) and never interpolated.
+// Positions are Int16 in 0.1 m units; a sent-off player is written as OFF (-32768) and never interpolated,
+// except while he walks off (flag LEAVING: not in play, his position is still written).
 // sample() fills caller-owned buffers in place and never allocates.
 (function (root) {
   const CHUNK = 4096; // frames per capacity step
   const OFF = -32768;
-  const FLAGS = { HAS_BALL: 1, DOWN: 2, JUMP: 4, DIVE_L: 8, DIVE_R: 16, CELEBRATE: 32, THROW: 64 };
+  const FLAGS = { HAS_BALL: 1, DOWN: 2, JUMP: 4, DIVE_L: 8, DIVE_R: 16, CELEBRATE: 32, THROW: 64, LEAVING: 128 };
   const BYTES_PER_FRAME = 44 * 2 + 3 * 2 + 2 * 2 + 22;
 
   const grow = (old, size, Type) => {
@@ -32,7 +33,7 @@
     const n = track.n;
     const p = n * 44;
     for (let i = 0; i < 22; i++) {
-      if (world.on[i]) {
+      if (world.on[i] || (flags[i] & FLAGS.LEAVING)) {
         track.pos[p + 2 * i] = Math.round(world.px[i] * 10);
         track.pos[p + 2 * i + 1] = Math.round(world.py[i] * 10);
       } else {

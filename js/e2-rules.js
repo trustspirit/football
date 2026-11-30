@@ -14,6 +14,7 @@
   const BAR = 2.44;
   const BALL_R = 0.11;
   const OFFSIDE_TOL = 0.3;
+  const STAND_IN = 0.6; // an outfield player in goal keeps at this share of his defending
   const BOX_X = 16.5;
   const BOX_Y0 = 13.84;
   const BOX_Y1 = 54.16;
@@ -150,18 +151,29 @@
   }
 
   // shot: x, y = where it was struck, speed in m/s, placement 0 (central, weak) .. 1 (into the corner).
+  // Optional: shot.skill (replaces the shooter's sho: free-kick and penalty takers mix in fk) and
+  // shot.kind 'penalty' (from the spot, as the old engine: ~78 % scored) or 'freekick' (over a wall).
+  // An outfield player in goal (entry.roleOverride 'GK') keeps goal at STAND_IN of his def.
   function shotOutcome(world, shooterPid, gkPid, shot) {
     const rng = world.rng;
     const placement = shot.placement == null ? 0.5 : shot.placement;
     const speed = shot.speed == null ? 25 : shot.speed;
-    const sho = eff(world.entry[shooterPid], 'sho');
-    const gk = gkPid >= 0 ? eff(world.entry[gkPid], 'def') : 20;
+    const sho = shot.skill != null ? shot.skill : eff(world.entry[shooterPid], 'sho');
+    const ge = gkPid >= 0 ? world.entry[gkPid] : null;
+    const gk = ge ? eff(ge, 'def') * (ge.roleOverride === 'GK' ? STAND_IN : 1) : 20;
+    const out = { onTarget: false, goal: false, save: false, caught: false, woodwork: false, deflected: false };
+    if (shot.kind === 'penalty') {
+      if (rng() >= clamp(0.93 + (sho - 80) / 250, 0.85, 0.97)) { out.woodwork = rng() < 0.25; return out; }
+      out.onTarget = true;
+      if (rng() < clamp(0.8 + (sho - gk) / 140, 0.65, 0.93)) { out.goal = true; return out; }
+      if (rng() < 0.4) out.caught = true; else out.save = true;
+      return out;
+    }
     const q = xg(shot.x, shot.y, 0);
     const gx = shot.x > W / 2 ? W : 0;
     const dist = Math.sqrt((gx - shot.x) * (gx - shot.x) + (shot.y - 34) * (shot.y - 34));
-    const out = { onTarget: false, goal: false, save: false, caught: false, woodwork: false, deflected: false };
     if (rng() < 0.06) { out.deflected = true; return out; }
-    const pOn = clamp(0.62 - 0.012 * (dist - 11) + (sho - 70) / 150 - placement * 0.08, 0.2, 0.85);
+    const pOn = clamp(0.62 - 0.012 * (dist - 11) + (sho - 70) / 150 - placement * 0.08 - (shot.kind === 'freekick' ? 0.12 : 0), 0.2, 0.85);
     if (rng() >= pOn) { out.woodwork = rng() < 0.07; return out; }
     if (rng() < 0.03) { out.woodwork = true; return out; } // post or bar: not on target
     out.onTarget = true;
@@ -172,7 +184,7 @@
     return out;
   }
 
-  const api = { outOfPlay, offsideLine, isOffside, contest, tackle, card, xg, shotOutcome };
+  const api = { OFFSIDE_TOL, outOfPlay, offsideLine, isOffside, contest, tackle, card, xg, shotOutcome };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Rules = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

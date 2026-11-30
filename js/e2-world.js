@@ -12,6 +12,7 @@
   const BRAKE = 0.8; // share of the acceleration used for braking onto the target
   const PERSONAL = 2; // players closer than this push each other apart
   const PUSH = 8; // shove speed (m/s) per meter of overlap; moves position only, not momentum
+  const SHOVE_MAX = 5; // m/s: a player is shoved no faster than this however crowded it is
   const ROLL_DEC = 2.2; // m/s^2 friction of a rolling ball
   const GRAVITY = 9.8;
   const BOUNCE = 0.35;
@@ -33,7 +34,8 @@
 
   function create(opts) {
     const rng = Sim.mulberry32(opts.seed >>> 0);
-    const formOf = Sim.makeForm(opts.seed >>> 0);
+    const form = {}; // form on the day by player id (substitutes are drawn from the same stream)
+    const formOf = Sim.makeForm(opts.seed >>> 0, form);
     const world = {
       px: new Float64Array(22), py: new Float64Array(22),
       vx: new Float64Array(22), vy: new Float64Array(22),
@@ -42,10 +44,12 @@
       sx: new Float64Array(22), sy: new Float64Array(22), // shove this tick (scratch)
       fx: new Float64Array(22), fy: new Float64Array(22), // facing (unit vector)
       on: new Uint8Array(22),
+      group: new Uint8Array(22), // players of one group (> 0, e.g. a free-kick wall) do not push each other
       entry: new Array(22),
       tactic: { home: opts.home.tactic || Sim.TACTIC_DEFAULT, away: opts.away.tactic || Sim.TACTIC_DEFAULT },
       bench: { home: opts.home.bench || [], away: opts.away.bench || [] },
       stamina: !!opts.stamina,
+      form, formOf,
       sideOf, idxOf, pid,
       ball: { x: W / 2, y: H / 2, h: 0, vx: 0, vy: 0, vh: 0, owner: -1, last: -1, live: true },
       t: 0,
@@ -87,7 +91,7 @@
   }
 
   function stepPlayers(world, dt) {
-    const { px, py, vx, vy, tx, ty, want, on, fx, fy, sx, sy } = world;
+    const { px, py, vx, vy, tx, ty, want, on, fx, fy, sx, sy, group } = world;
     const owner = world.ball.owner;
     for (let p = 0; p < 22; p++) {
       if (!on[p]) continue;
@@ -114,7 +118,7 @@
     for (let a = 0; a < 22; a++) {
       if (!on[a]) continue;
       for (let b = a + 1; b < 22; b++) {
-        if (!on[b]) continue;
+        if (!on[b] || (group[a] && group[a] === group[b])) continue;
         let dx = px[b] - px[a];
         let dy = py[b] - py[a];
         let d = Math.sqrt(dx * dx + dy * dy);
@@ -129,6 +133,8 @@
     }
     for (let p = 0; p < 22; p++) {
       if (!on[p]) continue;
+      const sh = Math.sqrt(sx[p] * sx[p] + sy[p] * sy[p]);
+      if (sh > SHOVE_MAX) { sx[p] *= SHOVE_MAX / sh; sy[p] *= SHOVE_MAX / sh; }
       px[p] = clamp(px[p] + (vx[p] + sx[p]) * dt, 0.5, W - 0.5);
       py[p] = clamp(py[p] + (vy[p] + sy[p]) * dt, 0.5, H - 0.5);
       const s = Math.sqrt(vx[p] * vx[p] + vy[p] * vy[p]);

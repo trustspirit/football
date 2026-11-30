@@ -73,3 +73,18 @@ test('storage grows in chunks and keeps old frames', () => {
   assert.notEqual(tr.pos, first);
   assert.ok(Math.abs(Track.sample(tr, 0, out).pos[0] - 7) <= 0.05);
 });
+
+test('a player walking off (LEAVING) is still written; once off he is OFF', () => {
+  const w = mk(); const tr = Track.create(); const out = mkOut();
+  const f = new Uint8Array(22);
+  w.on[3] = 0; w.px[3] = 40; w.py[3] = -1;
+  f[3] = Track.LEAVING;
+  Track.push(tr, w, f, 0, 0);
+  f[3] = 0;
+  Track.push(tr, w, f, 0, 0);
+  assert.deepEqual([tr.pos[6], tr.pos[7]], [400, -10]);
+  assert.equal(tr.flags[3] & Track.LEAVING, Track.LEAVING);
+  assert.deepEqual([tr.pos[44 + 6], tr.pos[44 + 7]], [Track.OFF, Track.OFF]);
+  // (never interpolated into OFF)
+  assert.equal(Track.sample(tr, 0.05, out).pos[6], Track.OFF);
+});

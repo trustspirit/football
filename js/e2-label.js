@@ -69,6 +69,18 @@
       case 'dribble': st.dribbles++; if (ev.ok) st.dribblesWon++; break;
       case 'corner': st.corners++; break;
       case 'throwin': st.throwins++; break;
+      case 'foul': // side = the side that fouled
+        st.fouls++;
+        if (ev.card === 'yellow' || ev.card === 'second-yellow') st.yellows++;
+        if (ev.card === 'red' || ev.card === 'second-yellow') st.reds++;
+        break;
+      case 'freekick':
+        st.freekicks++;
+        if (ev.direct) st.fkShots++;
+        if (ev.routine) st.fkRoutines++;
+        break;
+      case 'penalty': st.penalties++; break;
+      case 'offside': st.offsides++; break;
       default: break;
     }
   }

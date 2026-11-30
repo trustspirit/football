@@ -39,6 +39,7 @@
   const DIVE_STEP = 0.7; // m per tick in a dive (7 m/s)
   const DIVE_RANGE = 2.5; // m a dive covers at most
   const HANDS = 1.2; // m: a keeper's save reach from his body
+  const PEN_XG = 0.76; // a penalty's xG (the usual figure)
   const NONE = 0; const PASS = 1; const LOOSE = 2; // M.fl.type: nothing / a pass / a loose kick
   const clamp = Sim.clamp;
   const eff = Sim.eff;
@@ -57,9 +58,11 @@
   const CAND = [];
   const KICK = { x0: 0, y0: 0, tx: 0, ty: 0, loft: 0, restart: null };
   const KOPT = { speed: 0, loft: 0 };
-  const SHOT = { x: 0, y: 0, speed: 0, placement: 0 };
+  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null };
   const IP = { x: 0, y: 0, ok: false };
   const SEG = { x: 0, y: 0, t: 0 };
+  const RCH = { kx: 0, yk: 0, yc: 0, sgn: 1, r: 0 };
+  const REAIM = [0.9, 0.5, 0];
   // ball prediction: up to PRED_AIR flights (the kick, then bounces), then the roll (predSetup)
   const PRED_AIR = 4;
   const PT = new Float64Array(PRED_AIR); const PX = new Float64Array(PRED_AIR); const PY = new Float64Array(PRED_AIR);
@@ -145,11 +148,17 @@
   }
 
   // A pass to `to` aimed at (tx, ty); the kick goes astray by the passer's skill and the length.
-  function doPass(M, p, to, tx, ty, speed, loft, restart, skill) {
+  // Offside is judged now, where everyone stands as the ball is played (not from a throw-in, corner
+  // or goal kick: restart 'throw' / 'corner', or noOffside). The flag goes up only when he plays it
+  // (gain); anyone else getting to it first ends it.
+  function doPass(M, p, to, tx, ty, speed, loft, restart, skill, noOffside) {
     const w = M.world; const b = w.ball; const side = sideOf(p);
     KICK.x0 = b.x; KICK.y0 = b.y; KICK.tx = tx; KICK.ty = ty; KICK.loft = loft; KICK.restart = restart;
     const kind = Label.pass(w, p, to, KICK);
-    // HOOK(Task 7): offside is judged here, at the moment of the pass (Rules.isOffside)
+    const exempt = noOffside || restart === 'throw' || restart === 'corner';
+    if (!exempt && to >= 0 && w.on[to] && Rules.isOffside(w, p, to, false)) {
+      M.offP = to; M.offFrom = p; M.offX = w.px[to]; M.offY = w.py[to]; M.offKind = kind;
+    } else M.offP = -1;
     const len = Math.hypot(tx - b.x, ty - b.y);
     const sk = skill != null ? skill : eff(w.entry[p], 'pas');
     const sig = len * (0.02 + Math.max(0, 95 - sk) * 0.0011) + (loft > 0 ? 0.5 : 0.15);
@@ -158,7 +167,7 @@
     KOPT.speed = speed; KOPT.loft = loft;
     World.kick(w, p, tx + r * Math.cos(2 * Math.PI * v), ty + r * Math.sin(2 * Math.PI * v), KOPT);
     const fl = M.fl;
-    fl.type = PASS; fl.from = p; fl.to = to; fl.side = side; fl.kind = kind;
+    fl.type = PASS; fl.from = p; fl.to = to; fl.side = side; fl.kind = kind; fl.fk = false;
     M.kickN = M.n; M.toAtt = -1; M.roll.fill(0); M.rcvP = -1;
     M.stats[side].passes++;
     w.poss = side;
@@ -170,14 +179,15 @@
     KOPT.speed = speed; KOPT.loft = loft;
     World.kick(w, p, tx, ty, KOPT);
     M.fl.type = LOOSE; M.fl.side = sideOf(p); M.fl.from = p;
-    M.kickN = M.n; M.toAtt = -1; M.roll.fill(0);
+    M.kickN = M.n; M.toAtt = -1; M.roll.fill(0); M.offP = -1;
     w.brain.nextOff[p] = w.t;
   }
 
   // Shot at goal: the outcome is drawn now (Rules.shotOutcome), the ball is then sent where that
   // outcome needs it (inside the posts, wide, over, at the woodwork) and the event comes when it
-  // gets there. aimY: where the brain aims across the goal; kind: null = by distance.
-  function doShot(M, p, aimY, speed, placement, kind) {
+  // gets there. aimY: where the brain aims across the goal; kind: null = by distance, or 'header',
+  // 'freekick', 'penalty'; skill: replaces his sho in the draw (set-piece takers mix in fk).
+  function doShot(M, p, aimY, speed, placement, kind, skill) {
     const w = M.world; const b = w.ball; const rng = w.rng;
     const side = sideOf(p); const dir = dirOf(side);
     const gx = side === 'home' ? W : 0;
@@ -189,11 +199,13 @@
     for (let q = olo; q < olo + 11; q++) {
       if (w.on[q] && w.entry[q].slot.role !== 'GK' && inShotCone(bx, by, gx, w.px[q], w.py[q])) blockers++;
     }
-    const xg = Rules.xg(bx, by, blockers);
+    const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers);
     SHOT.x = bx; SHOT.y = by; SHOT.speed = speed; SHOT.placement = placement;
+    SHOT.skill = skill != null ? skill : null; SHOT.kind = kind || null;
     const res = Rules.shotOutcome(w, p, gk, SHOT);
     const S = M.sh;
-    S.goal = res.goal || (res.save && gk < 0); S.save = res.save && gk >= 0; S.caught = res.caught;
+    const saved = res.save || res.caught; // (a catch is a save too)
+    S.goal = res.goal || (saved && gk < 0); S.save = saved && gk >= 0; S.caught = res.caught;
     S.woodwork = res.woodwork; S.deflected = false; S.over = false; S.bar = false;
     let y = aimY;
     let defl = -1;
@@ -214,27 +226,46 @@
       else if (rng() < 0.35) { S.over = true; y = POST_LO + 1 + rng() * 5.3; }
       else y = rng() < 0.5 ? POST_LO - 0.6 - rng() * 3.5 : POST_HI + 0.6 + rng() * 3.5;
     }
+    // Can the keeper get across to it at all? The draw (Rules.shotOutcome) knows nothing of where
+    // he stands, so the pitch has the last word. A save drawn for a shot aimed beyond his reach is
+    // first aimed (inside the posts) where he can still get to it: as far from him as he reaches,
+    // nearer him, or straight at him. If there is no such place (he is out of position), he is
+    // beaten but it does not go in: off the post (40 %) or just wide of it. Goals scored so follow
+    // the draw. (A goal the pitch does add — a save misjudged in flight, see shotTick — is owed
+    // back: the next goal drawn against the same keeper that he can reach is saved instead.)
+    // (y is where the shot crosses the goal line)
+    S.reach = true; S.dive = false;
+    if (gk >= 0 && (S.goal || S.save)) {
+      S.reach = keeperReaches(w, gk, bx, by, gx, y, speed, gx, dir);
+      for (let k = 0; k < 3 && S.save && !S.reach; k++) {
+        const yc = RCH.yk + RCH.sgn * RCH.r * REAIM[k]; // where it should cross his line
+        const ny = clamp(by + ((yc - by) * (gx - bx)) / (RCH.kx - bx), POST_LO + 0.45, POST_HI - 0.45);
+        if (keeperReaches(w, gk, bx, by, gx, ny, speed, gx, dir)) { y = ny; S.reach = true; }
+      }
+      if (S.save && !S.reach) {
+        S.save = false; S.caught = false; S.reach = true;
+        const post = y < GOAL_Y ? POST_LO : POST_HI;
+        if (rng() < 0.4) { S.woodwork = true; y = post; } else y = post + (y < GOAL_Y ? -1 : 1) * (0.6 + rng() * 0.6);
+      }
+      const oi = opp === 'home' ? 0 : 1;
+      if (S.goal && S.reach && M.owed[oi] > 0) { S.goal = false; S.save = true; S.caught = rng() < 0.45; M.owed[oi]--; }
+    }
+    // struck at a point 1.5 m beyond the line on its way through (gx, y), so an angled shot crosses
+    // the line where the outcome needs it; tl: time until it gets to the line
+    const span = Math.abs(gx - bx) > 0.3 ? gx - bx : 0.3 * dir;
     KOPT.speed = speed; KOPT.loft = 0;
-    World.kick(w, p, gx + dir * 1.5, y, KOPT);
+    World.kick(w, p, gx + dir * 1.5, by + ((y - by) * (span + dir * 1.5)) / span, KOPT);
+    const tl = Math.hypot(span, y - by) / speed;
     if (S.over || S.bar) {
       // rising so that it is over (or on) the bar when it reaches the line
-      const tl = Math.abs(gx - bx) / speed;
       const hl = S.bar ? 2.35 : 2.9 + rng() * 1.5;
+      b.h = 1e-6; b.vh = (hl + 0.5 * G * tl * tl) / Math.max(tl, 0.05);
+    } else if (kind === 'freekick' && defl < 0) {
+      // up over the wall and dipping under the bar (1.5..2.2 m at the line)
+      const hl = 1.5 + rng() * 0.7;
       b.h = 1e-6; b.vh = (hl + 0.5 * G * tl * tl) / Math.max(tl, 0.05);
     }
     if (defl >= 0) b.last = defl; // off a defender: a corner if it goes out
-    // Can the keeper get across to it at all? The draw (Rules.shotOutcome) knows nothing of where
-    // he stands, so the pitch has the last word: a "save" he cannot reach goes in. So that this adds
-    // no goals overall, each such goal is owed back: the next goal drawn against the same keeper
-    // that he CAN reach is saved instead (M.owed, per defending side). Goals scored then follow
-    // the draw, while who scores and where follows the keeper's real position.
-    S.reach = true; S.dive = false;
-    if (gk >= 0 && (S.goal || S.save)) {
-      S.reach = keeperReaches(w, gk, bx, by, gx + dir * 1.5, y, speed, gx, dir);
-      const oi = opp === 'home' ? 0 : 1;
-      if (S.save && !S.reach) { S.save = false; S.goal = true; M.owed[oi]++; }
-      else if (S.goal && S.reach && M.owed[oi] > 0) { S.goal = false; S.save = true; S.caught = rng() < 0.45; M.owed[oi]--; }
-    }
     const dist = Math.hypot(gx - bx, GOAL_Y - by);
     S.on = true; S.shooter = p; S.side = side; S.kind = kind || (dist > 20 ? 'long' : 'shot');
     S.x = Math.round(World.frameD(side, bx));
@@ -244,13 +275,14 @@
     const lp = M.lp;
     S.assist = lp.to === p && lp.side === side && M.n - lp.n <= ASSIST_T ? idxOf(lp.from) : null;
     S.gk = gk; S.n0 = M.n;
-    M.fl.type = NONE; M.kickN = M.n; M.toAtt = -1; M.roll.fill(0);
+    M.fl.type = NONE; M.kickN = M.n; M.toAtt = -1; M.roll.fill(0); M.offP = -1;
     w.poss = side;
   }
 
   // Whether keeper k gets a hand to a shot from (bx, by) towards (tx, ty) at `speed`: across his
   // line he moves on at his current speed for the reaction, then speeds up (or turns round) at
   // World's acceleration towards where it crosses, and dives the last DIVE_T s (DIVE_RANGE at most).
+  // RCH keeps the workings: his x and y, where it crosses, which way and how far he gets.
   function keeperReaches(w, k, bx, by, tx, ty, speed, gx, dir) {
     let kx = w.px[k];
     if ((kx - bx) * dir < 0.5) kx = gx - dir * 0.5;
@@ -261,7 +293,9 @@
     const v0 = w.vy[k] * sgn; // his speed towards it (negative: going the wrong way)
     const run = Math.max(0, tb - DIVE_T);
     const dive = Math.min(DIVE_RANGE, (DIVE_STEP / 0.1) * Math.min(tb, DIVE_T));
-    return Math.abs(dy) <= HANDS + dive + runDist(World.topSpeed(w, k), v0, run);
+    const r = HANDS + dive + runDist(World.topSpeed(w, k), v0, run);
+    RCH.kx = kx; RCH.yk = w.py[k]; RCH.yc = ycross; RCH.sgn = sgn; RCH.r = r;
+    return Math.abs(dy) <= r;
   }
 
   // m covered in t s starting at v0 (towards the point; negative = away): v0 through the reaction,
@@ -454,11 +488,20 @@
   function gain(M, p, air) {
     const w = M.world; const b = w.ball; const fl = M.fl;
     const side = sideOf(p);
+    if (M.offP >= 0) {
+      const q = M.offP;
+      M.offP = -1;
+      if (q === p) { M.onOffside(p); return; } // he was offside when it was played: flag up
+    }
+    const ot = M.oneTime; // a worked free kick: struck first time by the man it was laid off to
+    M.oneTime = -1;
     if (fl.type === PASS) {
       if (side === fl.side) {
         // `to` is the player who actually took it (nearly always the intended one): the ratings' key
         // pass and assist follow the real receiver. An interception names the intended one in `to`.
-        M.emit({ type: 'pass', kind: fl.kind, side, from: idxOf(fl.from), to: idxOf(p) });
+        const ev = { type: 'pass', kind: fl.kind, side, from: idxOf(fl.from), to: idxOf(p) };
+        if (fl.fk) ev.fk = true;
+        M.emit(ev);
         M.lp.side = side; M.lp.from = fl.from; M.lp.to = p; M.lp.n = M.n;
       } else {
         M.emit({ type: 'intercept', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(p) });
@@ -476,6 +519,7 @@
     w.tx[p] = w.px[p]; w.ty[p] = w.py[p];
     w.poss = side;
     M.toAtt = -1;
+    if (ot === p && !air) { firstTime(M, p); return; }
     if (!air || w.entry[p].slot.role === 'GK') return;
     const dir = dirOf(side);
     const depth = side === 'home' ? b.x : W - b.x;
@@ -492,6 +536,15 @@
       if (depth < 10 && w.rng() < 0.2) kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
       else kickLoose(M, p, b.x + dir * 22, b.y + (w.rng() - 0.5) * 20, 16, 0.6);
     }
+  }
+
+  // Struck first time, away from the keeper (a free kick laid off to him).
+  function firstTime(M, p) {
+    const w = M.world; const rng = w.rng;
+    const gk = keeperOf(w, other(sideOf(p)));
+    const placement = clamp(0.35 + (eff(w.entry[p], 'sho') - 70) / 120 + rng() * 0.35, 0, 1);
+    const sgn = gk >= 0 ? (w.py[gk] < GOAL_Y ? 1 : -1) : rng() < 0.5 ? -1 : 1;
+    doShot(M, p, GOAL_Y + sgn * 3.2 * placement, 24 + rng() * 4, placement, null);
   }
 
   // The man on the ball against a defender who gets to it.
@@ -519,16 +572,12 @@
     M.nextTk[best] = M.n + TACKLE_GAP;
     const r = Rules.tackle(w, best, o);
     const won = r.won; const foul = r.foul;
-    if (foul && onFoul(M, best, o)) return;
+    if (foul && M.onFoul(best, o)) return; // given: play stops (e2-referee)
     if (!won) return; // he rode it (a take-on is credited once he is past)
     M.emit({ type: 'dribble', side, from: idxOf(o), by: idxOf(best), ok: false });
     M.nextTk[o] = M.n + 8;
     gain(M, best, false);
   }
-
-  // HOOK(Task 7): fouls, cards, free kicks and penalties. Until then a foul is waved on: the man on
-  // the ball keeps it. Returns true when the foul was given (play stops).
-  function onFoul() { return false; }
 
   // The nearest opponent steps in to win the ball (closer the higher his side presses).
   function engage(M) {
@@ -755,7 +804,7 @@
 
   const api = {
     NONE, PASS, LOOSE, ASSIST_T,
-    tick: playTick, resolve, doPass, kickLoose, shotEvent, steerTo, keeperOf, nearestOf, bestFk, pickMate, groundSpeed, inOwnBox,
+    tick: playTick, resolve, doPass, doShot, kickLoose, shotEvent, steerTo, keeperOf, nearestOf, bestFk, pickMate, groundSpeed, inOwnBox,
   };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Play = api; }

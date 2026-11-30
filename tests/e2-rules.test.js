@@ -217,3 +217,21 @@ test('offsideLine ignores sent-off players and is never behind halfway or the ba
   setBall(w, 90, 34, 0, 16);
   assert.equal(Rules.offsideLine(w, 'away'), 52.5);
 });
+
+test('penalties are scored 70-85 % of the time, less by a poor taker and against a stand-in more', () => {
+  const w = mk({ seed: 9 });
+  const rate = (skill, gk) => {
+    let g = 0;
+    const N = 6000;
+    for (let i = 0; i < N; i++) if (Rules.shotOutcome(w, 9, gk, { x: 94, y: 34, speed: 26, placement: 0.6, kind: 'penalty', skill }).goal) g++;
+    return g / N;
+  };
+  const good = rate(85, 11);
+  assert.ok(good > 0.7 && good < 0.85, `penalty conversion ${(100 * good).toFixed(1)} %`);
+  assert.ok(rate(55, 11) < good - 0.05, 'a poor taker converts noticeably less');
+  // an outfield player in goal (keeper sent off) keeps goal worse than the keeper
+  w.entry[12] = { ...w.entry[12], slot: { ...w.entry[12].slot, role: 'GK' }, roleOverride: 'GK' };
+  setStat(w, 12, { def: 90 }); setStat(w, 11, { def: 90 });
+  const vsKeeper = rate(75, 11); const vsStandIn = rate(75, 12);
+  assert.ok(vsStandIn > vsKeeper + 0.05, `keeper ${vsKeeper.toFixed(2)}, stand-in ${vsStandIn.toFixed(2)}`);
+});

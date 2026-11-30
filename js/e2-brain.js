@@ -46,6 +46,10 @@
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
   const DRIB = [[1, 0], [0.8, 0.6], [0.8, -0.6], [0.25, 1], [0.25, -1], [-0.5, 0.85], [-0.5, -0.85]];
   const DRIB_LEN = 6;
+  // The passer can miss a team-mate just beyond the offside line: in MISREAD of his decisions (less
+  // for good passers) he does not see one up to MISREAD_M m past it, and may pick him (offside).
+  const MISREAD = 0.3;
+  const MISREAD_M = 3;
 
   // ---- scratch (shared by every call; nothing here survives a call) ----
   const OX = new Float64Array(11); const OY = new Float64Array(11); const OS = new Float64Array(11);
@@ -207,9 +211,12 @@
     // ---- pass candidates: each team-mate's feet and the space in front of him ----
     let n = 0;
     const lo = firstOf(side);
+    const line = Rules.offsideLine(world, side);
+    const pMiss = clamp(MISREAD - (eff(e, 'pas') - 70) / 200, 0.05, 0.4);
+    const blind = rng() < pMiss ? rng() * MISREAD_M : 0; // he does not see offside by less than this
     for (let q = lo; q < lo + 11; q++) {
       if (q === p || !world.on[q]) continue;
-      if (Rules.isOffside(world, p, q, false)) continue;
+      if ((world.px[q] - line) * dir - Rules.OFFSIDE_TOL > blind) continue; // (the line is never behind the ball or halfway)
       for (let k = 0; k < 2; k++) {
         let x = world.px[q];
         let y = world.py[q];

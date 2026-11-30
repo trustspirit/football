@@ -164,3 +164,21 @@ test('a kick with zero or negative speed gives no NaN', () => {
     assert.ok([T, b.x, b.y, b.h, b.vx, b.vy, b.vh].every(Number.isFinite), `speed ${speed} loft ${loft}`);
   }
 });
+
+test('a wall stands shoulder to shoulder (one group), and nobody is shoved more than 0.5 m a tick', () => {
+  const w = mk();
+  w.on.fill(0);
+  for (const p of [12, 13, 14]) { w.on[p] = 1; World.place(w, p, 80, 30 + (p - 12) * 0.65); w.group[p] = 1; }
+  for (let i = 0; i < 10; i++) World.stepPlayers(w, 0.1);
+  assert.ok(Math.abs(w.py[13] - w.py[12] - 0.65) < 1e-9 && Math.abs(w.py[14] - w.py[13] - 0.65) < 1e-9);
+  // three players dropped on one spot: pushed apart, but no jumps
+  const v = mk();
+  v.on.fill(0);
+  for (const p of [2, 3, 4]) { v.on[p] = 1; World.place(v, p, 50, 34); }
+  for (let i = 0; i < 30; i++) {
+    const x0 = [v.px[2], v.px[3], v.px[4]]; const y0 = [v.py[2], v.py[3], v.py[4]];
+    World.stepPlayers(v, 0.1);
+    for (let k = 0; k < 3; k++) assert.ok(Math.hypot(v.px[2 + k] - x0[k], v.py[2 + k] - y0[k]) <= 0.5 + 1e-9);
+  }
+  assert.ok(Math.hypot(v.px[2] - v.px[3], v.py[2] - v.py[3]) > 1.5);
+});
