@@ -814,13 +814,17 @@ test('a switch needs the opposition crowded to the ball side and a 30 m move to 
 });
 
 test('a one-two: back to the first passer inside 3 s with a defender left behind', () => {
-  const w = labelScene([[8, 66, 30], [9, 70, 36], [12, 60, 30], [13, 80, 20]]);
+  const w = labelScene([[8, 66, 30], [9, 64, 36], [12, 60, 30], [13, 80, 20]]);
   const lp = { side: 'home', from: 8, to: 9, n: 100, ax: 52 };
   assert.ok(Label.oneTwo(w, lp, 9, 8, 125), 'A (66) is past the defender (60) he started behind (52)');
   assert.ok(!Label.oneTwo(w, lp, 9, 8, 131), 'more than 3 s later');
   assert.ok(!Label.oneTwo(w, lp, 9, 10, 120), 'not back to the first passer');
   assert.ok(!Label.oneTwo(w, { ...lp, ax: 62 }, 9, 8, 120), 'nobody was passed');
   assert.ok(!Label.oneTwo(w, { ...lp, side: 'away' }, 9, 8, 120), 'a different side played the first pass');
+  assert.ok(!Label.oneTwo(w, { ...lp, ot: true }, 9, 8, 120), 'a ping-pong chain is flagged once');
+  assert.ok(!Label.oneTwo(w, { ...lp, ax: 64 }, 9, 8, 120), 'A progressed only 2 m');
+  const far = labelScene([[8, 66, 30], [9, 64, 36], [12, 60, 50]]);
+  assert.ok(!Label.oneTwo(far, lp, 9, 8, 120), 'the defender is 20 m away across the pitch');
   const a = labelScene([[12, 40, 30], [13, 60, 20], [3, 50, 25]]);
   const lpa = { side: 'away', from: 12, to: 13, n: 100, ax: 60 };
   assert.ok(Label.oneTwo(a, lpa, 13, 12, 110), 'away attacks -x: he ran from 60 to 40 past a home man at 50');
@@ -908,7 +912,36 @@ test('result screen rows are filled', async () => {
   assert.deepEqual(tot.bad, []);
   for (const k of ['switches', 'oneTwos', 'dribbles', 'fkShots']) assert.ok(tot.sum[k] > 0, `${k} ${tot.sum[k]}`);
   assert.ok(tot.flags.wing > 0 && tot.flags.rebound > 0, JSON.stringify(tot.flags));
+  assert.equal(tot.sum.switches, tot.flags.switchPlay, 'stats.switches counts the flag');
+  assert.ok(tot.flags.switchPlay > 0);
   assert.equal(tot.sum.oneTwosWon, tot.flags.onetwo);
   assert.equal(tot.sum.oneTwos, tot.flags.onetwo + tot.flags.onetwoLost);
   assert.ok(tot.sum.oneTwosWon <= tot.sum.oneTwos);
+});
+
+test('labels are wired through the real passes, and add nothing but their own fields', () => {
+  let flagged = 0;
+  for (const s of SEEDS) {
+    const ev = play(s).events;
+    ev.forEach((e, i) => {
+      if (!e.onetwo || e.type !== 'pass') return;
+      flagged++;
+      const prev = ev.slice(0, i).reverse().find((x) => x.type === 'pass' || x.type === 'intercept');
+      assert.ok(prev && prev.type === 'pass' && prev.side === e.side && prev.from === e.to && prev.to === e.from, `seed ${s}: no first pass before the return at ${e.t}`);
+      assert.ok(e.t - prev.t <= 3.01, `seed ${s}: ${e.t - prev.t} s between the passes`);
+      assert.ok(!prev.onetwo, 'chains are flagged once');
+    });
+  }
+  assert.ok(flagged > 0, 'no one-two in six matches');
+  // the same matches with every labeller switched off: identical events bar the new fields
+  const keep = {};
+  for (const k of ['crowd', 'oneTwo', 'wing', 'rebound']) keep[k] = Label[k];
+  Label.crowd = () => 0; Label.oneTwo = () => false; Label.wing = () => false; Label.rebound = () => false;
+  try {
+    for (const s of [1, 2, 3]) {
+      const off = Engine.simulate(strong, weaker, s);
+      const strip = (e) => { const c = { ...e }; delete c.switchPlay; delete c.onetwo; delete c.wing; delete c.rebound; return c; };
+      assert.equal(JSON.stringify(off.events), JSON.stringify(play(s).events.map(strip)), `seed ${s}`);
+    }
+  } finally { Object.assign(Label, keep); }
 });

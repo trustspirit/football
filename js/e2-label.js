@@ -76,16 +76,20 @@
   }
 
   // The return pass of a one-two: `from` (B) plays it back to `to` (A) within 3 s of A's pass to him
-  // (lp: the last completed pass, ax = where A stood playing it), A now beyond a defender who was
-  // ahead of him then.
+  // (lp: the last completed pass, ax = where A stood playing it, ot = it was itself a return, so a
+  // ping-pong chain is not flagged again). A is now ahead of B, at least 3 m further on, and beyond a defender
+  // who was ahead of him then and is within 9 m of him across the pitch.
+  const ONETWO_GAIN = 3; // m A has progressed
+  const ONETWO_LAT = 9; // m across, defender to A
   function oneTwo(world, lp, from, to, n) {
-    if (lp.from !== to || lp.to !== from || n - lp.n > ONETWO_N || sideOf(from) !== lp.side) return false;
+    if (lp.ot || lp.from !== to || lp.to !== from || n - lp.n > ONETWO_N || sideOf(from) !== lp.side) return false;
     const dir = lp.side === 'home' ? 1 : -1;
     const lo = lp.side === 'home' ? 11 : 0;
-    const x = world.px[to];
+    const x = world.px[to]; const y = world.py[to];
+    if ((x - lp.ax) * dir < ONETWO_GAIN || (x - world.px[from]) * dir < 0) return false; // (and not a ball played back)
     for (let q = lo; q < lo + 11; q++) {
       if (!world.on[q] || world.entry[q].slot.role === 'GK') continue;
-      if ((world.px[q] - lp.ax) * dir > 0 && (world.px[q] - x) * dir < 0) return true;
+      if ((world.px[q] - lp.ax) * dir > 0 && (world.px[q] - x) * dir < 0 && Math.abs(world.py[q] - y) <= ONETWO_LAT) return true;
     }
     return false;
   }
@@ -104,7 +108,7 @@
     switch (ev.type) {
       case 'pass':
         st.completed++;
-        if (ev.kind === 'switch' || ev.switchPlay) st.switches++;
+        if (ev.switchPlay) st.switches++;
         if (ev.onetwo) { st.oneTwos++; st.oneTwosWon++; }
         break;
       case 'intercept': if (ev.onetwo) st.oneTwos++; break; // side = the side that passed

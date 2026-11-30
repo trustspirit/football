@@ -88,7 +88,7 @@
       rcvP: -1, rcvX: 0, rcvY: 0, // the receiver's meeting point
       chH: -1, chA: -1, chN: -1, chType: 0, // who goes for the loose ball, chosen at tick chN
       dkx: 0, dky: 0, dtx: 0, dty: 0, // keeper's dive: take-off this tick, target
-      lp: { side: '', from: -1, to: -1, n: -1, ax: 0 }, // last completed pass (ax: where the passer stood)
+      lp: { side: '', from: -1, to: -1, n: -1, ax: 0, ot: false }, // last completed pass (ax: where the passer stood)
       passY: 0, passFrom: 0, swS: 0, // the pass in flight: where it was played from, the flank it was drawn to
       rbN: -1, rbSide: '', // the last save / woodwork: tick, side that shot
       cel: { side: 'home', scorer: -1, n0: 0 },

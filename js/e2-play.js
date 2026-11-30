@@ -528,7 +528,7 @@
           if (Label.oneTwo(w, lp, fl.from, p, M.n)) ev.onetwo = true;
         }
         M.emit(ev);
-        lp.side = side; lp.from = fl.from; lp.to = p; lp.n = M.n; lp.ax = M.passFrom;
+        lp.side = side; lp.from = fl.from; lp.to = p; lp.n = M.n; lp.ax = M.passFrom; lp.ot = ev.onetwo === true;
       } else {
         const ev = { type: 'intercept', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(p) };
         if (!isRestart(fl.kind) && Label.oneTwo(w, M.lp, fl.from, fl.to, M.n)) ev.onetwo = true; // the return was cut out
