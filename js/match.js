@@ -866,9 +866,14 @@
     // onside until the ball is played) and the ball is played into his path, so he does not have to carry it there
     const intoRun = ev.nextShot && !setPiece && !flank && ev.kind !== 'throw' && !ev.fk && !skipping;
     if (intoRun) {
-      const spot = shotSpot(r, S, ev.nextShot);
+      const dir = dirOf(S);
+      let spot = shotSpot(r, S, ev.nextShot);
+      if (ev.shotBack) {
+        const own = (spot.x - goalLineX(other(S))) * dir; // never behind where he already is
+        const back = Math.min(ev.shotBack, Math.max(0, own - (r.p.x - goalLineX(other(S))) * dir));
+        spot = inPitch({ x: spot.x - dir * back, y: spot.y }, 3);
+      }
       if (dist(r.p, spot) > 4) {
-        const dir = dirOf(S);
         const onside = () => (spot.x * dir > offsideLine(S) - 1 ? { x: (offsideLine(S) - 1) * dir, y: spot.y } : spot);
         for (let t = 0; t < 2 && !skipping; t += 0.15) {
           r.ov = { t: onside(), spd: 'sprint' };
@@ -1463,7 +1468,7 @@
     });
   }
 
-  async function step(ev, next) {
+  async function step(ev, next, after) {
     if (ev.minute !== undefined) {
       const label = mm(ev) + "'";
       if (clockEl.textContent !== label) clockEl.textContent = label;
@@ -1516,14 +1521,20 @@
         live.possession = ev.side;
         await collect(key(ev.side, ev.holder), 3);
         return simWait(0.9);
-      case 'pass':
+      case 'pass': {
+        const shotBy = (e, i) => e && ['goal', 'save', 'miss', 'nogoal'].includes(e.type) && e.side === ev.side && e.from === i
+          && (e.kind === 'shot' || e.kind === 'long') && !e.rebound && e.x != null;
+        // he beats his man first (take-on, one-two) and then shoots
+        const takeOn = next && (next.type === 'dribble' || next.type === 'onetwo') && next.ok && next.side === ev.side && next.from === ev.to;
         return doPass({
           ...ev,
           nextHeader: next && next.kind === 'header' && next.side === ev.side,
-          // the receiver shoots next (not a rebound): he makes his run into the shooting area for the pass
-          nextShot: next && ['goal', 'save', 'miss', 'nogoal'].includes(next.type) && next.side === ev.side && next.from === ev.to
-            && (next.kind === 'shot' || next.kind === 'long') && !next.rebound && next.x != null ? next : null,
+          // the receiver shoots next (not a rebound): he makes his run into the shooting area for the pass;
+          // if he takes a man on first, his run stops short of it by about what the take-on gains
+          nextShot: shotBy(next, ev.to) ? next : takeOn && shotBy(after, ev.to) ? after : null,
+          shotBack: takeOn && shotBy(after, ev.to) ? 14 : 0,
         });
+      }
       case 'intercept':
         return doIntercept(ev, next);
       case 'foul':
@@ -1670,7 +1681,9 @@
         // the next piece of play (the fourth official's board is not one: it can sit in between)
         let nx = n + 1;
         while (evs[nx] && evs[nx].type === 'added') nx++;
-        await step(evs[n], evs[nx]);
+        let nx2 = nx + 1;
+        while (evs[nx2] && evs[nx2].type === 'added') nx2++;
+        await step(evs[n], evs[nx], evs[nx2]);
         live.prevType = evs[n].type === 'added' ? live.prevType : evs[n].type;
       } catch (err) {
         // never leave the user stuck mid-match: jump to the final whistle
