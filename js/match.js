@@ -70,6 +70,15 @@
   const trail = [];
   // The referee trails play diagonally and runs in to show cards.
   const ref = { p: { x: W / 2, y: H / 2 + 8 }, v: { x: 0, y: 0 }, goal: null, ov: null, el: null };
+  // Looked up once: these are touched on every animation frame.
+  const ballEl = $('#ball');
+  const shadowEl = $('#ball-shadow');
+  const trailEl = $('#ball-trail');
+  const logEl = $('#log');
+  const clockEl = $('#clock');
+  // Only write a style when it actually changes (most tokens stand still most of the time).
+  const setTf = (el, v) => { if (el.tfNow !== v) { el.tfNow = v; el.style.transform = v; } };
+  const setOp = (el, v) => { if (el.opNow !== v) { el.opNow = v; el.style.opacity = v; } };
   let simT = 0;
   let last = 0;
   let rafGen = 0;
@@ -125,7 +134,10 @@
     return { x: (xp / 100) * W, y: (yp / 100) * H };
   }
 
-  const activeAgents = () => Object.values(agents).filter((o) => !o.gone);
+  // Players still on the pitch. Rebuilt only when someone leaves it (not on every physics step).
+  let activeList = [];
+  const refreshActive = () => { activeList = Object.values(agents).filter((o) => !o.gone); };
+  const activeAgents = () => activeList;
 
   // Top speed from pace: 50 -> 6.6 m/s, 97 -> ~9.4 m/s; jogging is ~62 % of that.
   function setPace(o, player) {
@@ -179,16 +191,20 @@
       if (focus && !live.kickoff) {
         const defTac = teams[other(attSide)].tactic || {};
         const pressSpd = defTac.press === 'high' ? 1.05 : defTac.press === 'low' ? 0.75 : 0.9;
-        const pressers = list
-          .filter((o) => o.side !== attSide && o.role !== 'GK' && !o.ov && !o.off)
-          .sort((a, b) => dist(a.p, focus) - dist(b.p, focus));
-        if (pressers[0]) {
-          pressers[0].goal = inPitch({ x: focus.x + dirOf(attSide) * 1.6, y: focus.y });
-          pressers[0].max = pressers[0].sprint * pressSpd;
+        let p1 = null; let p2 = null; let d1 = Infinity; let d2 = Infinity;
+        for (let n = 0; n < list.length; n++) {
+          const o = list[n];
+          if (o.side === attSide || o.role === 'GK' || o.ov || o.off) continue;
+          const dd = dist(o.p, focus);
+          if (dd < d1) { p2 = p1; d2 = d1; p1 = o; d1 = dd; } else if (dd < d2) { p2 = o; d2 = dd; }
         }
-        if (pressers[1]) {
-          pressers[1].goal = lerpP(pressers[1].goal, focus, 0.45);
-          pressers[1].max = pressers[1].jog * 1.2;
+        if (p1) {
+          p1.goal = inPitch({ x: focus.x + dirOf(attSide) * 1.6, y: focus.y });
+          p1.max = p1.sprint * pressSpd;
+        }
+        if (p2) {
+          p2.goal = lerpP(p2.goal, focus, 0.45);
+          p2.max = p2.jog * 1.2;
         }
       }
       if (ball.mode === 'held' && ball.holder) {
@@ -241,7 +257,7 @@
       o.p.x = clamp(o.p.x + o.v.x * dt, 0.5, W - 0.5);
       o.p.y = clamp(o.p.y + o.v.y * dt, o.off ? -4 : 0.5, o.off ? H + 4 : H - 0.5);
       o.stride += Math.hypot(o.v.x, o.v.y) * dt * 2.4;
-      if (o.off && (o.p.y < -2 || o.p.y > H + 2)) { o.gone = true; o.el.hidden = true; }
+      if (o.off && (o.p.y < -2 || o.p.y > H + 2)) { o.gone = true; o.el.hidden = true; refreshActive(); }
       if (simT > o.nextOff) {
         const att = live.possession === o.side && (o.role === 'FWD' || o.role === 'MID');
         o.offs = { dx: rand(-3, 3) + (att ? rand(0, 6) : 0), dy: rand(-4, 4) };
@@ -291,7 +307,7 @@
     }
     const moved = dist(before, ball.p);
     ball.speed = dt > 0 ? moved / dt : 0;
-    ball.spin += moved * 55;
+    ball.spin = (ball.spin + moved * 55) % 360;
   }
 
   function finishFlight() {
@@ -366,31 +382,33 @@
     activeAgents().forEach((o) => {
       const sp = Math.hypot(o.v.x, o.v.y);
       const bob = Math.sin(o.stride) * Math.min(1, sp / 6) * 1.6;
-      o.el.style.transform = `translate3d(${px(o.p.x)}px, ${(o.p.y * pxPerM + bob).toFixed(1)}px, 0) translate(-50%, -50%)`;
+      setTf(o.el, `translate3d(${px(o.p.x)}px, ${(o.p.y * pxPerM + bob).toFixed(1)}px, 0) translate(-50%, -50%)`);
       const has = ball.holder === o.key && ball.mode === 'held';
       if (o.hasBall !== has) { o.hasBall = has; o.el.classList.toggle('has-ball', has); }
     });
-    if (ref.el) ref.el.style.transform = `translate3d(${px(ref.p.x)}px, ${px(ref.p.y)}px, 0) translate(-50%, -50%)`;
-    const b = $('#ball');
-    const s = $('#ball-shadow');
+    if (ref.el) setTf(ref.el, `translate3d(${px(ref.p.x)}px, ${px(ref.p.y)}px, 0) translate(-50%, -50%)`);
+    const b = ballEl;
+    const s = shadowEl;
     const lift = ball.h * pxPerM * 1.1;
     const bx = px(ball.p.x);
     const by = px(ball.p.y);
-    b.style.opacity = String(ball.alpha);
-    b.style.transform = `translate3d(${bx}px, ${(ball.p.y * pxPerM - lift).toFixed(1)}px, 0) translate(-50%, -50%) scale(${(1 + ball.h * 0.09).toFixed(3)}) rotate(${ball.spin.toFixed(0)}deg)`;
-    s.style.opacity = String(ball.alpha * Math.max(0.12, 0.55 - ball.h * 0.07));
-    s.style.transform = `translate3d(${bx}px, ${by}px, 0) translate(-50%, -50%) scale(${(1 + ball.h * 0.14).toFixed(3)})`;
+    setOp(b, String(ball.alpha));
+    setTf(b, `translate3d(${bx}px, ${(ball.p.y * pxPerM - lift).toFixed(1)}px, 0) translate(-50%, -50%) scale(${(1 + ball.h * 0.09).toFixed(3)}) rotate(${ball.spin.toFixed(0)}deg)`);
+    setOp(s, (ball.alpha * Math.max(0.12, 0.55 - ball.h * 0.07)).toFixed(2));
+    setTf(s, `translate3d(${bx}px, ${by}px, 0) translate(-50%, -50%) scale(${(1 + ball.h * 0.14).toFixed(3)})`);
 
     // motion trail for fast balls
-    trail.unshift({ x: ball.p.x, y: ball.p.y, lift, fast: ball.speed > 14 && ball.mode === 'flight' });
-    trail.length = Math.min(trail.length, 6);
-    const dots = $('#ball-trail').children;
+    // ring of 6 reused entries: no garbage per frame
+    const tr = trail.length < 6 ? {} : trail.pop();
+    tr.x = ball.p.x; tr.y = ball.p.y; tr.lift = lift; tr.fast = ball.speed > 14 && ball.mode === 'flight';
+    trail.unshift(tr);
+    const dots = trailEl.children;
     for (let i = 0; i < dots.length; i++) {
       const t = trail[i + 1];
       const d = dots[i];
-      if (!t || !t.fast || skipping) { d.style.opacity = '0'; continue; }
-      d.style.transform = `translate3d(${px(t.x)}px, ${(t.y * pxPerM - t.lift).toFixed(1)}px, 0) translate(-50%, -50%) scale(${1 - i * 0.15})`;
-      d.style.opacity = String(0.35 - i * 0.07);
+      if (!t || !t.fast || skipping) { setOp(d, '0'); continue; }
+      setTf(d, `translate3d(${px(t.x)}px, ${(t.y * pxPerM - t.lift).toFixed(1)}px, 0) translate(-50%, -50%) scale(${1 - i * 0.15})`);
+      setOp(d, String(0.35 - i * 0.07));
     }
   }
 
@@ -398,21 +416,29 @@
   function frame(now, gen) {
     if (gen !== rafGen) return;
     // rAF timestamps can be slightly earlier than performance.now() taken in start(): never go back in time
-    const real = clamp((now - last) / 1000, 0, 0.05);
+    // A slow frame (down to 10 fps) is caught up with extra physics steps instead of slowing the match down.
+    const real = clamp((now - last) / 1000, 0, 0.1);
     last = now;
     const total = real * speed * TIME_SCALE;
     const n = Math.ceil(total / 0.04) || 1;
+    const dt = total / n;
+    plan(); // decisions once per frame; only the cheap integration is sub-stepped
     for (let k = 0; k < n; k++) {
-      const dt = total / n;
       simT += dt;
-      plan();
       stepAgents(dt);
       stepRef(dt);
       stepBall(dt);
     }
-    const due = timers.filter((t) => t.at <= simT && t.run === runId);
-    timers = timers.filter((t) => t.at > simT);
-    due.forEach((t) => t.resolve());
+    if (timers.length) {
+      const due = [];
+      const keep = [];
+      for (let k = 0; k < timers.length; k++) {
+        const t = timers[k];
+        if (t.at > simT) keep.push(t); else if (t.run === runId) due.push(t);
+      }
+      timers = keep;
+      due.forEach((t) => t.resolve());
+    }
     draw();
     // the crowd gets louder as an attack nears the box
     if (now - lastTension > 400) {
@@ -446,12 +472,15 @@
     return { x: (xp / 100) * W, y: clamp((yp / 100) * H, 4, H - 4) };
   };
 
+  let bannerTimer = 0;
   function banner(text, side) {
     if (skipping) return;
     const el = $('#banner');
     el.textContent = text;
     el.className = 'banner is-on' + (side ? ' banner--' + side : '');
-    setTimeout(() => { el.className = 'banner'; }, 1300 / speed);
+    // one timer: an older banner's timeout must not wipe a newer banner early
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => { el.className = 'banner'; }, 1300 / speed);
   }
 
   // Referee holds the card up; the booked player's token flashes in the card colour.
@@ -493,7 +522,7 @@
     const t = document.createElement('span');
     t.textContent = text;
     li.append(m, t);
-    $('#log').prepend(li);
+    logEl.prepend(li);
   }
 
   function setScore() {
@@ -524,9 +553,52 @@
     return { A, T };
   }
 
+  // Taking possession never teleports the ball. A loose ball is run onto; if the player
+  // cannot get there in time (or someone else has it) the ball is rolled to his feet.
+  async function collect(k, maxSec = 2.5) {
+    const o = agents[k];
+    if (ball.mode === 'held' && ball.holder === k) return;
+    if (skipping || o.off || ball.alpha === 0) {
+      if (ball.alpha === 0) ball.p = footOf(k); // it was out of sight (out of play): put back at his feet
+      holdBy(k);
+      return;
+    }
+    const near = 1.3;
+    if (ball.mode !== 'held') {
+      const before = o.ov;
+      for (let t = 0; t < maxSec && dist(o.p, ball.p) > near && !skipping; t += 0.1) {
+        o.ov = { t: { x: ball.p.x, y: ball.p.y }, spd: 'sprint', acc: 16 };
+        await simWait(0.1);
+      }
+      o.ov = before;
+    }
+    if (!skipping && dist(o.p, ball.p) > near + 0.6) {
+      const before = o.ov;
+      o.ov = { t: { x: o.p.x, y: o.p.y }, spd: 'sprint' }; // waits for it instead of drifting back into shape
+      await kick(footOf(k), { air: false, arrive: 3, dec: 4, h1: 0, then: { mode: 'dead' }, silent: ball.mode !== 'held' });
+      o.ov = before;
+    }
+    holdBy(k);
+  }
+
+  // Where `o` can really be when a ball takes T seconds to get to A: A itself if he makes it,
+  // otherwise the point on his run that he reaches (agents need time to accelerate and to settle).
+  function reachSpot(o, A, T) {
+    const d = dist(o.p, A);
+    const can = o.sprint * 0.7 * T + 0.8;
+    return d <= can ? A : lerpP(o.p, A, can / d);
+  }
+  // The passer waits (a moment) for a team-mate's run before playing a ball into a fixed area.
+  async function waitForRun(r, A, prof, maxSec = 2.4) {
+    for (let w = 0; w < maxSec && !skipping; w += 0.15) {
+      if (dist(r.p, A) <= r.sprint * 0.7 * flightTime(dist(ball.p, A), prof) + 1.5) return;
+      await simWait(0.15);
+    }
+  }
+
   async function carry(k, side, sec, reach = 6) {
     const c = agents[k];
-    if (ball.holder !== k) holdBy(k);
+    await collect(k);
     c.run = inPitch({ x: c.p.x + dirOf(side) * rand(reach * 0.3, reach), y: c.p.y + rand(-3, 3) }, 3);
     await simWait(sec);
     c.run = null;
@@ -538,6 +610,8 @@
     let t = 0;
     while (t < maxSec && (t < minSec || dist(o.p, spot) > 0.9)) {
       if (skipping) break;
+      // boxed in by other players a step away from the spot: that is close enough
+      if (t >= minSec && dist(o.p, spot) < 2.2 && Math.hypot(o.v.x, o.v.y) < 0.4) break;
       await simWait(0.2);
       t += 0.2;
     }
@@ -616,21 +690,24 @@
 
     // crosses are swung into the six-yard / penalty-spot area, cut-backs pulled back to the spot
     const flank = ev.kind === 'cross' || ev.kind === 'cutback';
-    const { A } = setPiece
-      ? { A: inPitch({ x: goalLineX(S) - dirOf(S) * rand(6, 11), y: 34 + rand(-7, 7) }) }
-      : ev.kind === 'cross' ? { A: inPitch({ x: goalLineX(S) - dirOf(S) * rand(5, 12), y: 34 + rand(-8, 8) }) }
-        : ev.kind === 'cutback' ? { A: inPitch({ x: goalLineX(S) - dirOf(S) * rand(10, 15), y: 34 + rand(-6, 6) }) }
-          : meetingPoint(r, prof, S);
+    let A = setPiece ? inPitch({ x: goalLineX(S) - dirOf(S) * rand(6, 11), y: 34 + rand(-7, 7) })
+      : ev.kind === 'cross' ? inPitch({ x: goalLineX(S) - dirOf(S) * rand(5, 12), y: 34 + rand(-8, 8) })
+        : ev.kind === 'cutback' ? inPitch({ x: goalLineX(S) - dirOf(S) * rand(10, 15), y: 34 + rand(-6, 6) })
+          : meetingPoint(r, prof, S).A;
+    r.ov = { t: A, spd: 'sprint' };
+    // a ball into the box is only delivered once the runner can get on the end of it
+    if (setPiece || flank) await waitForRun(r, A, prof);
+    A = reachSpot(r, A, flightTime(dist(ball.p, A), prof));
     r.ov = { t: A, spd: 'sprint' };
     if (flank && Math.random() < 0.6) log(mm(ev), `${playerOf(S, ev.from).short} ${ev.kind === 'cross' ? '크로스' : '컷백'} → ${playerOf(S, ev.to).short}`, S);
     const header = (ev.kind === 'cross' || setPiece) && ev.nextHeader;
-    await kick(A, { ...prof, h1: header ? 1.9 : 0, then: { mode: header ? 'hover' : prof.air ? 'dead' : 'held', holder: toK } });
+    await kick(A, { ...prof, h1: header ? 1.9 : 0, then: header ? { mode: 'hover', holder: toK } : { mode: 'dead' } });
     if (setPiece) { live.setPiece = null; agents[fromK].ov = null; Object.values(agents).forEach((o) => { o.spot = null; }); }
     if (prof.air && !header) {
       const d = dist(ball.p, agents[fromK].p) || 1;
       const dir = { x: (A.x - agents[fromK].p.x) / d, y: (A.y - agents[fromK].p.y) / d };
       await bounceAndRoll(A, dir, toK);
-    }
+    } else if (!header) await collect(toK, 2);
     r.ov = null;
   }
 
@@ -657,19 +734,22 @@
     const seg = { x: A.x - P0.x, y: A.y - P0.y };
     const L2 = seg.x * seg.x + seg.y * seg.y || 1;
     const u = clamp(((d.p.x - P0.x) * seg.x + (d.p.y - P0.y) * seg.y) / L2, 0.35, 0.92);
-    const C = setPiece ? A : { x: P0.x + seg.x * u, y: P0.y + seg.y * u };
+    // cut out on the passing lane — or, if the defender is too far off it, the pass is simply
+    // misplaced towards him: he has to be where the ball is when he wins it
+    let C = setPiece ? A : { x: P0.x + seg.x * u, y: P0.y + seg.y * u };
+    C = reachSpot(d, C, flightTime(dist(P0, C), { ...prof, arrive: 8 }));
     r.ov = { t: A, spd: 'sprint' };
     d.ov = { t: C, spd: 'sprint', acc: 16 };
     const aerial = prof.air;
     const keeper = d.role === 'GK';
-    await kick(C, { ...prof, arrive: 8, h1: aerial ? (keeper ? 2.2 : 1.8) : 0, then: { mode: keeper ? 'held' : 'dead', holder: byK } });
+    await kick(C, { ...prof, arrive: 8, h1: aerial ? (keeper ? 2.2 : 1.8) : 0, then: { mode: 'dead' } });
     if (setPiece) { live.setPiece = null; agents[fromK].ov = null; Object.values(agents).forEach((o) => { o.spot = null; }); }
     live.possession = D;
     if (ev.out) {
       // touched out over the sideline
       const out = { x: clamp(C.x + rand(-5, 5), 2, W - 2), y: C.y < H / 2 ? -1.2 : H + 1.2 };
       d.ov = null;
-      await kick(out, aerial ? { air: true, T: 0.6, peakAbs: 1.5, h0: ball.h, h1: 0 } : { air: false, arrive: 4, dec: 4 });
+      await kick(out, aerial ? { air: true, T: Math.max(0.6, dist(ball.p, out) / 20), peakAbs: 1.5, h0: ball.h, h1: 0 } : { air: false, arrive: 4, dec: 4 });
       live.lastOut = { ...out };
       ball.alpha = 0;
       r.ov = null;
@@ -679,7 +759,7 @@
       // cleared behind the byline: the engine gives a corner, so the ball really goes out
       const out = { x: goalLineX(S) + dirOf(S) * 1.5, y: next.top ? rand(6, 22) : H - rand(6, 22) };
       d.ov = null;
-      await kick(out, aerial ? { air: true, T: 0.55, peakAbs: 2.4, h0: ball.h, h1: 0.4 } : { air: false, arrive: 6, dec: 3 });
+      await kick(out, aerial ? { air: true, T: Math.max(0.55, dist(ball.p, out) / 20), peakAbs: 2.4, h0: ball.h, h1: 0.4 } : { air: false, arrive: 6, dec: 3 });
       ball.alpha = 0;
       if (Math.random() < 0.5) log(mm(ev), `${playerOf(D, ev.by).short} ${aerial ? '헤딩' : '태클'}으로 걷어냄 — 코너킥`, D);
       r.ov = null;
@@ -692,7 +772,10 @@
       await kick(away, { air: true, T: 0.7, peakAbs: 2.2, h0: 1.8, h1: 0, then: { mode: 'dead' } });
       const dd = dist(away, C) || 1;
       await bounceAndRoll(away, { x: (away.x - C.x) / dd, y: (away.y - C.y) / dd }, byK);
-    } else if (!keeper) holdBy(byK);
+    } else {
+      d.ov = null;
+      await collect(byK, 2);
+    }
     r.ov = null;
     d.ov = null;
     if (Math.random() < 0.25 || setPiece) {
@@ -707,7 +790,7 @@
   async function toShotSpot(k, S, ev) {
     if (ev.x == null || skipping) return;
     const c = agents[k];
-    if (ball.holder !== k) holdBy(k);
+    await collect(k);
     const fx = shotDepth(ev.x) * W;
     const want = inPitch({
       x: S === 'home' ? fx : W - fx,
@@ -784,15 +867,9 @@
         if (!toCorner) {
           // loose ball: the keeper scrambles, but whoever the engine says gets there first, does
           const taker = nextTaker(next) || gkK;
-          const tk = agents[taker];
-          gk.ov = { t: loose, spd: 'sprint' };
-          if (tk && taker !== gkK) {
-            tk.ov = { t: loose, spd: 'sprint' };
-            await arrive(tk, loose, 0, 3);
-            gk.ov = null;
-            tk.ov = null;
-          } else await simWait(0.9);
-          holdBy(taker);
+          if (taker !== gkK) gk.ov = { t: loose, spd: 'sprint' };
+          await collect(taker, 3);
+          gk.ov = null;
         } else ball.alpha = 0;
       } else holdBy(gkK);
     } else if (ev.woodwork) {
@@ -806,12 +883,7 @@
       await kick(back, { air: true, T: 0.6, h0: ball.h, h1: 0, peakAbs: ev.woodwork === 'bar' ? 2.5 : 0.8, then: { mode: 'dead' }, silent: true });
       const taker = nextTaker(next);
       const tk = taker && agents[taker];
-      if (tk) {
-        tk.ov = { t: back, spd: 'sprint' };
-        await arrive(tk, back, 0, 3);
-        tk.ov = null;
-        holdBy(taker);
-      }
+      if (tk) await collect(taker, 3);
     } else if (ev.type === 'goal' || ev.type === 'nogoal') {
       await kick(target, { ...opts, then: { mode: 'dead' } });
       const net = { x: lineX + dirOf(S) * 1.5, y: gy + rand(-0.6, 0.6) };
@@ -853,14 +925,19 @@
     live.foulSpot = spot;
     // if the decision needs a different place (e.g. into the box), the victim carries the ball there first
     if (dist(v.p, spot) > 2.5 && !skipping) {
-      holdBy(vicK);
+      await collect(vicK);
       v.ov = { t: spot, spd: 'sprint' };
-      await arrive(v, spot, 0, 2.5);
+      await arrive(v, spot, 0, 3.5);
     }
-    v.p = { ...spot };
-    // the challenge
+    if (skipping) v.p = { ...spot };
+    // the challenge: the fouler has to get to his man first
+    v.ov = { t: { ...v.p }, spd: 2 };
+    for (let t = 0; t < 1.6 && dist(f.p, v.p) > 1.8 && !skipping; t += 0.1) {
+      f.ov = { t: { ...v.p }, spd: 'sprint', acc: 20 };
+      await simWait(0.1);
+    }
     f.ov = { t: { ...v.p }, spd: 'sprint', acc: 20 };
-    await simWait(0.35);
+    await simWait(0.3);
     v.el.classList.add('is-down');
     v.ov = { t: { ...v.p }, spd: 0.5 };
     f.ov = { t: { x: f.p.x - dirOf(ev.victimSide) * 1, y: f.p.y }, spd: 2 };
@@ -922,7 +999,7 @@
     if (!ev.direct && ev.x < 55) {
       // taken short: play on from the taker's feet
       t.ov = null;
-      holdBy(k);
+      await collect(k);
       live.setPiece = null;
       Object.values(agents).forEach((o) => { o.spot = null; });
     }
@@ -974,11 +1051,11 @@
     const spot = { x, y: top ? 0.2 : H - 0.2 };
     live.lastOut = null;
     live.possession = ev.side;
-    Object.assign(ball, { p: { ...spot }, h: 0, mode: 'dead', holder: null, alpha: 0, dest: null });
+    // the ball waits on the touchline (in sight) while the taker comes over to pick it up
+    Object.assign(ball, { p: { ...spot }, h: 0, mode: 'dead', holder: null, alpha: 1, dest: null });
     t.ov = { t: { x, y: top ? 0.6 : H - 0.6 }, spd: 'sprint' };
     if (Math.random() < 0.4) log(mm(ev), `${teams[ev.side].name} 스로인 — ${playerOf(ev.side, ev.holder).short}`, ev.side);
     await arrive(t, t.ov.t, 1.2);
-    ball.p = { x: t.p.x, y: t.p.y };
     ball.alpha = 1;
     ball.mode = 'hover';
     ball.holder = k;
@@ -999,7 +1076,7 @@
     const d = agents[dk];
     live.possession = S;
     live.kickoff = false;
-    if (ball.holder !== ck || ball.mode !== 'held') holdBy(ck);
+    await collect(ck);
     const dir = dirOf(S);
     const meet = inPitch({ x: c.p.x + dir * 5, y: c.p.y + rand(-1, 1) }, 3);
     c.ov = { t: meet, spd: 'sprint' };
@@ -1027,11 +1104,14 @@
       d.ov = null;
       c.ov = null;
     } else {
-      d.ov = { t: { ...c.p }, spd: 'sprint', acc: 22 };
-      await simWait(0.25);
+      // the tackler has to reach the carrier before he can take the ball off him
+      for (let t = 0; t < 1.8 && (t < 0.25 || dist(d.p, c.p) > 1.7) && !skipping; t += 0.1) {
+        d.ov = { t: { ...c.p }, spd: 'sprint', acc: 22 };
+        await simWait(0.1);
+      }
       c.ov = null;
       d.ov = null;
-      holdBy(dk);
+      await collect(dk, 1);
       live.possession = D;
       if (Math.random() < 0.4) log(mm(ev), `${playerOf(D, ev.by).short} 태클로 공 탈취`, D);
       await simWait(0.3);
@@ -1060,7 +1140,8 @@
 
   async function step(ev, next) {
     if (ev.minute !== undefined) {
-      $('#clock').textContent = mm(ev) + "'";
+      const label = mm(ev) + "'";
+      if (clockEl.textContent !== label) clockEl.textContent = label;
       live.minute = ev.minute + (ev.plus || 0);
     }
     const name = (side, i) => playerOf(side, i).short;
@@ -1074,15 +1155,16 @@
         live.possession = ev.side;
         Object.assign(ball, { p: { x: W / 2, y: H / 2 }, h: 0, mode: 'dead', holder: null, fl: null, alpha: 1, dest: null });
         const k = key(ev.side, ev.holder);
-        agents[k].ov = { t: { x: W / 2 - dirOf(ev.side) * 0.7, y: H / 2 }, spd: 5 };
+        agents[k].ov = { t: { x: W / 2 - dirOf(ev.side) * 0.7, y: H / 2 }, spd: 7 };
         if (ev.minute === 0 && result.referee) log(0, `주심 ${result.referee.name} — ${refStyle(result.referee.strict)}`, null);
         if (ev.minute === 0 || ev.minute === 45) {
           log(mm(ev), `${teams[ev.side].name} 킥오프`, ev.side);
           Sound.whistle('short');
         }
-        await simWait(ev.minute === 0 ? 1.2 : 3.2);
+        // not before the taker is back on the centre spot (he may have been celebrating in the corner)
+        await arrive(agents[k], agents[k].ov.t, ev.minute === 0 ? 1.2 : 3.2, 10);
         agents[k].ov = null;
-        holdBy(k);
+        await collect(k);
         return simWait(0.3);
       }
       case 'goalkick': {
@@ -1094,15 +1176,16 @@
         g.ov = { t: spot, spd: 4 };
         if (Math.random() < 0.5) log(mm(ev), `${teams[ev.side].name} 골킥 — ${playerOf(ev.side, ev.holder).short}`, ev.side);
         Object.assign(ball, { p: { ...spot }, h: 0, mode: 'dead', holder: null, alpha: 0 });
-        await simWait(1.2);
-        ball.alpha = 1;
+        await simWait(0.7);
+        ball.alpha = 1; // placed on the six-yard line; the keeper walks over to take it
+        await arrive(g, spot, 0.5, 6);
         g.ov = null;
-        holdBy(k);
+        await collect(k);
         return simWait(0.6);
       }
       case 'gkball':
         live.possession = ev.side;
-        holdBy(key(ev.side, ev.holder));
+        await collect(key(ev.side, ev.holder), 3);
         return simWait(0.9);
       case 'pass':
         return doPass({ ...ev, nextHeader: next && next.kind === 'header' && next.side === ev.side });
@@ -1202,7 +1285,7 @@
         await carry(fromK, S, rand(0.3, 0.8), 6);
         const r = agents[toK];
         const prof = PASS[ev.kind] || PASS.short;
-        const A = meetingPoint(r, prof, S);
+        const { A } = meetingPoint(r, prof, S);
         r.ov = { t: A, spd: 'sprint' };
         await kick(A, { ...prof, then: { mode: 'dead' } });
         Sound.whistle('short');
@@ -1444,6 +1527,7 @@
       });
     });
     live.kickoff = true;
+    refreshActive();
     Object.values(agents).forEach((o) => { o.p = shapeTarget(o); o.goal = { ...o.p }; });
   }
 
@@ -1472,6 +1556,7 @@
     });
     Object.assign(ball, { p: { x: W / 2, y: H / 2 }, h: 0, mode: 'dead', holder: null, fl: null, alpha: 1, dest: null });
 
+    resetStage();
     document.body.classList.add('is-playing');
     $('#draft').hidden = true;
     $('#match').hidden = false;
@@ -1499,10 +1584,21 @@
     play(runId);
   }
 
+  // Effects of a match that was left or replayed half-way (banner, card, bulging net) must not linger.
+  function resetStage() {
+    clearTimeout(bannerTimer);
+    $('#banner').className = 'banner';
+    $('#card-show').className = 'card-show';
+    $('#pitch').classList.remove('is-goal', 'net-r', 'net-l');
+    trail.length = 0;
+  }
+
   function stop() {
     runId++;
     rafGen++;
     timers = [];
+    ball.fl = null;
+    resetStage();
   }
 
   function leave() {
@@ -1548,5 +1644,6 @@
   $('#back').addEventListener('click', leave);
   $('#exit').addEventListener('click', leave);
 
-  window.Match = { start, onBack: (cb) => { backCb = cb; } };
+  // `debug` exposes live state to the playback tests (tests/match.test.js)
+  window.Match = { start, onBack: (cb) => { backCb = cb; }, debug: () => ({ ball, agents, live }) };
 })();

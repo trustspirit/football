@@ -496,7 +496,8 @@
           lastPasser = taker;
           holder = to.i;
         } else {
-          const by = nearestOpponent(other(side), 100 - to.e.slot.x, 100 - to.e.slot.y, (e) => e.slot.role !== 'GK');
+          // the opponent closest to the receiver (nearestOpponent takes the throwing team's coordinates)
+          const by = nearestOpponent(other(side), to.e.slot.x, to.e.slot.y, (e) => e.slot.role !== 'GK');
           events.push({ type: 'intercept', kind: 'throw', side, from: taker, to: to.i, by, minute: Math.floor(minute) });
           turnover(other(side), by);
         }
