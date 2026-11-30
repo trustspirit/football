@@ -236,7 +236,9 @@ test('in on goal after a through ball: shoot or take the man on, rarely pass bac
     const ev = simulate(strong, weaker, s).events;
     ev.forEach((e, i) => {
       const L = e.side === 'home' ? strong : weaker;
-      if (e.type === 'pass' && e.kind !== 'throw' && L[e.from].slot.x >= 70) {
+      // open play only: a corner or free kick aimed at a centre-back who has come up is not a back pass
+      // (nor is the kick-off, which a forward plays back from the centre spot)
+      if (e.type === 'pass' && !['throw', 'corner', 'fkcross'].includes(e.kind) && L[e.from].slot.x >= 70 && ev[i - 1].type !== 'kickoff') {
         fwdPasses++;
         if (L[e.from].slot.x - L[e.to].slot.x > 30) longBack++;
       }
@@ -510,4 +512,88 @@ test('one-twos: players combine past a defender, better passers pull it off more
   assert.ok(average.perMatch > 1 && average.perMatch < 12, `one-twos per match ${average.perMatch}`);
   assert.ok(passers.perMatch > average.perMatch * 1.3, `attempts: passers ${passers.perMatch} vs average ${average.perMatch}`);
   assert.ok(passers.rate > average.rate + 0.08, `success: passers ${passers.rate.toFixed(2)} vs average ${average.rate.toFixed(2)}`);
+});
+
+test('switching play: when the block is dragged to one side, players with vision move the ball to the other', () => {
+  const run = (lu) => {
+    let n = 0; let long = 0;
+    for (let s = 1; s <= 300; s++) {
+      const r = simulate(lu, clones(), s);
+      r.events.forEach((e) => {
+        if (!e.switchPlay || e.side !== 'home') return;
+        n++;
+        if (e.kind === 'switch') long++;
+        // it really goes across: from one side of the pitch towards the other
+        const from = lu[e.from].slot.y; const to = lu[e.to].slot.y;
+        assert.ok(Math.abs(to - from) >= 30, `seed ${s}: switch from y=${from} to y=${to}`);
+        assert.ok(Math.abs(from - 50) >= 10, `seed ${s}: switch started centrally (y=${from})`);
+      });
+      assert.equal(r.stats.home.switches, r.events.filter((e) => e.switchPlay && e.side === 'home').length);
+    }
+    return { perMatch: n / 300, long: long / 300 };
+  };
+  const average = run(clones());
+  const playmakers = run(clones({ pas: 92 }));
+  assert.ok(average.perMatch > 0.3, `switches per match ${average.perMatch}`);
+  assert.ok(average.long > 0.1, `long switches per match ${average.long}`);
+  assert.ok(playmakers.perMatch > average.perMatch * 1.3, `playmakers ${playmakers.perMatch} vs average ${average.perMatch}`);
+});
+
+test('a goal is only ruled out for offside when it is scored straight from the run in behind', () => {
+  let ruledOut = 0;
+  for (let s = 1; s <= 1500; s++) {
+    const ev = simulate(strong, weaker, s).events;
+    ev.forEach((e, i) => {
+      if (e.type !== 'nogoal') return;
+      ruledOut++;
+      const prev = ev[i - 1];
+      // the event before it is the through ball / ball over the top to the same player
+      assert.equal(prev.type, 'pass', `seed ${s}: goal ruled out after a ${prev.type}`);
+      assert.ok(prev.kind === 'through' || prev.kind === 'long', `seed ${s}: ruled out after a ${prev.kind} pass`);
+      assert.equal(prev.to, e.from);
+      assert.equal(e.kind, 'shot');
+    });
+  }
+  assert.ok(ruledOut >= 5, `goals ruled out in 1500 matches: ${ruledOut}`);
+});
+
+test('the event stream is consistent: the clock never runs back, the ball is played by whoever has it, stats match events', () => {
+  const SHOTS = new Set(['goal', 'save', 'miss', 'nogoal']);
+  const opp = (x) => (x === 'home' ? 'away' : 'home');
+  const forms = Object.keys(global.FORMATIONS);
+  for (let s = 1; s <= 300; s++) {
+    const home = lineup(forms[s % forms.length], strong.map((e) => e.player.id));
+    const away = lineup(forms[(s * 3 + 1) % forms.length], weaker.map((e) => e.player.id));
+    const r = simulate(home, away, s * 7717, null, { stamina: s % 2 === 0, bench: { home: [P.kane, P.pedri], away: [P.salah, P.rodri] } });
+    let holder = null; let clock = -1; const n = { home: {}, away: {} };
+    r.events.forEach((e, i) => {
+      const nx = r.events[i + 1];
+      if (e.type === 'half') clock = 45;
+      if (e.minute !== undefined && e.type !== 'half') {
+        const abs = e.minute + (e.plus || 0);
+        assert.ok(abs >= clock, `seed ${s}: ${e.type} at ${abs}' after ${clock}'`);
+        clock = abs;
+      }
+      const plays = ['pass', 'intercept', 'offside', 'dribble', 'onetwo'].includes(e.type) || SHOTS.has(e.type);
+      if (plays && holder && !['throw', 'corner', 'fkcross'].includes(e.kind)) {
+        assert.deepEqual({ side: e.side, i: e.from }, holder, `seed ${s}: ${e.type} by a player who does not have the ball (after ${r.events[i - 1].type})`);
+      }
+      if (['kickoff', 'goalkick', 'gkball', 'freekick', 'penalty', 'corner', 'throwin'].includes(e.type)) holder = { side: e.side, i: e.holder };
+      else if (e.type === 'pass') holder = { side: e.side, i: e.to };
+      else if (e.type === 'intercept') holder = nx && (nx.type === 'corner' || nx.type === 'throwin') ? null : { side: opp(e.side), i: e.by };
+      else if (e.type === 'dribble') holder = nx && nx.type === 'foul' ? null : e.ok ? { side: e.side, i: e.from } : { side: opp(e.side), i: e.by };
+      else if (e.type === 'onetwo') holder = e.ok ? { side: e.side, i: e.from } : { side: opp(e.side), i: e.by };
+      else if (e.type !== 'added' && e.type !== 'sub') holder = null;
+      if (e.side) n[e.side][e.type] = (n[e.side][e.type] || 0) + 1;
+    });
+    for (const side of ['home', 'away']) {
+      const st = r.stats[side]; const c = (k) => n[side][k] || 0;
+      assert.equal(st.shots, c('goal') + c('save') + c('miss'), `seed ${s}: shots`);
+      assert.equal(st.onTarget, c('goal') + c('save'), `seed ${s}: on target`);
+      assert.equal(st.corners, c('corner'), `seed ${s}: corners`);
+      assert.equal(st.fouls, c('foul'), `seed ${s}: fouls`);
+      assert.equal(st.offsides, c('offside') + c('nogoal'), `seed ${s}: offsides`);
+      assert.ok(st.completed <= st.passes);
+    }
+  }
 });

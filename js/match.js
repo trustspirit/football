@@ -10,7 +10,7 @@
   const $ = (s) => document.querySelector(s);
   const W = 105;
   const H = 68;
-  const TIME_SCALE = 3;           // simulated seconds per real second at 1x
+  const TIME_SCALE = 2.5;         // simulated seconds per real second at 1x
   const other = (s) => (s === 'home' ? 'away' : 'home');
   const key = (side, i) => `${side}-${i}`;
   const rand = (a, b) => a + Math.random() * (b - a);
@@ -139,9 +139,9 @@
   const refreshActive = () => { activeList = Object.values(agents).filter((o) => !o.gone); };
   const activeAgents = () => activeList;
 
-  // Top speed from pace: 50 -> 6.6 m/s, 97 -> ~9.4 m/s; jogging is ~62 % of that.
+  // Top speed from pace: 50 -> 5.8 m/s, 97 -> ~8.4 m/s; jogging is ~62 % of that.
   function setPace(o, player) {
-    o.sprint = 6.6 + (((player.pac ?? 75) - 50) / 50) * 3;
+    o.sprint = 5.8 + (((player.pac ?? 75) - 50) / 50) * 2.8;
     o.jog = o.sprint * 0.62;
     o.phy = player.phy ?? 70;
   }
@@ -190,7 +190,13 @@
       const attSide = ball.mode === 'held' && ball.holder ? agents[ball.holder].side : live.possession;
       if (focus && !live.kickoff) {
         const defTac = teams[other(attSide)].tactic || {};
-        const pressSpd = defTac.press === 'high' ? 1.05 : defTac.press === 'low' ? 0.75 : 0.9;
+        // How hard the nearest man closes the ball down, and how much room he leaves: only a high
+        // press hunts at a sprint; otherwise he jockeys a few meters off, so the carrier gets time to look up.
+        const pressSpd = defTac.press === 'high' ? 0.95 : defTac.press === 'low' ? 0.64 : 0.76;
+        const standOff = defTac.press === 'high' ? 2.6 : defTac.press === 'low' ? 7 : 5.2;
+        // ...and nobody reacts the instant the ball arrives: the receiver has a moment before he is closed down
+        const react = defTac.press === 'high' ? 0.35 : defTac.press === 'low' ? 1.1 : 0.75;
+        const settled = ball.mode !== 'held' || simT - (ball.since || 0) >= react;
         let p1 = null; let p2 = null; let d1 = Infinity; let d2 = Infinity;
         for (let n = 0; n < list.length; n++) {
           const o = list[n];
@@ -198,13 +204,13 @@
           const dd = dist(o.p, focus);
           if (dd < d1) { p2 = p1; d2 = d1; p1 = o; d1 = dd; } else if (dd < d2) { p2 = o; d2 = dd; }
         }
-        if (p1) {
-          p1.goal = inPitch({ x: focus.x + dirOf(attSide) * 1.6, y: focus.y });
+        if (p1 && settled) {
+          p1.goal = inPitch({ x: focus.x + dirOf(attSide) * standOff, y: focus.y });
           p1.max = p1.sprint * pressSpd;
         }
-        if (p2) {
-          p2.goal = lerpP(p2.goal, focus, 0.45);
-          p2.max = p2.jog * 1.2;
+        if (p2 && settled) {
+          p2.goal = lerpP(p2.goal, focus, defTac.press === 'high' ? 0.4 : 0.2);
+          p2.max = p2.jog * 1.1;
         }
       }
       if (ball.mode === 'held' && ball.holder) {
@@ -456,7 +462,10 @@
     const i = teams[side].lineup.findIndex((e, n) => e.slot.role === 'GK' && !agents[key(side, n)].off);
     return key(side, Math.max(0, i));
   };
-  const holdBy = (k) => { ball.mode = 'held'; ball.holder = k; ball.alpha = 1; };
+  const holdBy = (k) => {
+    if (ball.holder !== k || ball.mode !== 'held') ball.since = simT; // a new man on the ball: defenders need a moment to react
+    ball.mode = 'held'; ball.holder = k; ball.alpha = 1;
+  };
   const goalLineX = (side) => (side === 'home' ? W : 0);
   const goalY = (side, aimY) => {
     const y = 34 + (aimY - 50) * (3.66 / 12);
@@ -617,7 +626,7 @@
     let gap = Infinity;
     activeAgents().forEach((o) => {
       if (o.side === side || o.off) return;
-      const u = clamp(((o.p.x - from.x) * sx + (o.p.y - from.y) * sy) / L2, 0.15, 0.9);
+      const u = clamp(((o.p.x - from.x) * sx + (o.p.y - from.y) * sy) / L2, 0.05, 0.9);
       gap = Math.min(gap, Math.hypot(from.x + sx * u - o.p.x, from.y + sy * u - o.p.y));
     });
     return gap;
@@ -632,6 +641,41 @@
     if (!prof.air && len > 8 && laneGap(from, to, side) < 0.9) return { air: true, peak: 0.06 };
     return prof;
   }
+  // A pass is not played into a defender who is standing in the way. The receiver shows for the
+  // ball to one side of him (out of his cover), and if the man is right in front of the passer,
+  // the passer first takes a touch to the side to open the angle.
+  async function openLane(c, r, A, S) {
+    if (skipping || laneGap(ball.p, A, S) >= 1.8) return A;
+    const ux = A.x - ball.p.x;
+    const uy = A.y - ball.p.y;
+    const L = Math.hypot(ux, uy) || 1;
+    const px = -uy / L;
+    const py = ux / L;
+    // a defender within a few meters, on the line of the pass: step away from him
+    let blocker = null;
+    activeAgents().forEach((o) => {
+      if (o.side === S || o.off || dist(o.p, ball.p) > 4.5) return;
+      const along = ((o.p.x - ball.p.x) * ux + (o.p.y - ball.p.y) * uy) / L;
+      const across = (o.p.x - ball.p.x) * px + (o.p.y - ball.p.y) * py;
+      if (along > 0 && Math.abs(across) < 1.6 && (!blocker || along < blocker.along)) blocker = { along, across };
+    });
+    if (blocker) {
+      const sgn = blocker.across > 0 ? -1 : 1;
+      c.ov = { t: inPitch({ x: c.p.x + px * sgn * 3, y: c.p.y + py * sgn * 3 }, 2), spd: c.jog * 1.2, acc: 14 };
+      await simWait(0.45);
+      c.ov = null;
+    }
+    // the receiver comes off his marker's shoulder: the clearest of a few spots either side
+    let best = A;
+    let bestGap = laneGap(ball.p, A, S);
+    [-6, -3.5, 3.5, 6].forEach((k) => {
+      const B = inPitch({ x: A.x + px * k, y: A.y + py * k }, 2);
+      const g = laneGap(ball.p, B, S) - Math.abs(k) * 0.08; // prefer the smaller move
+      if (g > bestGap + 0.3) { best = B; bestGap = g; }
+    });
+    return best;
+  }
+
   // Nobody throws a ball 40 m: the receiver comes towards the thrower first.
   async function comeShort(r, thrower, maxLen = 20, maxSec = 3) {
     for (let w = 0; w < maxSec && dist(r.p, thrower.p) > maxLen && !skipping; w += 0.15) {
@@ -640,10 +684,32 @@
     }
   }
 
+  // Where the man on the ball takes it: forward if there is room, otherwise away from the
+  // defenders around him — never straight into the man closing him down.
+  function openGround(c, side, reach) {
+    const dir = dirOf(side);
+    const opp = activeAgents().filter((o) => o.side !== side && !o.off && dist(o.p, c.p) < 16);
+    const len = rand(reach * 0.45, reach);
+    let best = null;
+    let bestScore = -Infinity;
+    // straight on, diagonals, square either way, and a turn back out of trouble
+    [[1, 0], [0.8, 0.6], [0.8, -0.6], [0.25, 1], [0.25, -1], [-0.5, 0.85], [-0.5, -0.85]].forEach(([fx, fy]) => {
+      const t = inPitch({ x: c.p.x + dir * fx * len, y: c.p.y + fy * len }, 3);
+      let room = 12;
+      opp.forEach((o) => {
+        // a defender anywhere along the way counts, not only at the end of the run
+        room = Math.min(room, dist(o.p, t), dist(o.p, lerpP(c.p, t, 0.5)) + 1);
+      });
+      const score = room * 1.3 + (t.x - c.p.x) * dir * 0.55 + rand(0, 1.2);
+      if (score > bestScore) { bestScore = score; best = t; }
+    });
+    return best;
+  }
+
   async function carry(k, side, sec, reach = 6) {
     const c = agents[k];
     await collect(k);
-    c.run = inPitch({ x: c.p.x + dirOf(side) * rand(reach * 0.3, reach), y: c.p.y + rand(-3, 3) }, 3);
+    c.run = openGround(c, side, reach);
     await simWait(sec);
     c.run = null;
   }
@@ -730,7 +796,7 @@
     if (ev.kind === 'throw') {
       await comeShort(r, agents[fromK]);
       ball.h = 2.1; agents[fromK].el.classList.remove('is-throw'); agents[fromK].ov = null;
-    } else if (!setPiece) await carry(fromK, S, isGK ? rand(0.6, 1.2) : rand(0.3, 1.1), isGK ? 2 : 6);
+    } else if (!setPiece) await carry(fromK, S, isGK ? rand(0.7, 1.3) : rand(0.5, 1.3), isGK ? 2 : 6);
     else await runUp(agents[fromK], S);
     live.kickoff = false;
     // the pass stands, so the receiver cannot be offside when it is played: he holds his run
@@ -763,12 +829,20 @@
     // a ball into the box is only delivered once the runner can get on the end of it
     // (a little longer if it is to be headed: nobody heads a cross from 30 m out)
     if (setPiece || flank) await waitForRun(r, A, prof, header ? 3.4 : 2.4);
+    // a pass along the ground looks for a clear line first
+    if (!setPiece && !flank && !prof.air && ev.kind !== 'throw') {
+      A = await openLane(agents[fromK], r, A, S);
+      r.ov = { t: A, spd: 'sprint' };
+    }
     // nobody hits a 70 m cross: from very deep it is a long ball towards the box instead
     const far = dist(ball.p, A);
     if ((setPiece || flank) && far > 46) A = lerpP(ball.p, A, 46 / far);
     A = reachSpot(r, A, flightTime(dist(ball.p, A), prof));
     r.ov = { t: A, spd: 'sprint' };
     const fly = strike(prof, ball.p, A, S, setPiece || flank || ev.kind === 'throw');
+    if (ev.switchPlay && Math.random() < 0.7) {
+      log(mm(ev), `${playerOf(S, ev.from).short}, 수비가 몰린 반대편으로 ${ev.kind === 'switch' ? '롱패스 전환' : '방향 전환'} → ${playerOf(S, ev.to).short}`, S);
+    }
     if (flank && Math.random() < 0.6) log(mm(ev), `${playerOf(S, ev.from).short} ${ev.kind === 'cross' ? '크로스' : '컷백'} → ${playerOf(S, ev.to).short}`, S);
     await kick(A, { ...fly, h1: header ? 1.9 : 0, then: header ? { mode: 'hover', holder: toK } : { mode: 'dead' } });
     if (setPiece) { live.setPiece = null; agents[fromK].ov = null; Object.values(agents).forEach((o) => { o.spot = null; }); }
@@ -1455,7 +1529,7 @@
         const r = agents[toK];
         const prof = PASS[ev.kind] || PASS.short;
         // he goes too early: already beyond the last defender when the ball is played
-        for (let t = 0; t < 4 && offMargin(r, S) < 1.2 && !skipping; t += 0.15) {
+        for (let t = 0; t < 6 && offMargin(r, S) < 1.2 && !skipping; t += 0.15) {
           r.ov = { t: inPitch({ x: (offsideLine(S) + 3) * dirOf(S), y: r.p.y }), spd: 'sprint', acc: 16 };
           await simWait(0.15);
         }
@@ -1547,6 +1621,7 @@
       ['기대 득점 (xG)', (h.xg || 0).toFixed(2), (a.xg || 0).toFixed(2)],
       ['패스 성공률', pct(h.completed, h.passes), pct(a.completed, a.passes)],
       ['드리블 (성공)', `${h.dribbles} (${h.dribblesWon})`, `${a.dribbles} (${a.dribblesWon})`],
+      ['반대 전환 패스', h.switches || 0, a.switches || 0],
       ['원투 패스 (성공)', `${h.oneTwos || 0} (${h.oneTwosWon || 0})`, `${a.oneTwos || 0} (${a.oneTwosWon || 0})`],
       ['코너킥', h.corners, a.corners],
       ['프리킥 / PK', `${h.freekicks} / ${h.penalties}`, `${a.freekicks} / ${a.penalties}`],
@@ -1821,5 +1896,5 @@
   $('#exit').addEventListener('click', leave);
 
   // `debug` exposes live state to the playback tests (tests/match.test.js)
-  window.Match = { start, onBack: (cb) => { backCb = cb; }, debug: () => ({ ball, agents, live }) };
+  window.Match = { start, onBack: (cb) => { backCb = cb; }, debug: () => ({ ball, agents, live, simTime: () => simT }) };
 })();

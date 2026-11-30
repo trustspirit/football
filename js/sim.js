@@ -39,7 +39,7 @@
   const SHOT_MOD = {
     shot: { on: 0.06, goal: 0.06 },
     long: { on: -0.1, goal: -0.05 },
-    header: { on: 0.04, goal: 0.07 },
+    header: { on: 0.04, goal: 0.1 },
     freekick: { on: -0.12, goal: 0 },
   };
   const MENTALITY = {
@@ -186,7 +186,7 @@
     return {
       passes: 0, completed: 0, shots: 0, onTarget: 0, goals: 0,
       fouls: 0, yellows: 0, reds: 0, corners: 0, freekicks: 0, penalties: 0, throwins: 0,
-      dribbles: 0, dribblesWon: 0, offsides: 0, woodwork: 0, xg: 0, oneTwos: 0, oneTwosWon: 0,
+      dribbles: 0, dribblesWon: 0, offsides: 0, woodwork: 0, xg: 0, oneTwos: 0, oneTwosWon: 0, switches: 0,
     };
   }
 
@@ -236,6 +236,7 @@
     let inBehind = false;     // the chance came from a run in behind: an offside flag may follow
     let rebound = false;      // the next shot is a second ball (parry / woodwork)
     let fresh = false;        // play has just restarted (kick-off, goal kick, keeper's ball)
+    let crowd = 0;            // where the defending block has shifted to: -1 one touchline .. 0 central .. +1 the other
 
     // Game state: late on, a team behind throws men forward and a team ahead sits on its lead.
     const gameState = (s) => {
@@ -306,7 +307,7 @@
     const restart = (s, idx, type) => {
       carry = { key: null, adv: 0, n: 0 };
       side = s; holder = idx; lastPasser = null; fromCross = false; counterLeft = 0; space = 0; chance = false; wingRun = false;
-      inBehind = false; rebound = false; fresh = true;
+      inBehind = false; rebound = false; fresh = true; crowd = 0;
       // the kick-off is taken on the halfway line, not from the forward's usual spot
       if (type === 'kickoff') carry = { key: s + idx, adv: 50 - T[s].lineup[idx].slot.x, n: 2 };
       events.push({ type, side, holder, minute: Math.floor(minute) });
@@ -314,7 +315,8 @@
     const turnover = (newSide, idx) => {
       carry = { key: null, adv: 0, n: 0 };
       side = newSide; holder = idx; lastPasser = null; fromCross = false; space = 0; chance = false; wingRun = false;
-      inBehind = false; rebound = false;
+      inBehind = false; rebound = false; crowd = 0;
+      if (lastAttack) lastAttack = 'nobody'; // time was already up: that was the last attack
       const tac = T[newSide].tac;
       // a side that has pushed everyone up leaves space to break into
       const oppAttacking = T[other(newSide)].tac.mentality === 'attacking' || gameState(other(newSide)).exposed > 1;
@@ -347,7 +349,7 @@
       if (kind === 'penalty') {
         // ~78 % scored overall: ~5 % off target, the rest mostly beats the keeper
         onTarget = clamp(0.93 + (a - 80) / 250, 0.85, 0.97);
-        pGoal = clamp(0.83 + (a - gk) / 140, 0.65, 0.93);
+        pGoal = clamp(0.8 + (a - gk) / 140, 0.65, 0.93);
       } else {
         const mod = SHOT_MOD[kind];
         const range = edge ? 0.03 : 0;
@@ -493,6 +495,8 @@
     }
 
     function playSetPiece(sp) {
+      crowd = 0;
+      inBehind = false; // a free kick or penalty is a new phase: nobody is offside from the earlier run
       side = sp.side;
       lastPasser = null;
       fromCross = false;
@@ -585,6 +589,17 @@
     restart('home', kickoffTaker('home'), 'kickoff');
     let added1 = null;
     let added2 = null;
+    // The referee does not blow in the middle of an attack. When time is up, the side that is on
+    // the ball in the opposition half may finish its move: play goes on until the ball is lost,
+    // goes dead, a shot is taken or the attack is taken back (and never much more than a minute).
+    let lastAttack = null; // side allowed to finish, set the moment time runs out
+    const playOn = (limit) => {
+      if (minute < limit) { lastAttack = null; return true; }
+      if (lastAttack === null) lastAttack = fresh ? 'nobody' : side;
+      const e = T[side].lineup[holder];
+      const depth = e.slot.x + (carry.key === side + holder ? carry.adv : 0);
+      return lastAttack === side && !fresh && depth >= 55 && minute < limit + 1.6;
+    };
 
     for (;;) {
       tire();
@@ -601,7 +616,8 @@
           added1 = 1 + Math.floor(rng() * 3);
           events.push({ type: 'added', minute: 45, extra: added1 });
         }
-        if (added1 !== null && minute >= 45 + added1) {
+        if (added1 !== null && !playOn(45 + added1)) {
+          lastAttack = null;
           secondHalf = true;
           minute = 45;
           lastMin = 45;
@@ -615,7 +631,7 @@
           added2 = Math.min(7, 2 + Math.floor(rng() * 3) + busy);
           events.push({ type: 'added', minute: 90, extra: added2 });
         }
-        if (added2 !== null && minute >= 90 + added2) break;
+        if (added2 !== null && !playOn(90 + added2)) break;
         trySubs();
       }
 
@@ -625,6 +641,9 @@
       const carried = carry.key === side + holder ? carry : { adv: 0, n: 0 };
       const depth = Math.min(92, h.slot.x + carried.adv);
       const isGK = h.slot.role === 'GK';
+      // The defending block slides across towards the side the ball is on. The longer play stays
+      // on one flank, the more bodies there — and the more room on the far side.
+      crowd += (clamp((h.slot.y - 50) / 35, -1, 1) - crowd) * 0.3;
       const base = MENTALITY[team.tac.mentality];
       const gs = gameState(side);
       const men = { ...base, shoot: base.shoot * gs.shoot, forward: base.forward * gs.forward };
@@ -636,6 +655,11 @@
       let shotKind = null;
       let edge = false; // shot from the edge of the box (attacking midfielders)
       let stepUp = false; // a midfielder moving forward to shoot from distance
+      // The flag can only go up for a shot taken straight from the run in behind. Once he has
+      // dribbled, combined or passed, that run is history (it used to rule out goals scored
+      // after a dribble, or even from the free kick that followed).
+      const ranInBehind = inBehind;
+      inBehind = false;
       const wasFresh = fresh; // first touch after a restart (kick-off, goal kick...): nobody shoots from there
       fresh = false;
       const shooter = clamp((eff(h, 'sho') - 55) / 30, 0.3, 1.45); // sho 85 -> 1
@@ -645,7 +669,7 @@
       if (fromCross) {
         // met in the air: strong players head it, good finishers may volley or control and shoot
         const r = rng();
-        const pHead = clamp(0.32 + (eff(h, 'phy') - 70) / 70, 0.18, 0.62);
+        const pHead = clamp(0.37 + (eff(h, 'phy') - 70) / 70, 0.2, 0.66);
         if (r < pHead) shotKind = 'header';
         else if (r < pHead + 0.22 * shooter) shotKind = 'shot';
       }
@@ -666,7 +690,7 @@
       }
       const crossShot = fromCross;
       fromCross = false;
-      if (shotKind) { shoot(shotKind, holder, edge, shotKind === 'header' || crossShot ? 88 : stepUp ? Math.max(depth, 54) : depth, onGoal && !crossShot); continue; }
+      if (shotKind) { inBehind = ranInBehind && !crossShot; shoot(shotKind, holder, edge, shotKind === 'header' || crossShot ? 88 : stepUp ? Math.max(depth, 54) : depth, onGoal && !crossShot); continue; }
 
       // --- Wing play: a wide player runs down the line to get to the byline ------
       const onFlank = Math.abs(h.slot.y - 50) >= 30; // real wide players (wingers, full-backs, wide mids)
@@ -777,7 +801,7 @@
         const markerIdx = nearestOpponent(oppSide, 76, tgt.e.slot.y, (e) => e.slot.role !== 'GK');
         const marker = T[oppSide].lineup[markerIdx];
         const deliverer = 0.5 * eff(h, 'pas') + 0.5 * eff(h, 'fk');
-        let p = 0.6 + (deliverer - pressure(oppSide, 75)) / 140 + PASS_MOD[kind] + (wasWingRun ? 0.1 : 0);
+        let p = 0.64 + (deliverer - pressure(oppSide, 75)) / 140 + PASS_MOD[kind] + (wasWingRun ? 0.1 : 0);
         p += kind === 'cross' ? (eff(tgt.e, 'phy') - eff(marker, 'phy')) / 120 + (sty.aerial || 0) + (hasFullbacks(oppSide) ? 0 : 0.08)
           : (eff(tgt.e, 'pac') - eff(marker, 'pac')) / 200;
         stats[side].passes++;
@@ -806,6 +830,12 @@
       const candidates = active(side)
         .filter((o) => o.i !== holder && o.e.slot.role !== 'GK')
         .filter((o) => !goLong || o.e.slot.x >= 40);
+      // A player with vision sees that the block has been dragged across and moves the ball away
+      // from it: round the back to the free side, or with one long switch of play.
+      const packed = !isGK && depth >= 30 && depth < 66 && Math.abs(crowd) >= 0.45; // (in the final third a wide player crosses instead)
+      const vision = clamp((eff(h, 'pas') - 62) / 25, 0.2, 1.4);
+      // how far towards the free side a team-mate is, seen from the holder (0 = no further, 1+ = other half of the pitch)
+      const awayOf = (y) => clamp(((h.slot.y - y) / 35) * Math.sign(crowd), 0, 1.6);
       const target = pickWeighted(rng, candidates, (o) => {
         const forward = o.e.slot.x - depth;
         const dist = Math.hypot(forward, o.e.slot.y - h.slot.y);
@@ -814,8 +844,11 @@
         const back = -forward;
         const lookBack = depth >= 55 ? 0.22 : 0.35;
         const maxBack = onGoal ? 15 : depth >= 62 ? 30 : Infinity;
-        const progress = forward > -5 ? 1 + (forward / 18) * men.forward * (countering ? 1.5 : 1)
-          : back > maxBack ? 0 : lookBack * Math.exp(-Math.max(0, back - 5) / 18);
+        let progress = forward > -5 ? 1 + (forward / 18) * men.forward * (countering ? 1.5 : 1)
+          : back > maxBack || h.slot.x - o.e.slot.x > maxBack + 5 ? 0 : lookBack * Math.exp(-Math.max(0, back - 5) / 18);
+        const away = packed ? awayOf(o.e.slot.y) : 0;
+        // going back a little to come out the other side is a good pass, not a retreat
+        if (away >= 0.5 && back > 5 && back <= 30) progress = Math.max(progress, 0.7);
         // the nearer team-mate is the natural pass: the further away he is, the less often he is picked
         // (direct sides look long more readily, possession sides less; a counter is played quickly forward)
         const meters = Math.hypot(forward * 1.05, (o.e.slot.y - h.slot.y) * 0.68);
@@ -823,16 +856,23 @@
         const inBox = o.e.slot.role === 'FWD' || (o.e.slot.role === 'MID' && o.e.slot.x >= 55 && Math.abs(o.e.slot.y - 50) < 20);
         const boxBias = wide && inBox ? 2 : 1;
         // (a wide player looking into the box is crossing: that ball is meant to travel)
-        const reach = goLong || boxBias > 1 ? 1 : Math.exp(-Math.max(0, meters - NEAR) / (FALLOFF * taste)) * (dist > 50 ? 0.25 : 1);
-        return progress === 0 ? 1e-6 : Math.max(0.005, progress * reach * boxBias);
+        let reach = goLong || boxBias > 1 ? 1 : Math.exp(-Math.max(0, meters - NEAR) / (FALLOFF * taste)) * (dist > 50 ? 0.25 : 1);
+        // the far side is a long way off, but that is the point of a switch
+        if (away >= 0.9) reach = Math.max(reach, Math.min(1, 0.45 * vision));
+        const outlet = 1 + Math.abs(crowd) * vision * 1.2 * away;
+        return progress === 0 ? 1e-6 : Math.max(0.005, progress * reach * boxBias * outlet);
       });
 
       const t = target.e.slot;
       const dx = t.x - depth;
       const dy = t.y - h.slot.y;
       const dist = Math.hypot(dx, dy);
+      const awayT = packed ? awayOf(t.y) : 0;
+      // out of the crowd to the other side of the pitch (the holder himself is on the crowded side)
+      const switching = awayT >= 0.9 && (h.slot.y - 50) * Math.sign(crowd) >= 12;
       let kind = 'short';
       if (isGK) kind = goLong ? 'punt' : 'short';
+      else if (switching && Math.abs(dy) >= 40) kind = 'switch'; // one long diagonal
       else if (wide && t.x >= 55 && Math.abs(t.y - 50) < 30 && rng() < 0.5 * sty.cross) kind = 'cross';
       else if (Math.abs(dy) >= 55 && dist >= 50 && rng() < 0.5 * sty.long) kind = 'switch';
       else if (dx >= 30 && dist >= 38 && rng() < Math.min(0.95, 0.6 * sty.long * (countering ? 1.3 : 1))) kind = 'long';
@@ -854,6 +894,8 @@
       if (kind === 'through') p += (eff(target.e, 'pac') - eff(marker, 'pac')) / 120;
       if (AERIAL.has(kind)) p += (eff(target.e, 'phy') - eff(marker, 'phy')) / 120 + (sty.aerial || 0);
       if (kind === 'cross' && !hasFullbacks(oppSide)) p += 0.08;
+      // into the crowd is harder, out of it to the free side easier
+      if (packed) p += switching ? 0.06 * Math.abs(crowd) : awayT <= 0.1 ? -0.05 * Math.abs(crowd) : 0;
       // a short pass to feet is safer than a long one
       if (!isGK) p += clamp((22 - Math.hypot(dx * 1.05, dy * 0.68)) / 250, -0.07, 0.05);
       const pSuccess = clamp(p, 0.35, 0.96);
@@ -883,6 +925,13 @@
         stats[side].completed++;
         events.push({ type: 'pass', kind, side, from: holder, to: target.i, minute: Math.floor(minute) });
         space = depth < 45 && t.x >= 45 && T[oppSide].tac.press === 'high' ? 0.05 : 0;
+        if (switching) {
+          // the block is caught on the wrong side: room to play in until it gets back across
+          events[events.length - 1].switchPlay = true;
+          stats[side].switches++;
+          space = Math.max(space, 0.07);
+          crowd *= -0.2;
+        }
         lastPasser = holder;
         holder = target.i;
         carry = { key: null, adv: 0, n: 0 };
@@ -921,6 +970,23 @@
 
     if (setPiece) { const sp = setPiece; setPiece = null; playSetPiece(sp); }
     events.push({ type: 'end', minute: Math.floor(minute), score: { ...score } });
+
+    // The fourth official's board goes up before anything that happens in stoppage time: one action
+    // can carry the clock past 45' / 90', and its event would otherwise sit in front of the board.
+    events.filter((e) => e.type === 'added').forEach((board) => {
+      const at = events.indexOf(board);
+      let first = at;
+      for (let i = at - 1; i >= 0 && events[i].type !== 'half' && (events[i].minute === undefined || events[i].minute > board.minute); i--) first = i;
+      // never split a set piece from the kick that belongs to it
+      while (first > 0 && ['foul', 'freekick', 'penalty', 'corner', 'throwin', 'offside', 'nogoal'].includes(events[first - 1].type)) first--;
+      if (first < at) {
+        events.splice(at, 1);
+        events.splice(first, 0, board);
+        // (shown a moment early if a set piece straddles the 45th / 90th minute: the clock must not run back)
+        const next = events[first + 1];
+        if (next && next.minute !== undefined && next.minute < board.minute) board.minute = next.minute;
+      }
+    });
 
     // Minutes in stoppage time are shown as 45+2 / 90+3: split them into minute + plus.
     let half2 = false;
