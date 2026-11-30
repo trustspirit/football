@@ -21,7 +21,12 @@
   const REACH = 1; // m: a player gets a touch on a ball this close...
   const REACH_H = 2; // ...and no higher (a keeper in his box: GK_REACH, GK_REACH_H)
   const GK_REACH = 1.8;
-  const GK_REACH_H = 2.8;
+  const GK_REACH_H = 2.8; // (for a keeper of phy 85; gkReachH: more for a commanding one)
+  const GKH_K = 0.03; // m of keeper reach in the air per point of physical over 85
+  const GK_AIR = 0.8; const GKA_K = 0.04; // a keeper holds a high ball he gets to: GK_AIR + (phy - 75) x GKA_K
+  // a pass meant for someone else: a defender gets to it before the man it was for by the pace
+  // between them (PACE_K a point), from AIR_CUT in the air
+  const PACE_K = 0.035; const AIR_CUT = 0.85;
   const AIR_TOUCH = 1; // m: a ball higher than this is won in the air
   const TACKLE_R = 1.7; // m from the defender to the ball
   const TACKLE_GAP = 12; // ticks between two tackles by the same man
@@ -33,7 +38,14 @@
   const ACC = World.ACC; // m/s^2, as World.stepPlayers
   const BRAKE = 0.8 * World.ACC; // he slows down onto his target at 80 % of it
   const MEET_MARGIN = 0.3; // s: the receiver goes to where he is there this much before the ball
+  const MEET_LATE = 0.6; // s: the waiting point may be this much later than the soonest touch
   const RECV_TOL = 0.8; // m: his meeting point still lies on the ball's line
+  const BLOCK_T = 2; // ticks after the kick a pass is past a man before he can react...
+  const BLOCK_K = 0.35; // ...his share of the usual cut-out chance then
+  const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
+  const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
+  const PARRY_OUT = 0.6; // a parry wide of the middle: this often round the post
+  const PASS_ERR = 0.006; // aiming error, per m and per point of passing under 95
   const PASS_LIFE = 80; // ticks: a pass nobody has got to in 8 s is just a loose ball
   const DIVE_T = 0.4; // s before the ball reaches him that the keeper dives
   const DIVE_STEP = 0.7; // m per tick in a dive (7 m/s)
@@ -51,14 +63,14 @@
   const round1 = (v) => Math.round(v * 10) / 10;
   const round2 = (v) => Math.round(v * 100) / 100;
   // ground pass speed: still moving at ~10 m/s when it gets there (as the brain)
-  const groundSpeed = (len) => clamp(Math.sqrt(2 * World.ROLL_DEC * len + 100), 11, 24);
+  const groundSpeed = World.passSpeed;
 
   // ---- scratch (shared; nothing survives a call) ----
   const OX = new Float64Array(11); const OY = new Float64Array(11); const OS = new Float64Array(11);
   const CAND = [];
   const KICK = { x0: 0, y0: 0, tx: 0, ty: 0, loft: 0, restart: null };
   const KOPT = { speed: 0, loft: 0 };
-  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null };
+  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null, blockers: 0 };
   const IP = { x: 0, y: 0, ok: false };
   const SEG = { x: 0, y: 0, t: 0 };
   const RCH = { kx: 0, yk: 0, yc: 0, sgn: 1, r: 0 };
@@ -127,7 +139,7 @@
       const tSoon = interceptPoint(w, p, 0);
       const sx = IP.x; const sy = IP.y;
       const tMeet = interceptPoint(w, p, MEET_MARGIN);
-      if (!IP.ok || tMeet > tSoon + 0.6) { IP.x = sx; IP.y = sy; }
+      if (!IP.ok || tMeet > tSoon + MEET_LATE) { IP.x = sx; IP.y = sy; }
       M.rcvP = p; M.rcvX = IP.x; M.rcvY = IP.y;
     }
     steerTo(M, p, M.rcvX, M.rcvY, World.topSpeed(w, p));
@@ -176,7 +188,7 @@
     markOffside(M, p, kind, noOffside || restart === 'throw' || restart === 'corner');
     const len = Math.hypot(tx - b.x, ty - b.y);
     const sk = skill != null ? skill : eff(w.entry[p], 'pas');
-    const sig = len * (0.02 + Math.max(0, 95 - sk) * 0.0011) + (loft > 0 ? 0.5 : 0.15);
+    const sig = len * (0.02 + Math.max(0, 95 - sk) * PASS_ERR) + (loft > 0 ? 0.5 : 0.15);
     const u = w.rng() || 1e-9; const v = w.rng();
     const r = Math.min(2.5, Math.sqrt(-2 * Math.log(u))) * sig;
     KOPT.speed = speed; KOPT.loft = loft;
@@ -219,6 +231,7 @@
     const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers);
     SHOT.x = bx; SHOT.y = by; SHOT.speed = speed; SHOT.placement = placement;
     SHOT.skill = skill != null ? skill : null; SHOT.kind = kind || null;
+    SHOT.blockers = kind === 'penalty' ? 0 : blockers;
     const res = Rules.shotOutcome(w, p, gk, SHOT);
     const S = M.sh;
     const saved = res.save || res.caught; // (a catch is a save too)
@@ -419,7 +432,7 @@
           M.emit({ type: 'gkball', side: sideOf(k), holder: idxOf(k) });
         } else {
           // parried: back out, or round the post for a corner
-          const out = Math.abs(b.y - GOAL_Y) > 1.5 && rng() < 0.35;
+          const out = Math.abs(b.y - GOAL_Y) > 1.5 && rng() < PARRY_OUT;
           const sy = b.y < GOAL_Y ? -1 : 1;
           if (out) { b.vx = dir * (2 + rng() * 2); b.vy = sy * (5 + rng() * 4); }
           else { b.vx = -dir * (3 + rng() * 5); b.vy = sy * (3 + rng() * 7); }
@@ -479,15 +492,24 @@
       // swept: the closest the ball came to him on its way this tick, and how high it was there
       if (segDist(M.pbx, M.pby, b.x, b.y, w.px[p], w.py[p]) > (gkBox ? GK_REACH : REACH)) continue;
       const hc = M.pbh + (b.h - M.pbh) * SEG.t;
-      if (hc > (gkBox ? GK_REACH_H : REACH_H)) continue;
+      if (hc > (gkBox ? gkReachH(w, p) : REACH_H)) continue;
       const pAir = hc > AIR_TOUCH;
-      if (M.roll[p] === 2) continue; // already missed this ball
+      if (M.roll[p] === 2 && speed > 3) continue; // already missed this ball (a ball dying at his feet he tries again)
       if (M.roll[p] === 1) { if (!pAir) air = false; CAND.push(p); continue; }
       let pr = 1;
+      // a keeper coming for a high ball: a commanding one holds it, a poor one flaps at it
+      if (pAir && gkBox) pr = clamp(GK_AIR + (eff(w.entry[p], 'phy') - 75) * GKA_K, 0.2, 1);
+      // a ball over the top: a defender racing the man it was meant for gets to it by pace
+      else if (pAir && fl.type === PASS && sideOf(p) !== fl.side && w.on[fl.to]) pr = clamp(AIR_CUT + (eff(w.entry[p], 'pac') - eff(w.entry[fl.to], 'pac')) * PACE_K, 0.1, 1);
       if (!pAir) {
         if (fl.type === PASS && p !== fl.to) {
           if (sideOf(p) !== fl.side) {
-            pr = gkBox ? 0.95 : clamp(0.55 + (eff(w.entry[p], 'def') - 70) / 100 - Math.max(0, speed - 8) * 0.04, 0.15, 0.9);
+            pr = gkBox ? 1 : clamp(0.55 + (eff(w.entry[p], 'def') - 70) / 100 - Math.max(0, speed - 8) * 0.04, 0.15, 0.95);
+            // (a keeper gathers a ball along the ground in his box: one he lets through rolls into his net)
+            // the man it was meant for is coming for it too: a quicker defender gets there first
+            if (!gkBox && w.on[fl.to]) pr = clamp(pr + (eff(w.entry[p], 'pac') - eff(w.entry[fl.to], 'pac')) * PACE_K, 0.05, 0.95);
+            // a ball played past him from close by: no time to react, only a lucky block
+            if (!gkBox && M.n - M.kickN <= BLOCK_T) pr *= BLOCK_K;
           } else pr = 0.8;
         } else if (fl.type !== PASS && speed > 12) pr = 0.7;
       }
@@ -516,6 +538,7 @@
     }
     const ot = M.oneTime; // a worked free kick: struck first time by the man it was laid off to
     M.oneTime = -1;
+    const crossIn = fl.type === PASS && side !== fl.side && CROSSES.has(fl.kind); // a ball into the box cut out
     if (fl.type === PASS) {
       if (side === fl.side) {
         // `to` is the player who actually took it (nearly always the intended one): the ratings' key
@@ -549,6 +572,12 @@
     w.poss = side;
     M.toAtt = -1;
     if (ot === p && !air) { firstTime(M, p); return; }
+    if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < CROSS_OUT) {
+      // stretching to cut out a ball across his box: he turns it behind
+      const dir = dirOf(side); const gx = side === 'home' ? 0 : W;
+      kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
+      return;
+    }
     if (!air || w.entry[p].slot.role === 'GK') return;
     const dir = dirOf(side);
     const depth = side === 'home' ? b.x : W - b.x;
@@ -615,7 +644,9 @@
     const w = M.world; const b = w.ball; const o = b.owner;
     const opp = other(sideOf(o)); const olo = firstOf(opp);
     const press = w.tac[opp].press;
-    const reach = ENGAGE[press] != null ? ENGAGE[press] : ENGAGE.mid;
+    let reach = ENGAGE[press] != null ? ENGAGE[press] : ENGAGE.mid;
+    // near his own goal even a deep-lying side closes the man down
+    if ((opp === 'home' ? b.x : W - b.x) < W / 3) reach = Math.max(reach, ENGAGE.mid);
     let best = -1; let bd = reach;
     for (let q = olo; q < olo + 11; q++) {
       if (!w.on[q]) continue;
@@ -628,6 +659,11 @@
   }
 
   // ---------- helpers ----------
+  // How high a keeper takes a ball in his box: his physique (jump, presence) decides.
+  function gkReachH(w, p) {
+    return GK_REACH_H + (eff(w.entry[p], 'phy') - 85) * GKH_K;
+  }
+
   function steerTo(M, p, x, y, want) {
     const w = M.world;
     w.tx[p] = clamp(x, 0.5, W - 0.5);
@@ -684,11 +720,19 @@
   // it) and brake as World.stepPlayers does (trapezoid profile, capped at top speed).
   function moveTime(w, p, x, y) {
     const dx = x - w.px[p]; const dy = y - w.py[p];
-    const d = Math.hypot(dx, dy);
+    let d = Math.hypot(dx, dy);
     if (d < 0.05) return 0;
     const top = World.topSpeed(w, p);
     let v0 = (w.vx[p] * dx + w.vy[p] * dy) / d;
-    if (v0 < 0) v0 = 0; else if (v0 > top) v0 = top;
+    // moving away from it: he drifts on through the reaction and while he stops, then starts from 0
+    let turn = 0;
+    if (v0 < 0) {
+      const away = v0 > -top ? -v0 : top;
+      turn = away / ACC;
+      d += away * REACT + (away * away) / (2 * ACC);
+      v0 = 0;
+    } else if (v0 > top) v0 = top;
+    if (turn > 0) return turn + moveRest(d, v0, top);
     const stop0 = (v0 * v0) / (2 * BRAKE);
     if (stop0 >= d) return REACT + (2 * d) / Math.max(v0, 0.1);
     let vp = Math.sqrt((2 * ACC * BRAKE * d + BRAKE * v0 * v0) / (ACC + BRAKE));
@@ -696,6 +740,36 @@
     const dAcc = (vp * vp - v0 * v0) / (2 * ACC);
     const dBrk = (vp * vp) / (2 * BRAKE);
     return REACT + (vp - v0) / ACC + vp / BRAKE + Math.max(0, d - dAcc - dBrk) / vp;
+  }
+  // Time for p to get to (x, y) running through it (no braking): for the soonest touch on a ball.
+  function runTime(w, p, x, y) {
+    const dx = x - w.px[p]; const dy = y - w.py[p];
+    let d = Math.hypot(dx, dy);
+    if (d < 0.05) return 0;
+    const top = World.topSpeed(w, p);
+    let v0 = (w.vx[p] * dx + w.vy[p] * dy) / d;
+    let t = REACT;
+    if (v0 < 0) {
+      const away = v0 > -top ? -v0 : top;
+      t += away / ACC;
+      d += away * REACT + (away * away) / (2 * ACC);
+      v0 = 0;
+    } else {
+      if (v0 > top) v0 = top;
+      d -= v0 * REACT;
+      if (d <= 0) return REACT + d / Math.max(v0, 0.1);
+    }
+    const dAcc = (top * top - v0 * v0) / (2 * ACC);
+    if (dAcc >= d) return t + (Math.sqrt(v0 * v0 + 2 * ACC * d) - v0) / ACC;
+    return t + (top - v0) / ACC + (d - dAcc) / top;
+  }
+  // from a standstill after the turn: accelerate and brake over d (no second reaction)
+  function moveRest(d, v0, top) {
+    let vp = Math.sqrt((2 * ACC * BRAKE * d) / (ACC + BRAKE));
+    if (vp > top) vp = top;
+    const dAcc = (vp * vp) / (2 * ACC);
+    const dBrk = (vp * vp) / (2 * BRAKE);
+    return REACT + vp / ACC + vp / BRAKE + Math.max(0, d - dAcc - dBrk) / vp;
   }
 
   // Distance from (x, y) to the segment (ax, ay)-(bx, by); the closest point goes into SEG.
@@ -752,7 +826,7 @@
     const b = w.ball;
     const gk = w.entry[p].slot.role === 'GK';
     const reach = gk ? GK_REACH : REACH;
-    const hmax = gk ? GK_REACH_H : REACH_H;
+    const hmax = gk ? gkReachH(w, p) : REACH_H;
     predSetup(b);
     const px = w.px[p]; const py = w.py[p];
     let lx = b.x; let ly = b.y; let lh = b.h; // previous sample
@@ -772,16 +846,16 @@
         const seg = Math.hypot(bx - plx, by - ply);
         const tc = tb - 0.2 + (seg > 1e-6 ? (0.2 * Math.hypot(SEG.x - plx, SEG.y - ply)) / seg : 0.2);
         const f = dc > reach ? (dc - reach) / dc : 0;
-        const tcm = moveTime(w, p, px + (SEG.x - px) * f, py + (SEG.y - py) * f);
+        const tcm = runTime(w, p, px + (SEG.x - px) * f, py + (SEG.y - py) * f);
         if (tcm <= tc) { IP.x = SEG.x; IP.y = SEG.y; IP.ok = true; return tc; }
         const dd = Math.hypot(bx - px, by - py);
         const g = dd > reach ? (dd - reach) / dd : 0;
-        tp = moveTime(w, p, px + (bx - px) * g, py + (by - py) * g);
+        tp = runTime(w, p, px + (bx - px) * g, py + (by - py) * g);
       } else {
         // to within reach of it: the point `reach` short of the ball on his line
         const dd = Math.hypot(bx - px, by - py);
         const f = dd > reach ? (dd - reach) / dd : 0;
-        tp = moveTime(w, p, px + (bx - px) * f, py + (by - py) * f);
+        tp = runTime(w, p, px + (bx - px) * f, py + (by - py) * f);
       }
       if (tp <= tb || last) {
         IP.x = bx; IP.y = by; IP.ok = tp <= tb;

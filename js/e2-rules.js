@@ -27,6 +27,11 @@
     const k = w.tac && w.tac[side] && w.tac[side].press;
     return k && Sim.PRESS[k] ? k : 'mid';
   };
+  // (Task 11 calibration)
+  const BLOCK0 = 0.03; const BLOCK1 = 0.07; // a shot is blocked: BLOCK0 + BLOCK1 a defender in the shooting cone
+  const GOAL_K = 1.6; // on target, the chance it goes in: GOAL_K x xG, plus shooter against keeper...
+  const GK_W = 80; // ...(sho - keeper) / GK_W, plus placement and pace
+  const FOUL_K = 0.135; // base chance a tackle is a foul
   const TACKLE = { won: false, foul: false }; // reused by tackle(): read it immediately
 
   // null while the ball is in play. side = team that restarts (for a goal: the scorer).
@@ -118,7 +123,7 @@
     const dot = (rx * world.fx[attPid] + ry * world.fy[attPid]) / rl; // 1 in front .. -1 behind
     const angle = dot < -0.3 ? 2 : dot < 0.5 ? 1.2 : 0.65;
     const press = Sim.PRESS[pressOf(world, sideOf(defPid))].foul;
-    const pFoul = clamp(0.1 * angle * press * (0.85 + 0.15 * strictOf(world)) * (1.25 - def / 200), 0, 0.5);
+    const pFoul = clamp(FOUL_K * angle * press * (0.7 + 0.3 * strictOf(world)) * (1.25 - def / 200), 0, 0.5);
     const foul = world.rng() < pFoul;
     const won = !foul && world.rng() < pWin;
     TACKLE.won = won; TACKLE.foul = foul;
@@ -130,7 +135,8 @@
     const strict = strictOf(world);
     const fouledHome = sideOf(foulerPid) === 'away';
     const depth = fouledHome ? x : W - x;
-    const yellowP = (0.15 + (depth >= 0.7 * W ? 0.05 : 0)) * strict * (booked ? 0.3 : 1);
+    // (a strict referee reaches for his pocket more than in proportion: strict^1.3)
+    const yellowP = (0.15 + (depth >= 0.7 * W ? 0.05 : 0)) * Math.pow(strict, 1.3) * (booked ? 0.3 : 1);
     const redP = 0.003 * strict;
     const r = world.rng();
     if (r < redP) return 'red';
@@ -172,12 +178,14 @@
     const q = xg(shot.x, shot.y, 0);
     const gx = shot.x > W / 2 ? W : 0;
     const dist = Math.sqrt((gx - shot.x) * (gx - shot.x) + (shot.y - 34) * (shot.y - 34));
-    if (rng() < 0.06) { out.deflected = true; return out; }
+    // blocked on its way: more likely through a crowd (shot.blockers: outfield men in the cone)
+    const pBlock = shot.blockers == null ? 0.06 : clamp(BLOCK0 + BLOCK1 * shot.blockers, 0, 0.3);
+    if (rng() < pBlock) { out.deflected = true; return out; }
     const pOn = clamp(0.62 - 0.012 * (dist - 11) + (sho - 70) / 150 - placement * 0.08 - (shot.kind === 'freekick' ? 0.12 : 0), 0.2, 0.85);
     if (rng() >= pOn) { out.woodwork = rng() < 0.07; return out; }
     if (rng() < 0.03) { out.woodwork = true; return out; } // post or bar: not on target
     out.onTarget = true;
-    const pGoal = clamp(q * 2.4 + (sho - gk) / 200 + (placement - 0.5) * 0.12 + (speed - 24) / 400, 0.03, 0.9);
+    const pGoal = clamp(q * GOAL_K + (sho - gk) / GK_W + (placement - 0.5) * 0.12 + (speed - 24) / 400, 0.03, 0.9);
     if (rng() < pGoal) { out.goal = true; return out; }
     const pCatch = clamp(0.6 - 0.4 * placement - (speed - 20) / 60 + (gk - 70) / 200, 0.1, 0.85);
     if (rng() < pCatch) out.caught = true; else out.save = true;

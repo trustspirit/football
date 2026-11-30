@@ -26,19 +26,39 @@
   const dirOf = (side) => (side === 'home' ? 1 : -1);
   const firstOf = (side) => (side === 'home' ? 0 : 11);
 
-  // ---- tuning (values from the brief; the rest documented in the task report) ----
-  const SHOOT_XG = 0.06; // shoot above this xG (lower for good finishers and attacking sides)
+  // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; see the task report) ----
+  const SHOOT_XG = 0.04; // shoot above this xG (lower for good finishers and attacking sides)
   const SHOOT_MAX = 35; // m: never shoot from further out
-  const DIRECTNESS = 1.25; // forward/through passes worth more, square/back passes less (Task 11 tunes it)
+  const DIRECTNESS = 2.2; // forward/through passes worth more, square/back passes less
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
-  const SOFT = 2; // softmax sharpness on scores (divided by the vision temperature T)
+  const SOFT = 8; // softmax sharpness on scores (divided by the vision temperature T)
+  const T0 = 1.6; const T1 = 30; // vision temperature T = T0 - (pas - 60) / T1 (0.3..2.2): good passers pick the best
+  // safety exponent by zone (own half, middle third, final third): how much a risky pass costs
+  const CAUTION = [3.3, 2.8, 1.8];
   const AIR_MIN = 30; // m: only longer balls are considered in the air
+  const GROUND_MAX = 30; // m: longer passes go in the air (a long one along the ground dies on the way)
   const AIR_K = 0.85; // a lofted ball is harder to bring down
   const AHEAD = 8; // m: the space in front of a team-mate for a ball into his path
-  const PRESS_DIST = { high: 2.6, mid: 5.2, low: 7 }; // stand-off of the man pressing (as the playback)
-  const PRESS_SPEED = { high: 0.95, mid: 0.76, low: 0.64 }; // share of top speed closing down
-  const RUN_LEAD = 0.4; // s: a runner breaks this long before the passer looks up
-  const RUN_STALE = 0.3; // s: after the passer's moment, a run with no pass is given up
+  // a man on the move is judged by eye as if he ran at this speed (m/s): a quick one gets there with
+  // time to spare, a slow one is caught by a ball into space
+  const NOMINAL = 7;
+  const TAKE_ON = 0.4; // taking a man on scores this share of a free run: the last resort
+  const FREE_LOOK = 2; // with nobody near, he takes up to this many times as long to look up
+  const HOLD_FREE = 4; const HOLD_FADE = 4; // s on the ball before holding it loses its appeal, gone after another HOLD_FADE
+  const GK_COME = 0.025; // s of extra reach per point of keeper physical over 75 when coming for a high ball
+  const PRESS_DIST = { high: 3.4, mid: 5.2, low: 7 }; // stand-off of the man pressing
+  const PRESS_SPEED = { high: 0.85, mid: 0.76, low: 0.64 }; // share of top speed closing down
+  // Shape moves the block by mentality and (out of possession) by the press; here the press and the
+  // pass choice do much of that, so the block moves only part of the way (SHIFT_K, MSHIFT_K of it),
+  // and mentality's pull on forward passing and shooting is damped by MENT_K.
+  const PRESS_SHIFT = { low: -7, mid: 0, high: 6 }; // as Shape
+  const MENT_SHIFT = { defensive: -4, balanced: 0, attacking: 4 }; // as Shape
+  const SHIFT_K = 0.5; const MSHIFT_K = 0.5; const MENT_K = 0.5;
+  const RUN_LEAD = 0.4; // s: a runner breaks this long before the passer looks up...
+  const RUN_EARLY = 3; // ...a less clever one earlier: + RUN_EARLY x clamp((90 - att) / 100, 0, 0.4) s
+  const RUN_ERR = 2; // his timing error: up to RUN_ERR x clamp((95 - att) / 100, 0.05, 0.4) s either way
+  const RUN_STALE = 0.1; // s: after the passer's moment, a run with no pass is given up
+  const RUN_V = 1; // m/s towards goal: running in behind
   const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
   const CARRY_MAX = 25; // ...and from here he looks for anything but another carry
   const SHOOT_ALT_MAX = 22; // m: shooting only because no pass beats it is for inside this
@@ -46,9 +66,11 @@
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
   const DRIB = [[1, 0], [0.8, 0.6], [0.8, -0.6], [0.25, 1], [0.25, -1], [-0.5, 0.85], [-0.5, -0.85]];
   const DRIB_LEN = 6;
-  // The passer can miss a team-mate just beyond the offside line: in MISREAD of his decisions (less
-  // for good passers) he does not see one up to MISREAD_M m past it, and may pick him (offside).
-  const MISREAD = 0.3;
+  // Offside: the passer sees a man sprinting in behind where he was LAG s ago (the eye lags a fast
+  // runner), and in MISREAD of his decisions (less for good passers) does not see one running in
+  // behind up to MISREAD_M m past the line; a man drifting back from offside he always sees.
+  const LAG = 0.8;
+  const MISREAD = 0.4;
   const MISREAD_M = 3;
 
   // ---- scratch (shared by every call; nothing here survives a call) ----
@@ -68,6 +90,11 @@
     const t = (world.tac && world.tac[side]) || (world.tactic && world.tactic[side]) || Sim.TACTIC_DEFAULT;
     return t;
   }
+  // game state (set by the engine): late on, a side behind pushes on and shoots sooner
+  const GS_NONE = { shoot: 1, forward: 1 };
+  function gsOf(world, side) {
+    return (world.gs && world.gs[side]) || GS_NONE;
+  }
   function possOf(world) {
     if (world.poss) return world.poss;
     const b = world.ball;
@@ -84,7 +111,7 @@
       runFor: new Int16Array(22), // the passer the run is for
       runAt: new Float64Array(22), // when that passer was due to play it
       reset: new Uint8Array(22), // 1 = a run came to nothing: get back and settle before the next
-      carryX: 0, carryY: 0, // where the current owner got the ball
+      carryX: 0, carryY: 0, gotT: 0, // where and when the current owner got the ball
       owner: -2, // ball owner last seen by the brain
     };
     for (let p = 0; p < 22; p++) {
@@ -99,9 +126,19 @@
   }
 
   // On a new owner: he looks before he decides (0.3..0.6 s, quicker for better players).
+  const lookBase = (e) => clamp(0.6 - (eff(e, 'att') + eff(e, 'pas') - 140) / 400, 0.3, 0.6);
   function onInterval(world, p) {
     const e = world.entry[p];
-    return clamp(0.6 - (eff(e, 'att') + eff(e, 'pas') - 140) / 400, 0.3, 0.6);
+    const base = lookBase(e);
+    // with nobody near him he takes his time (up to FREE_LOOK times as long); pressed, he cannot
+    const lo = p < 11 ? 11 : 0;
+    let near = 99;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!world.on[q]) continue;
+      const d = Math.hypot(world.px[q] - world.px[p], world.py[q] - world.py[p]);
+      if (d < near) near = d;
+    }
+    return base * (1 + (FREE_LOOK - 1) * clamp((near - 3) / 7, 0, 1));
   }
   function sync(world) {
     const br = world.brain || init(world);
@@ -110,7 +147,7 @@
       br.owner = o;
       if (o >= 0) {
         br.nextOn[o] = world.t + onInterval(world, o);
-        br.carryX = world.px[o]; br.carryY = world.py[o];
+        br.carryX = world.px[o]; br.carryY = world.py[o]; br.gotT = world.t;
       }
     }
   }
@@ -125,7 +162,12 @@
     const side = sideOf(p);
     const b = world.ball;
     const ip = inPoss == null ? possOf(world) === side : inPoss;
-    Shape.shapeSpot(world.entry[p].slot, tacOf(world, side), World.frameD(side, b.x), World.frameW(side, b.y), ip, SPOT);
+    const tac = tacOf(world, side);
+    Shape.shapeSpot(world.entry[p].slot, tac, World.frameD(side, b.x), World.frameW(side, b.y), ip, SPOT);
+    // (out of possession, Shape moves the block by the press: here the presser and the stand-off do
+    // much of that, so the block moves only part of the way)
+    if (!ip && world.entry[p].slot.role !== 'GK') SPOT.d -= (PRESS_SHIFT[tac.press] || 0) * (1 - SHIFT_K);
+    if (world.entry[p].slot.role !== 'GK') SPOT.d -= (MENT_SHIFT[tac.mentality] || 0) * (1 - MSHIFT_K);
     out.x = clamp(World.pitchX(side, SPOT.d), 1, W - 1);
     out.y = clamp(World.pitchY(side, SPOT.w), 1, H - 1);
     return out;
@@ -164,7 +206,7 @@
     const gain = Math.hypot(gx - bx, GOAL_Y - by) - Math.hypot(gx - x, GOAL_Y - y);
     const room = clamp(nearestOpp(x, y) / 8, 0, 1);
     const len = Math.hypot(x - bx, y - by);
-    let v = 1 + 0.03 * adv * ment.forward * sty.through + 0.03 * gain + 0.4 * room;
+    let v = 1 + 0.03 * adv * (1 + (ment.forward - 1) * MENT_K) * gsOf(world, side).forward * sty.through + 0.03 * gain + 0.4 * room;
     if (adv > 3) v *= DIRECTNESS; else v /= DIRECTNESS; // square or back
     // style: possession keeps it short, direct goes long, through balls by the style's taste
     if (kind !== 2) {
@@ -175,10 +217,10 @@
     return v < 0.05 ? 0.05 : v;
   }
 
-  // Risk appetite: the exponent on safety (1 own half, 0.75 middle, 0.45 final third).
+  // Risk appetite: the exponent on safety by zone (CAUTION: own half, middle third, final third).
   function cautionAt(side, x) {
     const d = side === 'home' ? x : W - x;
-    return d < W / 2 ? 1 : d < (2 * W) / 3 ? 0.75 : 0.45;
+    return d < W / 2 ? CAUTION[0] : d < (2 * W) / 3 ? CAUTION[1] : CAUTION[2];
   }
 
   function setOut(out, action, to, tx, ty, speed, loft) {
@@ -212,15 +254,25 @@
     let n = 0;
     const lo = firstOf(side);
     const line = Rules.offsideLine(world, side);
-    const pMiss = clamp(MISREAD - (eff(e, 'pas') - 70) / 200, 0.05, 0.4);
+    const pMiss = clamp(MISREAD - (eff(e, 'pas') - 70) / 200, 0.05, 0.9);
     const blind = rng() < pMiss ? rng() * MISREAD_M : 0; // he does not see offside by less than this
     for (let q = lo; q < lo + 11; q++) {
       if (q === p || !world.on[q]) continue;
-      if ((world.px[q] - line) * dir - Rules.OFFSIDE_TOL > blind) continue; // (the line is never behind the ball or halfway)
+      // (the line is never behind the ball or halfway; a man sprinting in behind he sees where he was
+      // LAG s ago, and only such a man can be misjudged: one drifting back from offside is plainly off)
+      const fwdV = world.vx[q] * dir;
+      const off = (world.px[q] - (fwdV > RUN_V ? world.vx[q] * LAG : 0) - line) * dir - Rules.OFFSIDE_TOL;
+      if (off > blind || (off > 0 && fwdV < RUN_V)) continue;
       for (let k = 0; k < 2; k++) {
         let x = world.px[q];
         let y = world.py[q];
-        if (k === 1) {
+        if (k === 0) {
+          // to a man on the move: where he will be when it gets there
+          const tl = clamp(0.2 + Math.hypot(x - bx, y - by) / 15, 0, 1.2);
+          // (judged by eye: as if he ran at an average pace, so a quick man gets there with time to spare)
+          const ks = NOMINAL / World.topSpeed(world, q);
+          x = clamp(x + world.vx[q] * tl * ks, 1, W - 1); y = clamp(y + world.vy[q] * tl * ks, 1, H - 1);
+        } else if (k === 1) {
           if (e.slot.role !== 'GK' && world.entry[q].slot.role === 'GK') continue;
           x += dir * AHEAD + world.vx[q] * 0.5;
           y += world.vy[q] * 0.5;
@@ -258,12 +310,12 @@
       let air = 0;
       if (len > AIR_MIN) {
         const sa = Shape.passSafetyXY(bx, by, x, y, OX, OY, OS, nOpp, true) * AIR_K; // harder to control
-        if (sa > s) { s = sa; air = 1; }
+        if (sa > s || len > GROUND_MAX) { s = sa; air = 1; } // (a long one along the ground dies on the way)
       }
       if (CAH[c]) {
         // into space: the receiver has to get there too (he is already moving, so a short reaction)
         const q = CT[c];
-        const tRecv = 0.3 + Math.hypot(x - world.px[q], y - world.py[q]) / World.topSpeed(world, q);
+        const tRecv = 0.3 + Math.hypot(x - world.px[q], y - world.py[q]) / NOMINAL; // (he judges the run by eye, not by the man's pace)
         const tBall = (air ? 0.6 : 0.15) + len / (air ? 19 : 17);
         s *= Shape.first(tRecv, tBall + 0.3);
       }
@@ -290,7 +342,7 @@
       }
       const xg = Rules.xg(bx, by, blockers);
       const sho = eff(e, 'sho');
-      const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3)) / ment.shoot;
+      const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3)) / ((1 + (ment.shoot - 1) * MENT_K) * gsOf(world, side).shoot);
       if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) {
         const placement = clamp(0.35 + (sho - 70) / 100 + rng() * 0.4, 0, 1);
         // into the side away from the keeper
@@ -334,13 +386,14 @@
       }
       const keep = closeOpp >= 0 ? clamp(0.45 + (dri - eff(world.entry[OP[closeOpp]], 'def')) / 100, 0.2, 0.75) : clamp(dScore / 8, 0.25, 1);
       dScore = valueAt(world, side, bx, by, dX, dY, 2) * 0.85 * tired * Math.pow(keep, caution);
-      if (closeOpp >= 0) takeOn = OP[closeOpp];
+      if (closeOpp >= 0) { takeOn = OP[closeOpp]; dScore *= TAKE_ON; } // taking a man on is the last resort
     }
     // hold: shield it and wait
-    const hScore = 0.75 * Math.pow(clamp(press / 5, 0.1, 1), caution);
+    // (not for ever: after HOLD_FREE s on the ball he has to do something with it)
+    const hScore = 0.75 * Math.pow(clamp(press / 5, 0.1, 1), caution) * clamp(1 - (world.t - br.gotT - HOLD_FREE) / HOLD_FADE, 0, 1);
 
     // ---- vision: softmax over scores, temperature from passing ----
-    const T = clamp(1.4 - (eff(e, 'pas') - 60) / 40, 0.35, 1.4);
+    const T = clamp(T0 - (eff(e, 'pas') - 60) / T1, 0.3, 2.2);
     let top = hScore > dScore ? hScore : dScore;
     if (bestScore > top) top = bestScore;
     let sum = Math.exp((SOFT * (hScore - top)) / T);
@@ -354,7 +407,7 @@
         const len = Math.hypot(CX[c] - bx, CY[c] - by);
         const loft = CA[c] ? clamp(len / 45, 0.5, 1) : 0;
         // on the ground it should still be moving at ~10 m/s when it gets there
-        const speed = CA[c] ? 20 : clamp(Math.sqrt(2 * World.ROLL_DEC * len + 100), 11, 24);
+        const speed = CA[c] ? 20 : World.passSpeed(len);
         return setOut(out, 'pass', CT[c], CX[c], CY[c], speed, loft);
       }
     }
@@ -363,6 +416,7 @@
       if (r <= 0) {
         out = setOut(out, 'dribble', -1, dX, dY, World.topSpeed(world, p), 0);
         out.takeOn = takeOn;
+        br.nextOn[p] = world.t + lookBase(e); // (on the run he looks up as often as ever)
         return out;
       }
     }
@@ -438,8 +492,8 @@
         loadOpp(world, side);
         const looks = nearestOpp(world.px[owner], world.py[owner]) > 2.5;
         const att = eff(e, 'att');
-        const err = (world.rng() - 0.5) * 2 * clamp((95 - att) / 100, 0.05, 0.4);
-        const go = br.nextOn[owner] - RUN_LEAD + err;
+        const err = (world.rng() - 0.5) * 2 * clamp((95 - att) / 100, 0.05, 0.4) * RUN_ERR;
+        const go = br.nextOn[owner] - RUN_LEAD - RUN_EARLY * clamp((90 - att) / 100, 0, 0.4) + err;
         if (looks && world.t >= go - 1e-9) { br.run[p] = 1; br.runFor[p] = owner; br.runAt[p] = br.nextOn[owner]; }
         else if (looks && go < br.nextOff[p]) br.nextOff[p] = go; // come back to it on time
       }
@@ -585,10 +639,12 @@
       const tl = (b.vh + Math.sqrt(b.vh * b.vh + 2 * 9.8 * b.h)) / 9.8;
       const lx = b.x + b.vx * tl; const ly = b.y + b.vy * tl;
       const ld = (lx - gx) * dir;
-      if (ld > 0 && ld < BOX_X && ly > BOX_Y0 && ly < BOX_Y1) {
-        const reach = 0.3 + Math.hypot(lx - world.px[p], ly - world.py[p]) / top;
-        if (reach < tl + 0.4) {
-          world.tx[p] = lx; world.ty[p] = ly; world.want[p] = top;
+      // (one dropping just behind his line, under the bar, he takes on the line)
+      if (ld > -3 && ld < BOX_X && ly > BOX_Y0 && ly < BOX_Y1) {
+        const kx = ld > 0.5 ? lx : gx + dir * 0.5;
+        const reach = 0.3 + Math.hypot(kx - world.px[p], ly - world.py[p]) / top;
+        if (reach < tl + 0.4 + (eff(world.entry[p], 'phy') - 75) * GK_COME) { // a commanding keeper comes for more
+          world.tx[p] = kx; world.ty[p] = ly; world.want[p] = top;
           return;
         }
       }

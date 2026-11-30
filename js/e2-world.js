@@ -204,7 +204,11 @@
     return disc > 0 ? (speed - Math.sqrt(disc)) / ROLL_DEC : speed / ROLL_DEC;
   }
 
-  const api = { W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, BOUNCE, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
+  // Ground pass speed for a pass of len m: still moving at ARRIVE m/s when it gets there.
+  const ARRIVE = 10;
+  const passSpeed = (len) => clamp(Math.sqrt(2 * ROLL_DEC * len + ARRIVE * ARRIVE), 11, 26);
+
+  const api = { passSpeed, W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, BOUNCE, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.World = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

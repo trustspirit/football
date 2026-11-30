@@ -10,7 +10,7 @@
 // Every state change happens inside a whole tick, so advancing in any chunks gives the same match.
 // Phases: SETUP (dead ball: players walk to their places, the ball is fetched to the spot, then the
 // restart is taken), PLAY (open play), CELEB (3 s after a goal, then a kick-off). The clock runs
-// 600 s of sim time per half (13.3 s a minute). Event player references are lineup indices 0..10.
+// HALF_T / 10 s of sim time per half (510 s, 11.3 s a clock minute). Event player references are lineup indices 0..10.
 // Open-play mechanics (kicks, shots, pick-ups, tackles) live in e2-play.js; fouls, cards, offside
 // and sending-offs in e2-referee.js; free kicks, penalties and box roles in e2-setpiece.js; stamina
 // and substitutions in e2-squad.js.
@@ -35,9 +35,9 @@
   const H = 68;
   const GOAL_Y = H / 2;
   const DT = 0.1;
-  const HALF_T = 6000; // ticks per half (600 s)
-  const PLAY_ON_T = 200; // ticks: at most 1.5 clock minutes past the added time
-  const PREP = { throwin: 15, goalkick: 20, corner: 25 }; // ticks of set-up before the restart is taken
+  const HALF_T = 5100; // ticks per half (510 s of sim time: 17 minutes, 45 on the clock)
+  const PLAY_ON_T = Math.round((1.5 * HALF_T) / 45); // ticks: at most 1.5 clock minutes past the added time
+  const PREP = { throwin: 38, goalkick: 50, corner: 63 }; // ticks of set-up before the restart is taken
   const CELEB_T = 30; // ticks of celebration after a goal
   const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
   const MIN_PER_TICK = 45 / HALF_T; // game minutes a tick (stamina)
@@ -69,6 +69,7 @@
       away: { lineup: away, tactic: tac.away, bench: benchOf('away') },
     });
     world.tac = tac;
+    world.gs = { home: { shoot: 1, forward: 1 }, away: { shoot: 1, forward: 1 } };
     world.referee = Sim.pickReferee(s);
     world.poss = 'home';
     Brain.init(world);
@@ -193,8 +194,25 @@
     return ev;
   }
 
+  // Game state, as the old engine: from the 55th minute a side behind pushes on (passes forward
+  // and shoots sooner), a side ahead sits on its lead; full effect at 90' and two goals.
+  function gameState(M) {
+    const w = M.world;
+    const min = 45 + ((M.n - M.kN) * 45) / HALF_T;
+    for (let k = 0; k < 2; k++) {
+      const side = k ? 'away' : 'home';
+      const diff = M.score[side] - M.score[k ? 'home' : 'away'];
+      const late = clamp((min - 55) / 35, 0, 1) * Math.min(2, Math.abs(diff));
+      const g = w.gs[side];
+      if (diff < 0) { g.shoot = 1 + 0.3 * late; g.forward = 1 + 0.35 * late; }
+      else if (diff > 0) { g.shoot = 1 - 0.25 * late; g.forward = 1 - 0.3 * late; }
+      else { g.shoot = 1; g.forward = 1; }
+    }
+  }
+
   function clock(M) {
     if (M.kN < 0 || M.done) return;
+    if (M.half === 2 && M.n % 10 === 0) gameState(M);
     if (!M.added && M.n - M.kN >= HALF_T) {
       // stoppage: a minute, plus more for a stop-start half (restarts and goals)
       const extra = clamp(1 + Math.floor(M.halfSet / 12 + M.halfGoals * 0.5), 1, 4);

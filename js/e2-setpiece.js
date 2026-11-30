@@ -24,12 +24,13 @@
   const BOX_Y1 = 54.16;
   const WALL_D = 9.15; // m from the ball
   const WALL_GAP = 0.65; // m between the men in the wall
-  const PREP_QUICK = 10; // ticks of set-up: a free kick taken quickly
-  const PREP_SET = 30; // ...one worked, crossed or struck at goal
+  const PREP_QUICK = 25; // ticks of set-up: a free kick taken quickly
+  const PREP_SET = 75; // ...one worked, crossed or struck at goal
   const PREP_PEN = 40; // ...a penalty
   const WAIT = 100; // ticks: the wall / box roles are given this long to get in place
   const PEN_WAIT = 150; // ticks: everyone out of the box for the penalty, at most
   const PEN_CLEAR = WALL_D + 0.5; // m from the spot the others stand at least
+  const RANGE_M = 33; // m from the middle of the goal: no further out for a shot at goal
   const FK_SPEED = 21; // m/s a free kick is struck at (up and over the wall)
   const MARK_D = 2; // m a marker stands goal side of his man's box spot (no shoving when both are set)
   const ROLE_WALL = 1; const ROLE_MATE = 2;
@@ -60,13 +61,13 @@
     if (type === 'penalty') {
       R.x = gx - dir * 11; R.y = GOAL_Y;
       R.taker = penTaker(w, side);
-      R.sx = R.x - dir * 2; R.sy = GOAL_Y;
+      R.sx = R.x - dir * 0.8; R.sy = GOAL_Y; // (he strikes it from there: no run-up in the sim)
       F.plan = 'penalty'; F.range = false; F.prep = PREP_PEN;
       return;
     }
     R.x = x; R.y = y;
     F.d = World.frameD(side, x); F.w = World.frameW(side, y);
-    F.range = !F.indirect && F.d >= 66 && Math.abs(F.w - 50) < 28;
+    F.range = !F.indirect && F.d >= 66 && Math.abs(F.w - 50) < 28 && Math.hypot(gx - x, GOAL_Y - y) <= RANGE_M;
     const set = F.range || (!F.indirect && F.d >= 55);
     R.taker = set ? Play.bestFk(w, side) : Play.nearestOf(w, side, x, y, false);
     if (F.range) {
@@ -233,7 +234,7 @@
       for (let p = 0; p < 22; p++) {
         if (!w.on[p] || p === R.taker || w.entry[p].slot.role === 'GK') continue;
         const d = R.side === 'home' ? W - w.px[p] : w.px[p];
-        if ((d < BOX_X + 0.5 && w.py[p] > BOX_Y0 - 0.5 && w.py[p] < BOX_Y1 + 0.5) || Math.hypot(w.px[p] - R.x, w.py[p] - R.y) < WALL_D) return false;
+        if ((d < BOX_X + 0.5 && w.py[p] > BOX_Y0 - 0.5 && w.py[p] < BOX_Y1 + 0.5) || Math.hypot(w.px[p] - R.x, w.py[p] - R.y) < WALL_D + 0.2) return false; // (a margin: he may still drift in on the kick)
       }
       return true;
     }
