@@ -131,7 +131,7 @@ test('the score matches the goal events and the stats add up', () => {
     }
     for (const g of r.events.filter((e) => e.type === 'goal')) {
       assert.ok(g.xg > 0 && g.xg < 1 && g.x >= 0 && g.x <= 100 && typeof g.aimY === 'number');
-      assert.ok(['shot', 'long', 'header'].includes(g.kind));
+      assert.ok(['shot', 'long', 'header', 'freekick', 'penalty'].includes(g.kind), `goal kind ${g.kind}`);
     }
   }
   // scores must be possible at all (balance is Task 11)
@@ -425,7 +425,9 @@ test('a stricter referee shows more cards', async () => {
   // 1,000 matches: run in worker threads (one match is ~0.2 s)
   const { Worker } = require('node:worker_threads');
   const path = require('node:path');
-  const N = 1000; const K = 7;
+  const os = require('node:os');
+  const N = 1000;
+  const K = Math.max(1, Math.min(7, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));
   const src = `
     const { parentPort, workerData } = require('node:worker_threads');
     global.window = global;
@@ -448,8 +450,10 @@ test('a stricter referee shows more cards', async () => {
   const parts = await Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
     const from = 1 + Math.floor((k * N) / K); const to = 1 + Math.floor(((k + 1) * N) / K);
     const wk = new Worker(src, { eval: true, workerData: { dir, from, to } });
-    wk.once('message', resolve);
+    let got = false;
+    wk.once('message', (m) => { got = true; resolve(m); });
     wk.once('error', reject);
+    wk.once('exit', (code) => { if (!got) reject(new Error(`worker ${k} exited (code ${code}) without a result`)); });
   })));
   const all = parts.flat().sort((p, q) => p[0] - q[0]);
   assert.equal(all.length, N);
@@ -600,6 +604,87 @@ test('an outfield player goes in goal when the keeper is sent off', () => {
   assert.equal(r.events.at(-1).type, 'end');
 });
 
+test('the penalty area and arc are clear when a penalty is taken, without waiting for the time-out', () => {
+  let n = 0;
+  withBoxFouls(() => {
+    for (let s = 301; s <= 310; s++) {
+      const r = Engine.simulate(strong, weaker, s);
+      const tr = r.track;
+      r.events.forEach((e, i) => {
+        if (e.type !== 'penalty') return;
+        n++;
+        const foul = r.events.slice(0, i).reverse().find((x) => x.type === 'foul');
+        // (the set-up gives up at 15 s and takes it anyway: it must never need that)
+        assert.ok(e.t - foul.t < 14.5, `seed ${s}: penalty taken ${(e.t - foul.t).toFixed(1)} s after the foul`);
+        const f = frameOf(e.t);
+        const home = e.side === 'home';
+        const spotX = home ? W - 11 : 11;
+        const taker = pidOf(e.side, e.holder);
+        for (let p = 0; p < 22; p++) {
+          if (p === taker || isOff(tr, f, p)) continue;
+          const lu = p < 11 ? strong : weaker;
+          if (lu[p < 11 ? p : p - 11].slot.role === 'GK') continue;
+          const q = posAt(tr, f, p);
+          const d = Math.hypot(q.x - spotX, q.y - H / 2);
+          assert.ok(d >= 9.15, `seed ${s}: pid ${p} ${d.toFixed(2)} m from the spot at the kick`);
+          const depth = home ? W - q.x : q.x;
+          assert.ok(!(depth < 16.5 && q.y > 13.84 && q.y < 54.16), `seed ${s}: pid ${p} in the box at the kick`);
+        }
+      });
+    }
+  });
+  assert.ok(n >= 5, `only ${n} penalties`);
+});
+
+test('a rebound to a man who was offside when the shot was struck is offside', () => {
+  // Scenario: a home player on the ball 20 m out shoots (Brain.onBall stubbed), the keeper parries
+  // (Rules.shotOutcome stubbed), and a team-mate who stood beyond the last defender at the strike
+  // gets to the rebound.
+  const World = require('../js/e2-world.js');
+  const Brain = require('../js/e2-brain.js');
+  const m = Engine.create(strong, weaker, 7);
+  const w = m.world;
+  while (!(w.ball.owner >= 1 && w.ball.owner < 11 && m.t > 30)) m.advance(m.t + 0.1);
+  const o = w.ball.owner;
+  const q = o === 9 ? 10 : 9; // a striker
+  World.place(w, o, W - 20, H / 2);
+  World.place(w, q, W - 4, H / 2 + 6);
+  for (let p = 12; p < 22; p++) World.place(w, p, W - 25, 4 + (p - 12) * 6); // the defenders up the pitch
+  World.place(w, 11, W - 1, H / 2);
+  const { onBall, dueOnBall } = Brain; const { shotOutcome, contest } = Rules;
+  let shot = false;
+  Brain.dueOnBall = (ww, p) => (!shot && p === o) || dueOnBall(ww, p);
+  Brain.onBall = (ww, p, out) => {
+    if (shot || p !== o) return onBall(ww, p, out);
+    shot = true;
+    Object.assign(out, { action: 'shoot', to: -1, tx: W, ty: H / 2, speed: 22, loft: 0, placement: 0.3, takeOn: -1 });
+    return out;
+  };
+  Rules.shotOutcome = () => ({ onTarget: true, goal: false, save: true, caught: false, woodwork: false, deflected: false });
+  Rules.contest = (ww, pids, kind) => (pids.includes(q) ? q : contest(ww, pids, kind));
+  let evs = [];
+  try {
+    const t0 = m.t;
+    let saved = false;
+    while (m.t < t0 + 6 && !evs.some((e) => e.type === 'offside' || RESTARTS.includes(e.type))) {
+      if (saved && w.ball.owner < 0) World.place(w, q, w.ball.x, w.ball.y); // he follows up
+      const got = m.advance(m.t + 0.1);
+      if (got.some((e) => e.type === 'save')) saved = true;
+      evs = evs.concat(got);
+    }
+  } finally {
+    Object.assign(Brain, { onBall, dueOnBall });
+    Object.assign(Rules, { shotOutcome, contest });
+  }
+  const types = evs.map((e) => e.type);
+  assert.ok(types.includes('save'), `no save: ${types}`);
+  const off = evs.find((e) => e.type === 'offside');
+  assert.ok(off, `no offside on the rebound: ${types}`);
+  assert.deepEqual([off.side, off.from, off.to], ['home', o, q]);
+  const fk = m.advance(m.t + 30).find((e) => RESTARTS.includes(e.type));
+  assert.deepEqual([fk.type, fk.side, fk.direct], ['freekick', 'away', false]);
+});
+
 test('the whistle waits for a penalty', () => {
   // A penalty given just before time is up is taken after it, and the whistle goes once it is over.
   // Scenario: a home player on the ball 2 s before the first half's time is up is put in the away box,
@@ -642,7 +727,7 @@ test('the whistle waits for a penalty', () => {
 
 test('with stamina on, tired players are replaced after the hour, at most five', () => {
   let total = 0;
-  for (let s = 1; s <= 4; s++) {
+  for (let s = 1; s <= 10; s++) {
     const r = Engine.simulate(strong, weaker, s, null, { stamina: true, bench });
     const tr = r.track;
     const ids = { home: strong.map((e) => e.player.id), away: weaker.map((e) => e.player.id) };
@@ -659,6 +744,12 @@ test('with stamina on, tired players are replaced after the hour, at most five',
       // he comes on at the touchline
       const q = posAt(tr, frameOf(e.t), pidOf(e.side, e.i));
       assert.ok(q.y < 1.6 || q.y > H - 1.6, `seed ${s}: substitute starts at y ${q.y}`);
+      // and the man going off walked there (no jump in that pid's track)
+      const f = frameOf(e.t);
+      for (let g = f - 150; g <= f + 5; g++) {
+        const a = posAt(tr, g - 1, pidOf(e.side, e.i)); const b2 = posAt(tr, g, pidOf(e.side, e.i));
+        assert.ok(Math.hypot(b2.x - a.x, b2.y - a.y) <= 1.5, `seed ${s}: jump at the substitution`);
+      }
       // and only while the ball is dead
       assert.ok(ownerAt(tr, frameOf(e.t)) < 0);
     }
@@ -669,7 +760,7 @@ test('with stamina on, tired players are replaced after the hour, at most five',
     }
     total += subs.length;
   }
-  assert.ok(total >= 8, `${total} subs in 4 matches`);
+  assert.ok(total >= 20, `${total} subs in 10 matches`);
   // tiredness: energy runs down over a half at the old engine's rate, and the break gives back 10
   const m = Engine.create(strong, weaker, 5, null, { stamina: true, bench });
   while (!m.events.some((e) => e.type === 'half')) m.advance(m.t + 0.1);
@@ -679,8 +770,7 @@ test('with stamina on, tired players are replaced after the hour, at most five',
   for (let p = 0; p < 22; p++) {
     const e = w.entry[p];
     const rate = e.slot.role === 'GK' ? 0.12 : Math.max(0.2, 0.56 - (e.player.phy - 70) / 300);
-    const press = p < 11 ? 1 : 1; // default tactics: mid press
-    const want = Math.min(100, 100 - rate * press * played + 10);
+    const want = Math.min(100, 100 - rate * played + 10); // (default tactics: mid press, x1)
     assert.ok(Math.abs(e.energy - want) < 0.2, `pid ${p}: energy ${e.energy.toFixed(2)}, expected ${want.toFixed(2)}`);
   }
   // no subs without the option

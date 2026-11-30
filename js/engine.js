@@ -100,7 +100,8 @@
       jumpN: new Uint8Array(22), throwN: new Uint8Array(22),
       refX: W / 2, refY: H / 2 + 10,
       fk: Setpiece.state(), // the free kick / penalty being set up
-      offP: -1, offFrom: -1, offX: 0, offY: 0, offKind: 'short', // a pass played to a man offside
+      // offside positions when the ball was last played (e2-play markOffside)
+      OFF: new Uint8Array(22), OFFX: new Float64Array(22), OFFY: new Float64Array(22), offN: 0, offFrom: -1, offKind: 'short',
       oneTime: -1, // he strikes a worked free kick first time
       penLate: false, // a penalty taken after time was up: blow once it is over
       booked: new Uint8Array(22), downN: new Uint8Array(22),
@@ -297,11 +298,12 @@
     R.type = type; R.side = side; R.top = top; R.n0 = M.n; R.setN = -1; R.target = -1; R.forced = false;
     M.phase = SETUP;
     b.owner = -1; b.live = false;
-    M.fl.type = Play.NONE; M.sh.on = false; M.toAtt = -1; M.offP = -1; M.oneTime = -1;
+    M.fl.type = Play.NONE; M.sh.on = false; M.toAtt = -1; M.oneTime = -1;
+    if (M.offN) { M.OFF.fill(0); M.offN = 0; }
     w.poss = side;
     M.BOX.fill(-1); M.MARK.fill(-1);
     M.fk.ROLE.fill(0); M.fk.nWall = 0; M.fk.mate = -1;
-    w.group.fill(0); // (a free-kick wall stands shoulder to shoulder until the next restart)
+    w.group.fill(0); // (a free-kick wall stands shoulder to shoulder until the kick)
     const dir = dirOf(side);
     if (type === 'kickoff') {
       R.x = W / 2; R.y = GOAL_Y;

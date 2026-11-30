@@ -29,6 +29,7 @@
   const PREP_PEN = 40; // ...a penalty
   const WAIT = 100; // ticks: the wall / box roles are given this long to get in place
   const PEN_WAIT = 150; // ticks: everyone out of the box for the penalty, at most
+  const PEN_CLEAR = WALL_D + 0.5; // m from the spot the others stand at least
   const FK_SPEED = 21; // m/s a free kick is struck at (up and over the wall)
   const MARK_D = 2; // m a marker stands goal side of his man's box spot (no shoving when both are set)
   const ROLE_WALL = 1; const ROLE_MATE = 2;
@@ -193,8 +194,12 @@
         Play.steerTo(M, p, gx - dir * 0.3, GOAL_Y, World.topSpeed(w, p));
         return true;
       }
-      // everyone else outside the box, spread along its edge
-      Play.steerTo(M, p, gx - dir * (BOX_X + 2 + (p % 4) * 1.2), GOAL_Y - 15 + ((p * 7) % 30), World.topSpeed(w, p) * 0.8);
+      // everyone else outside the box, spread along its edge, and outside the arc (pushed out
+      // from the spot to PEN_CLEAR)
+      let tx = gx - dir * (BOX_X + 2 + (p % 4) * 1.2); let ty = GOAL_Y - 15 + ((p * 7) % 30);
+      const dx = tx - R.x; const dy = ty - R.y; const d = Math.hypot(dx, dy);
+      if (d < PEN_CLEAR) { tx = R.x + (dx / d) * PEN_CLEAR; ty = R.y + (dy / d) * PEN_CLEAR; }
+      Play.steerTo(M, p, tx, ty, World.topSpeed(w, p) * 0.8);
       return true;
     }
     const role = F.ROLE[p];
@@ -253,6 +258,8 @@
     const w = M.world; const R = M.rs; const F = M.fk; const t = R.taker; const rng = w.rng;
     const side = R.side; const dir = dirOf(side);
     const e = w.entry[t];
+    // the ball is struck: the wall breaks up (they push apart again; World caps the shove)
+    for (let k = 0; k < F.nWall; k++) w.group[F.WP[k]] = 0;
     if (R.type === 'penalty') {
       M.emit({ type: 'penalty', side, holder: idxOf(t) });
       const skill = 0.6 * eff(e, 'sho') + 0.4 * eff(e, 'fk');

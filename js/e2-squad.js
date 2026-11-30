@@ -6,7 +6,6 @@
 // Works on the engine's match state M; randomness only through world.rng.
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
-  const Sim = isNode ? require('./sim.js') : root.Sim;
   const World = isNode ? require('./e2-world.js') : root.E2.World;
   const Play = isNode ? require('./e2-play.js') : root.E2.Play;
 
@@ -18,7 +17,6 @@
   // move, about 3 moves a minute; Engine 2 has a dead ball about every 1.5 minutes).
   const SUB_P = 0.3;
   const WALK_OFF = 0.55; // share of top speed he walks off at
-  const WALK_MAX = 120; // ticks: the change is made where he is after 12 s
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const idxOf = (p) => (p < 11 ? p : p - 11);
   const pressMul = (tac) => (tac.press === 'high' ? 1.2 : tac.press === 'low' ? 0.85 : 1);
@@ -78,7 +76,7 @@
   function walkOff(M, p) {
     const w = M.world; const si = p < 11 ? 0 : 1;
     const ey = w.py[p] < H / 2 ? 0.5 : H - 0.5;
-    if (Math.abs(w.py[p] - ey) < 1 || M.n - M.subN[si] >= WALK_MAX) { change(M, si); return; }
+    if (Math.abs(w.py[p] - ey) < 1) { change(M, si); return; } // (always at the touchline)
     Play.steerTo(M, p, w.px[p], ey, World.topSpeed(w, p) * WALK_OFF);
   }
 

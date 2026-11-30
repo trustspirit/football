@@ -9,7 +9,6 @@
   const Sim = isNode ? require('./sim.js') : root.Sim;
   const World = isNode ? require('./e2-world.js') : root.E2.World;
   const Rules = isNode ? require('./e2-rules.js') : root.E2.Rules;
-  const Play = isNode ? require('./e2-play.js') : root.E2.Play;
 
   const W = 105;
   const H = 68;
@@ -60,7 +59,7 @@
     const side = sideOf(q);
     M.emit({ type: 'offside', side, from: idxOf(M.offFrom), to: idxOf(q), kind: M.offKind });
     M.fk.indirect = true;
-    M.restart('freekick', other(side), clamp(M.offX, 1, W - 1), clamp(M.offY, 1, H - 1));
+    M.restart('freekick', other(side), clamp(M.OFFX[q], 1, W - 1), clamp(M.OFFY[q], 1, H - 1));
   }
 
   function sendOff(M, p) {

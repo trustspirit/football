@@ -147,18 +147,31 @@
     }
   }
 
+  // Offside is judged whenever a player of the side plays the ball (pass, shot, clearance): every
+  // team-mate in an offside position then is marked (M.OFF, where he stood in OFFX / OFFY). The flag
+  // goes up when one of them is the next to get the ball (gain) — the intended receiver, anyone
+  // else, or the man on a rebound off the keeper or the woodwork; anyone else getting to it first
+  // ends it. Not from a throw-in, corner or goal kick (exempt).
+  function markOffside(M, p, kind, exempt) {
+    const w = M.world; const side = sideOf(p);
+    if (M.offN) { M.OFF.fill(0); M.offN = 0; }
+    if (exempt) return;
+    const dir = dirOf(side); const lo = firstOf(side);
+    const line = Rules.offsideLine(w, side);
+    for (let q = lo; q < lo + 11; q++) {
+      if (q === p || !w.on[q] || (w.px[q] - line) * dir <= Rules.OFFSIDE_TOL) continue;
+      M.OFF[q] = 1; M.OFFX[q] = w.px[q]; M.OFFY[q] = w.py[q]; M.offN++;
+    }
+    M.offFrom = p; M.offKind = kind;
+  }
+
   // A pass to `to` aimed at (tx, ty); the kick goes astray by the passer's skill and the length.
-  // Offside is judged now, where everyone stands as the ball is played (not from a throw-in, corner
-  // or goal kick: restart 'throw' / 'corner', or noOffside). The flag goes up only when he plays it
-  // (gain); anyone else getting to it first ends it.
+  // Offside is judged now, where everyone stands as the ball is played (markOffside).
   function doPass(M, p, to, tx, ty, speed, loft, restart, skill, noOffside) {
     const w = M.world; const b = w.ball; const side = sideOf(p);
     KICK.x0 = b.x; KICK.y0 = b.y; KICK.tx = tx; KICK.ty = ty; KICK.loft = loft; KICK.restart = restart;
     const kind = Label.pass(w, p, to, KICK);
-    const exempt = noOffside || restart === 'throw' || restart === 'corner';
-    if (!exempt && to >= 0 && w.on[to] && Rules.isOffside(w, p, to, false)) {
-      M.offP = to; M.offFrom = p; M.offX = w.px[to]; M.offY = w.py[to]; M.offKind = kind;
-    } else M.offP = -1;
+    markOffside(M, p, kind, noOffside || restart === 'throw' || restart === 'corner');
     const len = Math.hypot(tx - b.x, ty - b.y);
     const sk = skill != null ? skill : eff(w.entry[p], 'pas');
     const sig = len * (0.02 + Math.max(0, 95 - sk) * 0.0011) + (loft > 0 ? 0.5 : 0.15);
@@ -179,7 +192,8 @@
     KOPT.speed = speed; KOPT.loft = loft;
     World.kick(w, p, tx, ty, KOPT);
     M.fl.type = LOOSE; M.fl.side = sideOf(p); M.fl.from = p;
-    M.kickN = M.n; M.toAtt = -1; M.roll.fill(0); M.offP = -1;
+    M.kickN = M.n; M.toAtt = -1; M.roll.fill(0);
+    markOffside(M, p, 'long', false);
     w.brain.nextOff[p] = w.t;
   }
 
@@ -275,7 +289,8 @@
     const lp = M.lp;
     S.assist = lp.to === p && lp.side === side && M.n - lp.n <= ASSIST_T ? idxOf(lp.from) : null;
     S.gk = gk; S.n0 = M.n;
-    M.fl.type = NONE; M.kickN = M.n; M.toAtt = -1; M.roll.fill(0); M.offP = -1;
+    M.fl.type = NONE; M.kickN = M.n; M.toAtt = -1; M.roll.fill(0);
+    markOffside(M, p, S.kind, false); // (a rebound to a man offside when it was struck is offside)
     w.poss = side;
   }
 
@@ -488,10 +503,9 @@
   function gain(M, p, air) {
     const w = M.world; const b = w.ball; const fl = M.fl;
     const side = sideOf(p);
-    if (M.offP >= 0) {
-      const q = M.offP;
-      M.offP = -1;
-      if (q === p) { M.onOffside(p); return; } // he was offside when it was played: flag up
+    if (M.offN) {
+      if (M.OFF[p]) { M.onOffside(p); return; } // he was offside when it was played: flag up
+      M.OFF.fill(0); M.offN = 0;
     }
     const ot = M.oneTime; // a worked free kick: struck first time by the man it was laid off to
     M.oneTime = -1;
@@ -512,8 +526,9 @@
     const dx = b.x - w.px[p]; const dy = b.y - w.py[p];
     const d = Math.hypot(dx, dy);
     if (d > 0.05) { w.fx[p] = dx / d; w.fy[p] = dy / d; }
-    // it stays where he touched it (no more than 1.4 m off him); the next step brings it to his feet
-    const k = d > 1.4 ? 1.4 : d;
+    // it stays where he touched it (no more than 1.3 m off him: the track's 0.1 m rounding stays
+    // inside 1.5); the next step brings it to his feet
+    const k = d > 1.3 ? 1.3 : d;
     b.x = w.px[p] + w.fx[p] * k; b.y = w.py[p] + w.fy[p] * k;
     b.vx = w.vx[p]; b.vy = w.vy[p];
     w.tx[p] = w.px[p]; w.ty[p] = w.py[p];
