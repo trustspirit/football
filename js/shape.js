@@ -96,7 +96,51 @@
     return { safe, threat };
   }
 
-  const api = { W, H, MENT_SHIFT, PRESS_SHIFT, shapeSpot, topSpeed, arrival, first, passSafety };
+  // Same as passSafety, but on plain coordinates and typed arrays so it can run in a hot loop
+  // without allocating. The defender most likely to win the ball is left in Shape.lastThreat
+  // (an index into the arrays, -1 if none).
+  function passSafetyXY(fx, fy, tx, ty, defX, defY, defSpd, nDef, air) {
+    const L0 = Math.hypot(tx - fx, ty - fy) || 1;
+    const show = air ? 0 : Math.min(2.5, L0 * 0.15);
+    const bx = tx - ((tx - fx) / L0) * show;
+    const by = ty - ((ty - fy) / L0) * show;
+    const len = Math.hypot(bx - fx, by - fy);
+    const v = air ? 19 : 17;
+    const tBall = (air ? 0.6 : 0.15) + len / v;
+    const ux = (bx - fx) / (len || 1);
+    const uy = (by - fy) / (len || 1);
+    let safe = 1;
+    let threat = -1;
+    let worst = 0;
+    for (let i = 0; i < nDef; i++) {
+      const behind = (defX[i] - bx) * ux + (defY[i] - by) * uy > 0 ? 0.7 : 0;
+      const risk = 0.85 * first(0.5 + Math.hypot(bx - defX[i], by - defY[i]) / defSpd[i] + 0.25 + behind, tBall);
+      if (risk > worst) { worst = risk; threat = i; }
+    }
+    safe *= 1 - worst;
+    if (!air && len > 6) {
+      let lane = 0;
+      for (let k = 0; k < 3; k++) {
+        const u = k === 0 ? 0.3 : k === 1 ? 0.55 : 0.8;
+        const qx = fx + (bx - fx) * u;
+        const qy = fy + (by - fy) * u;
+        const tq = 0.15 + (len * u) / v;
+        let m = 0;
+        for (let i = 0; i < nDef; i++) {
+          const reach = Math.max(0, Math.hypot(qx - defX[i], qy - defY[i]) - 1.2);
+          const risk = first(0.35 + reach / defSpd[i], tq);
+          if (risk > m) m = risk;
+          if (risk > worst) { worst = risk; threat = i; }
+        }
+        lane = Math.max(lane, m);
+      }
+      safe *= 1 - lane;
+    }
+    api.lastThreat = threat;
+    return safe;
+  }
+
+  const api = { W, H, MENT_SHIFT, PRESS_SHIFT, shapeSpot, topSpeed, arrival, first, passSafety, passSafetyXY, lastThreat: -1 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Shape = api;
 })(typeof window !== 'undefined' ? window : globalThis);

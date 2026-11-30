@@ -44,3 +44,15 @@ test('team shape: the block follows the ball, the side on the ball pushes on', (
   assert.ok(high > deep + 10, `ball high ${high.toFixed(1)} vs deep ${deep.toFixed(1)}`);
   assert.ok(high > without, 'in possession the side is further up than out of it');
 });
+
+test('the array version of pass safety matches the object version', () => {
+  const defs = [def(40, 34.5), def(52.5, 34), def(70, 20, 8.4)];
+  const dx = Float64Array.from(defs.map((d) => d.p.x));
+  const dy = Float64Array.from(defs.map((d) => d.p.y));
+  const ds = Float64Array.from(defs.map((d) => d.speed));
+  for (const air of [false, true]) {
+    const a = Shape.passSafety(from, to, defs, air).safe;
+    const b = Shape.passSafetyXY(from.x, from.y, to.x, to.y, dx, dy, ds, defs.length, air);
+    assert.ok(Math.abs(a - b) < 1e-9, `${air}: ${a} vs ${b}`);
+  }
+});

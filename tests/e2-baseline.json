@@ -1,0 +1,57 @@
+{
+  "shooting_striker_goals": {
+    "good": 1279,
+    "poor": 69,
+    "ratio": 18.5362
+  },
+  "passing_completion": {
+    "good": 0.8307,
+    "poor": 0.6185,
+    "ratio": 1.343
+  },
+  "dribbling_win_rate": {
+    "good": 0.698,
+    "poor": 0.3462,
+    "ratio": 2.0163
+  },
+  "defending_goals_conceded": {
+    "good": 0.214,
+    "poor": 1.8453,
+    "ratio": 8.6231
+  },
+  "pace_through_ball_success": {
+    "good": 0.719,
+    "poor": 0.4063,
+    "ratio": 1.7696
+  },
+  "physical_gk_claims_per_match": {
+    "good": 2.6687,
+    "poor": 1.2747,
+    "ratio": 2.0936
+  },
+  "freekick_goals_per_match": {
+    "good": 0.0247,
+    "poor": 0.0003,
+    "ratio": 74
+  },
+  "goalkeeper_save_rate": {
+    "good": 0.9097,
+    "poor": 0.5518,
+    "ratio": 1.6485
+  },
+  "tactics_attacking_shots": {
+    "good": 10.284,
+    "poor": 8.4827,
+    "ratio": 1.2124
+  },
+  "tactics_press_ball_wins": {
+    "good": 24.054,
+    "poor": 19.0053,
+    "ratio": 1.2656
+  },
+  "referee_yellows_per_match": {
+    "good": 1.6719,
+    "poor": 0.8644,
+    "ratio": 1.9343
+  }
+}

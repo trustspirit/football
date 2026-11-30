@@ -77,13 +77,13 @@
   }
 
   // Tiredness (only with the stamina option): 100 energy = full strength, 0 = 75 %.
-  const fatigue = (entry) => (entry.energy == null ? 1 : 0.75 + 0.25 * (entry.energy / 100));
+  const fatigueOf = (entry) => (entry.energy == null ? 1 : 0.75 + 0.25 * (entry.energy / 100));
 
   // A player out of their natural role loses effectiveness (technical stats only).
   function eff(entry, stat) {
     const { player, slot } = entry;
     // form on the day (about +-3 %, up to +-8 %) and tiredness
-    const v = (player[stat] ?? (stat === 'dri' ? 60 : 70)) * fatigue(entry) * (entry.form ?? 1);
+    const v = (player[stat] ?? (stat === 'dri' ? 60 : 70)) * fatigueOf(entry) * (entry.form ?? 1);
     if (stat === 'pac' || stat === 'phy' || stat === 'fk') return v;
     if (player.pos === slot.role) return v;
     if (player.pos === 'GK' || slot.role === 'GK') return v * 0.5;
@@ -195,6 +195,16 @@
     };
   }
 
+  // Form on the day: its own random stream per seed, drawn lazily in first-request order per
+  // player id. `store` (optional) receives the values, as result.form does.
+  function makeForm(seed, store = {}) {
+    const formRng = mulberry32((seed ^ 0x85ebca6b) >>> 0);
+    return (id) => {
+      if (store[id] == null) store[id] = Math.round(clamp(1 + (formRng() + formRng() + formRng() - 1.5) * 0.055, 0.92, 1.08) * 1000) / 1000;
+      return store[id];
+    };
+  }
+
   // opts: { stamina: bool, bench: { home: [player], away: [player] } }
   function simulate(home, away, seed, tactics, opts = {}) {
     const rng = mulberry32(seed >>> 0);
@@ -202,12 +212,8 @@
     const stamina = !!opts.stamina;
     // Entries are copied: energy and substitutions must not leak into the caller's lineup.
     // Form on the day: its own random stream, so the rest of the match is not disturbed.
-    const formRng = mulberry32((seed ^ 0x85ebca6b) >>> 0);
     const form = {};
-    const formOf = (id) => {
-      if (form[id] == null) form[id] = Math.round(clamp(1 + (formRng() + formRng() + formRng() - 1.5) * 0.055, 0.92, 1.08) * 1000) / 1000;
-      return form[id];
-    };
+    const formOf = makeForm(seed, form);
     const prep = (lineup) => lineup.map((e) => ({ ...e, energy: stamina ? 100 : null, form: formOf(e.player.id) }));
     const T = {
       home: { lineup: prep(home), tac: { ...TACTIC_DEFAULT, ...(tactics && tactics.home) }, off: new Set(), booked: new Set(),
@@ -1103,7 +1109,7 @@
     };
   }
 
-  const api = { simulate, eff, TACTIC_DEFAULT };
+  const api = { simulate, eff, TACTIC_DEFAULT, mulberry32, clamp, rateMatch, pickReferee, makeForm, newStats, fatigueOf, MENTALITY, STYLE, PRESS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Sim = api;
 })(typeof window !== 'undefined' ? window : globalThis);
