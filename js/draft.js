@@ -325,25 +325,50 @@
       </button>`;
   }
 
-  function poolHTML() {
+  // The pool holds every player card (hundreds, each with a photo). Rebuilding all of it on
+  // every tap or keystroke is the slowest thing on this screen, so it is patched instead:
+  // a column is rebuilt only when its list of players changes (search / era filter),
+  // otherwise just the cards whose markup changed (picked / unpicked) are replaced.
+  const BY_ROLE = Object.fromEntries(ROLES.map((role) => [role, PLAYERS.filter((p) => p.pos === role).sort((a, b) => b.ovr - a.ovr)]));
+  const poolShown = {}; // role -> { ids, head, cards: { id: html } }
+  function renderPool() {
+    const pool = $('#pool');
     const team = current();
-    const layout = FORMATIONS[team.formation];
-    const targetRole = state.targetSlot !== null ? layout[state.targetSlot].role : null;
-    return ROLES.map((role) => {
+    const targetRole = state.targetSlot !== null ? FORMATIONS[team.formation][state.targetSlot].role : null;
+    ROLES.forEach((role, n) => {
       const picked = team.slots.filter((id) => id && PLAYER_BY_ID[id].pos === role).length;
-      const list = PLAYERS.filter((p) => p.pos === role && matches(p)).sort((a, b) => b.ovr - a.ovr);
-      const hot = targetRole === role ? ' is-hot' : '';
-      return `
-        <div class="col col--${role.toLowerCase()}${hot}" data-role="${role}">
-          <header class="col__head">
-            <b>${role}</b><span>${ROLE_KO[role]}</span>
-            <i>${picked ? picked + '명 선택' : ''}</i>
-          </header>
-          <div class="col__list">
-            ${list.map(cardHTML).join('') || '<p class="col__empty">검색 결과 없음</p>'}
-          </div>
+      const list = BY_ROLE[role].filter(matches);
+      const ids = list.map((p) => p.id).join(',');
+      const head = `<b>${role}</b><span>${ROLE_KO[role]}</span><i>${picked ? picked + '명 선택' : ''}</i>`;
+      const cards = {};
+      list.forEach((p) => { cards[p.id] = cardHTML(p).trim(); });
+      const was = poolShown[role];
+      let col = pool.children[n];
+      if (was && col && was.ids === ids) {
+        if (was.head !== head) $('.col__head', col).innerHTML = head;
+        list.forEach((p) => {
+          if (was.cards[p.id] === cards[p.id]) return;
+          const el = col.querySelector(`[data-id="${p.id}"]`);
+          if (el) el.outerHTML = cards[p.id];
+        });
+      } else {
+        const html = `<div class="col col--${role.toLowerCase()}" data-role="${role}">
+          <header class="col__head">${head}</header>
+          <div class="col__list">${list.map((p) => cards[p.id]).join('') || '<p class="col__empty">검색 결과 없음</p>'}</div>
         </div>`;
-    }).join('');
+        if (col) {
+          const top = $('.col__list', col).scrollTop;
+          col.outerHTML = html;
+          col = pool.children[n];
+          $('.col__list', col).scrollTop = top;
+        } else {
+          pool.insertAdjacentHTML('beforeend', html);
+          col = pool.children[n];
+        }
+      }
+      col.classList.toggle('is-hot', targetRole === role);
+      poolShown[role] = { ids, head, cards };
+    });
   }
 
   function tipText() {
@@ -364,10 +389,7 @@
     teamEl.dataset.side = state.step;
     teamEl.innerHTML = teamHTML();
 
-    const scroll = {};
-    document.querySelectorAll('.col').forEach((c) => { scroll[c.dataset.role] = $('.col__list', c).scrollTop; });
-    $('#pool').innerHTML = poolHTML();
-    document.querySelectorAll('.col').forEach((c) => { $('.col__list', c).scrollTop = scroll[c.dataset.role] || 0; });
+    renderPool();
 
     const tipEl = $('#pool-tip');
     if (!tipEl.classList.contains('is-warn')) tipEl.textContent = tipText();
@@ -591,7 +613,13 @@
 
   // ---------- search ----------
   const search = $('#search');
-  search.addEventListener('input', () => { state.query = search.value.trim(); render(); });
+  // typing: the query is current at once (Enter picks the single hit), the redraw waits for a pause
+  let searchTimer;
+  search.addEventListener('input', () => {
+    state.query = search.value.trim();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(render, 110);
+  });
   search.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { search.value = ''; state.query = ''; render(); }
     if (e.key === 'Enter') {

@@ -339,6 +339,8 @@ img { -webkit-user-drag: none; user-select: none; }
 }
 .pc { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: pan-y; cursor: grab; }
 .pc img { pointer-events: none; }
+/* hundreds of cards: the browser skips layout and paint for the ones scrolled out of view */
+.pc { content-visibility: auto; contain-intrinsic-size: auto 58px; }
 @media (hover: hover) {
   .pc:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--c); }
 }
