@@ -91,6 +91,17 @@ test('a lofted ball rises and lands', () => {
   assert.ok(Math.abs(landed - T) <= 0.15, `landed ${landed} vs ${T}`);
 });
 
+test('a lofted ball loses pace when it lands', () => {
+  const w = mk();
+  w.ball.x = 10; w.ball.y = 34;
+  World.kick(w, 9, 55, 34, { speed: 20, loft: 1 });
+  const v0 = Math.hypot(w.ball.vx, w.ball.vy);
+  for (let i = 0; i < 80; i++) World.stepBall(w, 0.1);
+  // it bounces and rolls on, but nowhere near the 90 m a 20 m/s roll would go
+  assert.ok(w.ball.h === 0 && w.ball.x < 55 + 40, `ran on to x ${w.ball.x.toFixed(1)}`);
+  assert.ok(v0 > 15);
+});
+
 test('a carried ball sits 0.6 m in front of its owner', () => {
   const w = mk();
   World.place(w, 9, 40, 30);

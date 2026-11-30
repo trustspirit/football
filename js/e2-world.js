@@ -15,6 +15,7 @@
   const ROLL_DEC = 2.2; // m/s^2 friction of a rolling ball
   const GRAVITY = 9.8;
   const BOUNCE = 0.35;
+  const LAND_KEEP = 0.65; // share of its pace a dropping ball keeps on each bounce (grass, spin)
   const MIN_KICK = 0.1;
   const BALL_FRONT = 0.6; // m in front of the owner
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -155,6 +156,7 @@
       b.x += b.vx * dt; b.y += b.vy * dt;
       if (h <= 0) {
         b.h = 0;
+        if (b.vh < -1.5) { b.vx *= LAND_KEEP; b.vy *= LAND_KEEP; } // the turf takes the pace off it
         b.vh = b.vh < -1.5 ? -b.vh * BOUNCE : 0;
       } else b.h = h;
     } else {
@@ -196,7 +198,7 @@
     return disc > 0 ? (speed - Math.sqrt(disc)) / ROLL_DEC : speed / ROLL_DEC;
   }
 
-  const api = { W, H, ACC, ACC_BALL, ROLL_DEC, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
+  const api = { W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.World = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

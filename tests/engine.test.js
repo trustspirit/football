@@ -159,6 +159,48 @@ test('the ball is never in two places', () => {
   }
 });
 
+test('receivers meet the ball: passes are not lost after rolling past the man they were for', () => {
+  let ic = 0; let passedBy = 0; let att = 0; let comp = 0;
+  for (const s of SEEDS) {
+    const r = play(s);
+    const tr = r.track;
+    att += r.stats.home.passes + r.stats.away.passes;
+    comp += r.stats.home.completed + r.stats.away.completed;
+    for (const e of r.events) {
+      if (e.type !== 'intercept') continue;
+      ic++;
+      const f = frameOf(e.t);
+      const fp = (e.side === 'home' ? 0 : 11) + e.from;
+      const rp = (e.side === 'home' ? 0 : 11) + e.to;
+      let k = f - 1;
+      while (k > 0 && !(tr.flags[k * 22 + fp] & Track.HAS_BALL) && f - k < 100) k--;
+      // the ball came within 2 m of him, low, at least 0.2 s before it was cut out
+      for (let g = k + 1; g <= f - 2; g++) {
+        const b = ballAt(tr, g); const q = posAt(tr, g, rp);
+        if (Math.hypot(b.x - q.x, b.y - q.y) < 2 && b.h < 2) { passedBy++; break; }
+      }
+    }
+  }
+  // before the fix: 23.8 % of interceptions, completion 60 %
+  assert.ok(passedBy / ic < 0.12, `${passedBy} of ${ic} interceptions came after the ball passed the receiver`);
+  assert.ok(comp / att >= 0.65, `completion ${(comp / att * 100).toFixed(1)} %`);
+});
+
+test('nobody on the pitch moves more than 1.5 m in a frame (no teleporting, keepers dive)', () => {
+  for (const s of SEEDS) {
+    const tr = play(s).track;
+    for (let f = 1; f < tr.n; f++) {
+      for (let p = 0; p < 22; p++) {
+        const x0 = tr.pos[(f - 1) * 44 + 2 * p]; const x1 = tr.pos[f * 44 + 2 * p];
+        if (x0 === Track.OFF || x1 === Track.OFF) continue; // sent off / substituted
+        const a = posAt(tr, f - 1, p); const b = posAt(tr, f, p);
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        assert.ok(d <= 1.5, `seed ${s}: pid ${p} moved ${d.toFixed(2)} m at frame ${f} (t ${f / 10})`);
+      }
+    }
+  }
+});
+
 test('corners are taken from the side the ball went out', () => {
   let n = 0;
   for (const s of SEEDS) {
@@ -218,6 +260,8 @@ test('kick-off waits until both sides are lined up', () => {
 });
 
 test('every kick-off gets taken, whatever the shapes and tactics', () => {
+  // (the 15 s guard that puts everyone on his spot must never be needed: under 15 s each, and the
+  // no-teleport test below would catch it in the standard matches)
   // these once deadlocked: a striker pushed out of the circle onto a midfielder's spot, and the
   // kicker and an opposing striker walking into each other head on
   const att = { mentality: 'attacking', style: 'direct', press: 'high' };

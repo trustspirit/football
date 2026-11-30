@@ -70,7 +70,12 @@
       rs: { type: '', side: 'home', taker: -1, partner: -1, x: 0, y: 0, sx: 0, sy: 0, top: false, n0: 0, setN: -1, target: -1, forced: false },
       fl: { type: Play.NONE, from: -1, to: -1, side: 'home', kind: 'short' },
       sh: { on: false, shooter: -1, side: 'home', kind: 'shot', x: 0, aimY: 50, xg: 0, assist: null, gk: -1, n0: 0,
-        goal: false, save: false, caught: false, woodwork: false, deflected: false, over: false, bar: false },
+        goal: false, save: false, caught: false, woodwork: false, deflected: false, over: false, bar: false, reach: true, dive: false },
+      roll: new Uint8Array(22), // this ball: 0 not tried yet, 1 gets a touch, 2 missed it
+      pbx: W / 2, pby: H / 2, pbh: 0, // ball before this tick's step
+      rcvP: -1, rcvX: 0, rcvY: 0, // the receiver's meeting point
+      chH: -1, chA: -1, chN: -1, chType: 0, // who goes for the loose ball, chosen at tick chN
+      dkx: 0, dky: 0, dtx: 0, dty: 0, // keeper's dive: take-off this tick, target
       lp: { side: '', from: -1, to: -1, n: -1 }, // last completed pass
       cel: { side: 'home', scorer: -1, n0: 0 },
       kickN: -1, toAtt: -1, toDef: -1, toN: 0, // take-on in progress
@@ -166,7 +171,7 @@
       // stoppage: a minute, plus more for a stop-start half (restarts and goals)
       const extra = clamp(1 + Math.floor(M.halfSet / 12 + M.halfGoals * 0.5), 1, 4);
       M.added = true;
-      M.limitN = M.kN + HALF_T + Math.round((extra * HALF_T) / 45);
+      M.limitN = M.kN + HALF_T + Math.ceil((extra * HALF_T) / 45); // the board's minutes in full
       emit(M, { type: 'added', minute: M.half === 1 ? 45 : 90, extra });
     }
     if (M.limitN >= 0 && M.n >= M.limitN) whistle(M);
@@ -222,6 +227,7 @@
     M.n++;
     w.t = M.n / 10;
     if (M.phase === PLAY) {
+      M.pbx = w.ball.x; M.pby = w.ball.y; M.pbh = w.ball.h; // where the ball starts this step (swept pick-up)
       World.stepBall(w, DT);
       const out = Play.resolve(M);
       if (out) handleOut(M, out);
