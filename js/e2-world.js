@@ -9,12 +9,13 @@
   const H = 68;
   const ACC = 6; // m/s^2
   const ACC_BALL = 5; // m/s^2 with the ball at his feet
-  const ARRIVE = 3.5; // slow down inside this distance to the target
+  const BRAKE = 0.8; // share of the acceleration used for braking onto the target
   const PERSONAL = 2; // players closer than this push each other apart
   const PUSH = 8; // shove speed (m/s) per meter of overlap; moves position only, not momentum
   const ROLL_DEC = 2.2; // m/s^2 friction of a rolling ball
   const GRAVITY = 9.8;
   const BOUNCE = 0.35;
+  const MIN_KICK = 0.1;
   const BALL_FRONT = 0.6; // m in front of the owner
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -89,11 +90,16 @@
       const d = Math.sqrt(dx * dx + dy * dy);
       const top = topSpeed(world, p);
       const cap = want[p] < top ? want[p] : top;
-      const sp = d < 0.05 ? 0 : cap * (d < ARRIVE ? d / ARRIVE : 1);
+      const acc = p === owner ? ACC_BALL : ACC;
+      // braking-aware: never faster than he can still stop from (80 % of his acceleration)
+      let sp = Math.sqrt(2 * BRAKE * acc * d);
+      if (sp > cap) sp = cap;
+      if (sp > d / dt) sp = d / dt;
+      if (d < 0.05) sp = 0;
       let dvx = (d > 0 ? (dx / d) * sp : 0) - vx[p];
       let dvy = (d > 0 ? (dy / d) * sp : 0) - vy[p];
       const dv = Math.sqrt(dvx * dvx + dvy * dvy);
-      const maxDv = (p === owner ? ACC_BALL : ACC) * dt;
+      const maxDv = acc * dt;
       if (dv > maxDv) { const k = maxDv / dv; dvx *= k; dvy *= k; }
       vx[p] += dvx;
       vy[p] += dvy;
@@ -103,11 +109,13 @@
       if (!on[a]) continue;
       for (let b = a + 1; b < 22; b++) {
         if (!on[b]) continue;
-        const dx = px[b] - px[a];
-        const dy = py[b] - py[a];
-        const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+        let dx = px[b] - px[a];
+        let dy = py[b] - py[a];
+        let d = Math.sqrt(dx * dx + dy * dy);
+        let len = d;
+        if (d < 1e-6) { dx = 1; dy = 0; d = 0; len = 1; } // stacked: lower pid goes -x, higher +x
         if (d < PERSONAL) {
-          const push = ((PERSONAL - d) * PUSH) / d;
+          const push = ((PERSONAL - d) * PUSH) / len;
           sx[a] -= dx * push; sy[a] -= dy * push;
           sx[b] += dx * push; sy[b] += dy * push;
         }
@@ -161,7 +169,8 @@
   // it lands; on the ground: until it arrives, or comes to a stop short of the target).
   function kick(world, p, tx, ty, opts) {
     const b = world.ball;
-    const speed = opts.speed;
+    // speed <= 0 (or NaN) would never arrive: treated as a nudge of MIN_KICK m/s
+    const speed = opts.speed > MIN_KICK ? opts.speed : MIN_KICK;
     const loft = opts.loft || 0;
     const dx = tx - b.x;
     const dy = ty - b.y;

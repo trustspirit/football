@@ -123,3 +123,33 @@ test('no allocation per tick', () => {
   const grew = process.memoryUsage().heapUsed - before;
   assert.ok(grew < 2e6, `heap grew ${grew}`);
 });
+
+test('a sprinter stops on his target without overshooting', () => {
+  const w = mk();
+  w.on.fill(0); w.on[9] = 1;
+  World.place(w, 9, 10, 34);
+  w.tx[9] = 30; w.ty[9] = 34; w.want[9] = 99;
+  let maxX = 0;
+  for (let i = 0; i < 80; i++) { World.stepPlayers(w, 0.1); maxX = Math.max(maxX, w.px[9]); }
+  assert.ok(maxX - 30 < 0.5, `overshoot ${maxX - 30}`);
+  assert.ok(Math.abs(w.px[9] - 30) < 0.3 && Math.hypot(w.vx[9], w.vy[9]) < 0.3);
+});
+
+test('two players on the same spot are pushed apart', () => {
+  const w = mk();
+  w.on.fill(0); w.on[9] = 1; w.on[10] = 1;
+  World.place(w, 9, 50, 34);
+  World.place(w, 10, 50, 34);
+  for (let i = 0; i < 30; i++) World.stepPlayers(w, 0.1);
+  assert.ok(Math.hypot(w.px[9] - w.px[10], w.py[9] - w.py[10]) >= 1.6);
+});
+
+test('a kick with zero or negative speed gives no NaN', () => {
+  for (const speed of [0, -5, NaN]) for (const loft of [0, 1]) {
+    const w = mk();
+    const T = World.kick(w, 9, 50, 34, { speed, loft });
+    for (let i = 0; i < 50; i++) World.stepBall(w, 0.1);
+    const b = w.ball;
+    assert.ok([T, b.x, b.y, b.h, b.vx, b.vy, b.vh].every(Number.isFinite), `speed ${speed} loft ${loft}`);
+  }
+});
