@@ -10,6 +10,19 @@ global.window = global;
 require('../js/players.js');
 require('../js/formations.js');
 const Sim = require('../js/sim.js');
+const Engine = require('../js/engine.js');
+const E2 = {
+  World: require('../js/e2-world.js'),
+  Track: require('../js/e2-track.js'),
+  Rules: require('../js/e2-rules.js'),
+  Brain: require('../js/e2-brain.js'),
+  Label: require('../js/e2-label.js'),
+  Play: require('../js/e2-play.js'),
+  Referee: require('../js/e2-referee.js'),
+  Setpiece: require('../js/e2-setpiece.js'),
+  Squad: require('../js/e2-squad.js'),
+  Player: require('../js/e2-player.js'),
+};
 
 const SRC = fs.readFileSync(path.join(__dirname, '../js/match.js'), 'utf8');
 const FRAME_MS = 33;
@@ -49,7 +62,8 @@ function stubElement() {
 }
 
 // A fresh copy of the match screen with its own clock, DOM and random stream.
-function createGame(seed) {
+// options: extra Options values (e.g. { engine2: true } plays the match with Engine 2).
+function createGame(seed, options = {}) {
   const clock = { now: 0, raf: [], timeouts: [] };
   const byId = {};
   const speedButtons = [1, 2, 4].map((s) => { const b = stubElement(); b.dataset.speed = String(s); return b; });
@@ -74,11 +88,14 @@ function createGame(seed) {
     clearTimeout: () => {},
     console: { error: (...a) => errors.push(a), log() {}, warn() {} },
     Sound: silent,
-    Options: { get: (k) => k === 'stamina', set() {} },
+    Options: { get: (k) => (k in options ? options[k] : k === 'stamina'), set() {} },
     Photos: { html: () => '<span class="photo"></span>' },
     PLAYER_BY_ID: global.PLAYER_BY_ID,
     Shape: require('../js/shape.js'),
     Sim,
+    Engine,
+    E2,
+    Track: E2.Track,
   };
   new Function(...Object.keys(env), SRC)(...Object.values(env));
 
@@ -195,5 +212,159 @@ test('skipping jumps straight to the result', async () => {
   game.byId['#skip'].handlers.click();
   for (let i = 0; i < 200 && !game.finished(); i++) await game.frame();
   assert.ok(game.finished());
+  assert.deepEqual(game.errors, []);
+});
+
+// ---------- Engine 2: playback from the position track ----------
+const E2_OPT = { engine2: true };
+const homeOf = (n) => team('Home', FORMS[n % FORMS.length], n, TACTICS[n % 3]);
+const awayOf = (n) => team('Away', FORMS[(n * 3 + 1) % FORMS.length], n + 7, TACTICS[(n + 1) % 3]);
+const logLines = (game) => game.byId['#log'].children.map((li) => li.children[1].textContent);
+
+// Plays one Engine 2 match frame by frame; `each` sees the game after every frame.
+async function playE2(n, speed, each) {
+  const game = createGame(2000 + n, E2_OPT);
+  game.setSpeed(speed);
+  game.Match.start(homeOf(n), awayOf(n));
+  const dbg = game.Match.debug();
+  const problems = [];
+  let frames = 0;
+  const limit = (20 * 60 * 1000) / FRAME_MS;
+  while (!game.finished() && frames < limit && problems.length < 5) {
+    await game.frame();
+    frames++;
+    const { ball, agents } = dbg;
+    if (!finite(ball.p) || !Number.isFinite(ball.h)) problems.push(`ball position is not a number (frame ${frames})`);
+    Object.values(agents).forEach((o) => {
+      if (!o.gone && !finite(o.p)) problems.push(`${o.key} position is not a number (frame ${frames})`);
+    });
+    if (ball.mode === 'held' && ball.holder && finite(ball.p)) {
+      const o = agents[ball.holder];
+      const d = Math.hypot(ball.p.x - o.p.x, ball.p.y - o.p.y);
+      if (d > 4.5) problems.push(`ball jumped ${d.toFixed(1)} m to ${ball.holder} (frame ${frames})`);
+    }
+    if (each) each(game, frames, problems);
+  }
+  return { game, finished: game.finished(), problems, errors: game.errors, frames };
+}
+
+for (const [n, speed] of [[0, 4], [1, 4], [2, 2], [3, 4], [4, 4], [5, 4]]) {
+  test(`engine 2 playback ${n} (${speed}x) reaches full time with the ball always in sight`, async () => {
+    const r = await playE2(n, speed);
+    assert.equal(r.game.Match.debug().engine, 'e2');
+    assert.deepEqual(r.errors, [], 'no playback errors');
+    assert.deepEqual(r.problems, []);
+    assert.ok(r.finished, 'the match reaches the result screen');
+    assert.match(logLines(r.game)[0], /^경기 종료 \d+ : \d+$/);
+  });
+}
+
+test('engine 2: the clock and the score on screen follow the events', async () => {
+  let player = null;
+  let maxPump = 0;
+  const seen = { goals: 0, early: [] };
+  const r = await playE2(1, 4, (game, frame, problems) => {
+    const d = game.Match.debug();
+    if (!d.player) return; // the result screen is up
+    player = d.player;
+    const t = player.t;
+    maxPump = Math.max(maxPump, player.stats.maxPumpMs);
+    // the engine stays ahead of playback
+    if (!player.match.done && player.match.t < t) problems.push(`playback at ${t} ran past the engine at ${player.match.t}`);
+    const due = player.match.events.filter((e) => e.t <= t);
+    const score = { home: 0, away: 0 };
+    due.filter((e) => e.type === 'goal').forEach((e) => { score[e.side]++; });
+    seen.goals = score.home + score.away;
+    const sb = [game.byId['#sb-home'].textContent, game.byId['#sb-away'].textContent].map(Number);
+    if (sb[0] !== score.home || sb[1] !== score.away) problems.push(`score ${sb} at ${t}s, events say ${score.home}-${score.away}`);
+    const c = player.match.minuteAt(t);
+    const want = (c.plus ? `${c.minute}+${c.plus}` : String(c.minute)) + "'";
+    if (game.byId['#clock'].textContent !== want) problems.push(`clock ${game.byId['#clock'].textContent} at ${t}s, want ${want}`);
+    // nothing is announced before it happens
+    if (player.announced > due.length) seen.early.push(`${player.announced} announced, ${due.length} due at ${t}s`);
+  });
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(seen.early, []);
+  assert.ok(r.finished);
+  assert.ok(seen.goals > 0, 'the match had goals to check');
+  const res = r.game.byId['#res-score'];
+  assert.ok(res.children.some((c) => c.textContent === `${r.game.byId['#sb-home'].textContent} : ${r.game.byId['#sb-away'].textContent}`), 'result screen shows the final score');
+  assert.equal(logLines(r.game).filter((l) => l.startsWith('⚽ 골!')).length, seen.goals, 'one log line per goal');
+  assert.ok(player.match === null && player.track === null, 'the finished match lets go of the engine and its track');
+});
+
+test('engine 2: computing ahead never takes more than the frame budget', () => {
+  // a clock that moves 1 ms with every look at it: the pump must stop at 8 ms
+  let now = 0;
+  const p = E2.Player.create({
+    Engine, Track: E2.Track, home: homeOf(2).lineup, away: awayOf(2).lineup, seed: 5,
+    now: () => (now += 1),
+  });
+  p.pump();
+  assert.ok(p.stats.maxPumpMs <= 8 + 1, `pump took ${p.stats.maxPumpMs} ms`);
+  assert.ok(p.match.t > 0 && p.match.t < 6, `computed ${p.match.t}s in one budget`);
+  // with time to spare it gets about 6 s ahead and stops there
+  const q = E2.Player.create({ Engine, Track: E2.Track, home: homeOf(2).lineup, away: awayOf(2).lineup, seed: 5, now: () => 0 });
+  q.pump();
+  assert.ok(Math.abs(q.match.t - 6) <= 0.1 + 1e-9, `ahead to ${q.match.t}`);
+  q.play(100); // playback cannot run past what has been computed
+  assert.equal(q.t, q.match.t);
+  q.pump();
+  assert.ok(Math.abs(q.match.t - (q.t + 6)) <= 0.1 + 1e-9);
+});
+
+test('engine 2: skipping jumps straight to the result', async () => {
+  const game = createGame(78, E2_OPT);
+  game.Match.start(homeOf(3), awayOf(3));
+  for (let i = 0; i < 90; i++) await game.frame();
+  const player = game.Match.debug().player;
+  assert.ok(player && !player.match.done);
+  game.byId['#skip'].handlers.click();
+  for (let i = 0; i < 3 && !game.finished(); i++) await game.frame();
+  assert.ok(game.finished());
+  assert.deepEqual(game.errors, []);
+  const lines = logLines(game);
+  assert.match(lines[0], /^경기 종료 \d+ : \d+$/);
+  const [h, a] = lines[0].match(/(\d+) : (\d+)/).slice(1).map(Number);
+  assert.deepEqual([+game.byId['#sb-home'].textContent, +game.byId['#sb-away'].textContent], [h, a]);
+  assert.ok(player.match === null && player.track === null);
+});
+
+test('leaving or replaying mid-match stops the old engine', async () => {
+  const game = createGame(79, E2_OPT);
+  game.setSpeed(4);
+  game.Match.start(homeOf(4), awayOf(4));
+  let d = game.Match.debug();
+  while (d.player.t < 30) await game.frame();
+  const old = d.player;
+  const oldMatch = old.match;
+  const oldTrack = old.track;
+  let calls = 0;
+  const advance = oldMatch.advance;
+  oldMatch.advance = (...a) => { calls++; return advance.apply(oldMatch, a); };
+  for (let i = 0; i < 5; i++) await game.frame();
+  assert.ok(calls > 0, 'the spy sees the engine being advanced');
+  // replay
+  calls = 0;
+  game.Match.start(homeOf(5), awayOf(5));
+  for (let i = 0; i < 60; i++) await game.frame();
+  assert.equal(calls, 0, 'the old match is not advanced any more');
+  d = game.Match.debug();
+  assert.notEqual(d.track, oldTrack);
+  assert.notEqual(d.match, oldMatch);
+  assert.ok(old.match === null && old.track === null, 'the old player let go of its match and track');
+  // leave
+  const cur = d.player;
+  const curMatch = cur.match;
+  let calls2 = 0;
+  const adv2 = curMatch.advance;
+  curMatch.advance = (...a) => { calls2++; return adv2.apply(curMatch, a); };
+  game.byId['#back'].handlers.click();
+  for (let i = 0; i < 30; i++) await game.frame();
+  assert.equal(calls2, 0, 'leaving stops the engine');
+  d = game.Match.debug();
+  assert.equal(d.player, null);
+  assert.equal(d.track, null);
+  assert.ok(cur.match === null && cur.track === null);
   assert.deepEqual(game.errors, []);
 });

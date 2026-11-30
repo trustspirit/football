@@ -404,7 +404,32 @@
     }
   }
 
+  // Sim-time waits (simWait) that are due.
+  function fireTimers() {
+    if (!timers.length) return;
+    const due = [];
+    const keep = [];
+    for (let k = 0; k < timers.length; k++) {
+      const t = timers[k];
+      if (t.at > simT) keep.push(t); else if (t.run === runId) due.push(t);
+    }
+    timers = keep;
+    due.forEach((t) => t.resolve());
+  }
+
   let lastTension = 0;
+  // the crowd gets louder as an attack nears the box
+  function crowdTension(now) {
+    if (now - lastTension > 400) {
+      lastTension = now;
+      const S = live.possession;
+      if (S && ball.alpha) {
+        const depth = Math.abs(ball.p.x - goalLineX(other(S)) ) / W; // 0 own goal .. 1 opponent goal
+        Sound.tension(clamp((depth - 0.55) / 0.35, 0, 1));
+      }
+    }
+  }
+
   function frame(now, gen) {
     if (gen !== rafGen) return;
     // rAF timestamps can be slightly earlier than performance.now() taken in start(): never go back in time
@@ -421,26 +446,9 @@
       stepRef(dt);
       stepBall(dt);
     }
-    if (timers.length) {
-      const due = [];
-      const keep = [];
-      for (let k = 0; k < timers.length; k++) {
-        const t = timers[k];
-        if (t.at > simT) keep.push(t); else if (t.run === runId) due.push(t);
-      }
-      timers = keep;
-      due.forEach((t) => t.resolve());
-    }
+    fireTimers();
     draw();
-    // the crowd gets louder as an attack nears the box
-    if (now - lastTension > 400) {
-      lastTension = now;
-      const S = live.possession;
-      if (S && ball.alpha) {
-        const depth = Math.abs(ball.p.x - goalLineX(other(S)) ) / W; // 0 own goal .. 1 opponent goal
-        Sound.tension(clamp((depth - 0.55) / 0.35, 0, 1));
-      }
-    }
+    crowdTension(now);
     requestAnimationFrame((t) => frame(t, gen));
   }
 
@@ -1678,6 +1686,344 @@
     if (id === runId) showResult();
   }
 
+  // ---------- Engine 2 playback ----------
+  // An Engine 2 match (js/engine.js) is not re-enacted from its events: the engine moves all 22
+  // players and the ball itself and records where they were every 0.1 s. js/e2-player.js computes
+  // it a few seconds ahead of the screen; here the recorded positions are drawn (interpolated) with
+  // the same tokens, ball, shadow, trail and referee as above, and each event is announced (log,
+  // banner, sound, score board, cards, added-time board) when the play position reaches its time t.
+  let engineName = 'sim';
+  let e2 = null; // the E2.Player while an Engine 2 match is on screen
+  const e2Agents = []; // pid (0..10 home, 11..21 away lineup index) -> agent
+  const e2Flags = new Uint8Array(22); // flags last drawn per pid (classes change only when they do)
+  const e2Last = { t: -1, speed: 0, n: -1 };
+  // track flag -> token class (the celebration is the scorer's run and the team mobbing him, from the track)
+  const E2_CLASS = [[2, 'is-down'], [4, 'is-jump'], [8, 'is-dive-l'], [16, 'is-dive-r'], [64, 'is-throw'], [128, 'is-off-pitch']];
+
+  function startE2(home, away, seed, tactics, opts, gen) {
+    e2 = E2.Player.create({
+      Engine, Track: E2.Track, home: home.lineup, away: away.lineup, seed, tactics, opts,
+      now: () => performance.now(),
+    });
+    e2Agents.length = 0;
+    for (let p = 0; p < 22; p++) e2Agents.push(agents[key(p < 11 ? 'home' : 'away', p % 11)]);
+    e2Flags.fill(0);
+    e2Last.t = -1; e2Last.speed = 0; e2Last.n = -1;
+    simT = 0;
+    renderE2(0); // everyone where the engine lines them up: nothing waits for computation
+    requestAnimationFrame((t) => frameE2(t, gen));
+  }
+
+  function frameE2(now, gen) {
+    if (gen !== rafGen || !e2) return;
+    const real = clamp((now - last) / 1000, 0, 0.1);
+    last = now;
+    const dt = real * speed * TIME_SCALE;
+    simT += dt; // drives simWait (banners, net, the final whistle's pause)
+    e2.pump();
+    e2.play(dt);
+    fireTimers();
+    e2.due(announceSafe);
+    if (!e2 || gen !== rafGen) return; // the match ended inside an announcement
+    renderE2(e2.t);
+    crowdTension(now);
+    requestAnimationFrame((t) => frameE2(t, gen));
+  }
+
+  // The recorded positions at sim time t -> the same state the old path draws from, then draw().
+  function renderE2(t) {
+    const s = e2.sample(t);
+    const dts = e2Last.t >= 0 ? t - e2Last.t : 0;
+    const OFF = E2.Track.OFF;
+    let holder = -1;
+    let changed = false;
+    for (let p = 0; p < 22; p++) {
+      const o = e2Agents[p];
+      const x = s.pos[2 * p];
+      const y = s.pos[2 * p + 1];
+      if (x === OFF) {
+        if (!o.gone) { o.gone = true; o.el.hidden = true; changed = true; }
+        continue;
+      }
+      if (o.gone) { o.gone = false; o.el.hidden = false; changed = true; o.v.x = 0; o.v.y = 0; } else if (dts > 0) {
+        o.v.x = (x - o.p.x) / dts;
+        o.v.y = (y - o.p.y) / dts;
+        o.stride += Math.hypot(o.v.x, o.v.y) * dts * 2.4;
+      }
+      o.p.x = x;
+      o.p.y = y;
+      const f = s.flags[p];
+      if (f & 1) holder = p;
+      const was = e2Flags[p];
+      if (f !== was) {
+        e2Flags[p] = f;
+        for (let k = 0; k < E2_CLASS.length; k++) {
+          const bit = E2_CLASS[k][0];
+          if ((f & bit) !== (was & bit)) o.el.classList.toggle(E2_CLASS[k][1], (f & bit) !== 0);
+        }
+      }
+    }
+    if (changed) refreshActive();
+    const bx = s.ball[0];
+    const by = s.ball[1];
+    if (dts > 0) {
+      const moved = Math.hypot(bx - ball.p.x, by - ball.p.y);
+      ball.speed = moved / dts;
+      ball.spin = (ball.spin + moved * 55) % 360;
+    }
+    ball.p.x = bx;
+    ball.p.y = by;
+    ball.h = s.ball[2];
+    ball.alpha = 1;
+    if (holder >= 0) {
+      ball.mode = 'held';
+      ball.holder = e2Agents[holder].key;
+      live.possession = e2Agents[holder].side;
+    } else {
+      ball.mode = 'flight';
+      ball.holder = null;
+    }
+    // boot on ball: the ball suddenly going much faster
+    if (!skipping && dts > 0 && ball.speed > 12 && ball.speed > e2Last.speed + 8) Sound.kick(clamp(ball.speed / 30, 0.15, 1));
+    if (dts > 0) e2Last.speed = ball.speed;
+    ref.p.x = s.ref[0];
+    ref.p.y = s.ref[1];
+    e2Last.t = t;
+    // the clock runs with play (the engine's own minute for this moment), looked up once per track frame
+    const n = Math.round(t * 10); // (the tick minuteAt reads)
+    if (n !== e2Last.n) {
+      e2Last.n = n;
+      const c = e2.match.minuteAt(t);
+      const label = mm(c) + "'";
+      if (clockEl.textContent !== label) clockEl.textContent = label;
+      live.minute = c.minute + (c.plus || 0);
+    }
+    draw();
+  }
+
+  function announceSafe(ev) {
+    try {
+      announce(ev);
+    } catch (err) {
+      // never leave the user stuck mid-match: jump to the final whistle
+      console.error('playback error at event', ev, err);
+      if (!skipping) skipE2();
+    }
+  }
+
+  // An Engine 2 event, at its time: the same words, banners and sounds as step() above, without the moves.
+  function announce(ev) {
+    const name = (side, i) => playerOf(side, i).short;
+    const loud = !skipping;
+    switch (ev.type) {
+      case 'kickoff':
+        live.celebrate = null;
+        live.possession = ev.side;
+        if (ev.minute === 0 && e2.match.world.referee) {
+          const r = e2.match.world.referee;
+          log(0, `주심 ${r.name} — ${refStyle(r.strict)}`, null);
+        }
+        if (ev.minute === 0 || ev.minute === 45) log(mm(ev), `${teams[ev.side].name} 킥오프`, ev.side);
+        if (loud) Sound.whistle('short');
+        return;
+      case 'goalkick':
+        if (Math.random() < 0.5) log(mm(ev), `${teams[ev.side].name} 골킥 — ${name(ev.side, ev.holder)}`, ev.side);
+        return;
+      case 'gkball':
+        return;
+      case 'pass': {
+        const S = ev.side;
+        if (ev.fk) log(mm(ev), `${name(S, ev.from)}, 프리킥을 옆으로 살짝 내줌 → ${name(S, ev.to)}`, S);
+        if (ev.onetwo) {
+          // the return ball of a one-two: `from` gives it back to `to`, who played the first pass
+          if (Math.random() < 0.6) log(mm(ev), `${name(S, ev.to)} ↔ ${name(S, ev.from)} 원투 패스로 돌파`, S);
+        } else if (ev.switchPlay && Math.random() < 0.7) {
+          log(mm(ev), `${name(S, ev.from)}, 수비가 몰린 반대편으로 ${ev.kind === 'switch' ? '롱패스 전환' : '방향 전환'} → ${name(S, ev.to)}`, S);
+        } else if ((ev.kind === 'cross' || ev.kind === 'cutback') && Math.random() < 0.6) {
+          log(mm(ev), `${name(S, ev.from)} ${ev.kind === 'cross' ? '크로스' : '컷백'} → ${name(S, ev.to)}`, S);
+        }
+        return;
+      }
+      case 'intercept': {
+        const D = other(ev.side);
+        if (ev.onetwo) {
+          if (Math.random() < 0.5) log(mm(ev), `${name(D, ev.by)}, ${name(ev.side, ev.to)}의 원투 패스 차단`, D);
+          return;
+        }
+        const setPiece = ev.kind === 'corner' || ev.kind === 'fkcross';
+        if (Math.random() < 0.25 || setPiece) {
+          const keeper = agents[key(D, ev.by)].role === 'GK';
+          const aerial = (PASS[ev.kind] || PASS.short).air;
+          log(mm(ev), `${name(D, ev.by)} ${keeper ? '공중볼 캐치' : aerial ? '헤딩 클리어' : '가로채기'}`, D);
+        }
+        return;
+      }
+      case 'dribble': {
+        const S = ev.side;
+        const D = other(S);
+        if (ev.ok && ev.wing) {
+          if (Math.random() < 0.6) log(mm(ev), `${name(S, ev.from)} 측면 돌파 — ${name(D, ev.by)} 따돌림`, S);
+        } else if (ev.ok) {
+          if (Math.random() < 0.45 || playerOf(S, ev.from).dri >= 88) log(mm(ev), `${name(S, ev.from)} 드리블 돌파 — ${name(D, ev.by)} 제침`, S);
+        } else if (Math.random() < 0.4) log(mm(ev), `${name(D, ev.by)} 태클로 공 탈취`, D);
+        return;
+      }
+      case 'foul': {
+        const fk = key(ev.side, ev.by);
+        const sp = name(ev.side, ev.by);
+        if (loud) Sound.whistle('short');
+        banner('FOUL');
+        if (!ev.card) {
+          if (Math.random() < 0.35) log(mm(ev), `${sp} 반칙`, ev.side);
+          return;
+        }
+        const red = ev.card === 'red' || ev.card === 'second-yellow';
+        const c = live.cards[ev.side];
+        if (ev.card !== 'red') c.yellow++;
+        if (red) c.red++;
+        setScore();
+        if (ev.card === 'second-yellow') {
+          const run = runId;
+          showCard('yellow', fk).then(() => { if (run === runId) showCard('red', fk); });
+        } else showCard(red ? 'red' : 'yellow', fk);
+        const label = ev.card === 'yellow' ? '🟨 경고' : ev.card === 'second-yellow' ? '🟨🟥 경고 누적 퇴장' : '🟥 퇴장';
+        log(mm(ev), `${sp} ${label} (반칙 — ${name(ev.victimSide, ev.on)})`, ev.side, red);
+        if (red) agents[fk].off = true; // (he walks off on the track: LEAVING)
+        return;
+      }
+      case 'freekick':
+        if (ev.direct || ev.x >= 55) log(mm(ev), `${teams[ev.side].name} ${ev.direct ? '직접 프리킥' : ev.routine ? '프리킥 (약속된 플레이)' : '프리킥'} — ${name(ev.side, ev.holder)}`, ev.side);
+        return;
+      case 'penalty':
+        banner('PENALTY!', ev.side);
+        if (loud) Sound.whistle('short');
+        log(mm(ev), `페널티킥 선언 — 키커 ${name(ev.side, ev.holder)}`, ev.side, true);
+        return;
+      case 'corner':
+        log(mm(ev), `${teams[ev.side].name} 코너킥 — ${name(ev.side, ev.holder)}`, ev.side);
+        return;
+      case 'throwin':
+        if (Math.random() < 0.4) log(mm(ev), `${teams[ev.side].name} 스로인 — ${name(ev.side, ev.holder)}`, ev.side);
+        return;
+      case 'added': {
+        const el = $('#added');
+        el.textContent = `+${ev.extra}`;
+        el.hidden = false;
+        log(mm(ev), `추가 시간 ${ev.extra}분`, null);
+        banner(`+${ev.extra}'`);
+        return;
+      }
+      case 'sub': {
+        const o = agents[key(ev.side, ev.i)];
+        const outP = PLAYER_BY_ID[ev.out];
+        const inP = PLAYER_BY_ID[ev.in];
+        teams[ev.side].lineup[ev.i] = { ...teams[ev.side].lineup[ev.i], player: inP };
+        log(mm(ev), `🔁 교체 ${inP.short} IN · ${outP.short} OUT`, ev.side);
+        banner(`SUB · ${inP.short}`, ev.side);
+        o.el.querySelector('.photo').outerHTML = Photos.html(inP);
+        o.el.querySelector('em').textContent = inP.short;
+        setPace(o, inP);
+        o.since = live.minute;
+        o.off = false;
+        if (loud) {
+          o.el.classList.add('is-sub');
+          simWait(0.9).then(() => o.el.classList.remove('is-sub'));
+        }
+        return;
+      }
+      case 'goal': {
+        live.score = { ...ev.score };
+        setScore();
+        const how = [ev.kind === 'shot' ? '' : SHOT_KO[ev.kind], ev.rebound ? '세컨드볼' : ''].filter(Boolean).join(' · ');
+        const assist = ev.assist !== null && ev.assist !== undefined ? `도움 ${name(ev.side, ev.assist)}` : '';
+        const extra = [how, assist].filter(Boolean).join(', ');
+        log(mm(ev), `⚽ 골! ${playerOf(ev.side, ev.from).ko}${extra ? ` (${extra})` : ''}`, ev.side, true);
+        const head = { header: 'HEADER! ', long: 'WHAT A STRIKE! ', freekick: 'FREE KICK! ', penalty: 'PENALTY GOAL — ' }[ev.kind] || 'GOAL — ';
+        banner(head + name(ev.side, ev.from), ev.side);
+        if (!loud) return;
+        Sound.roar();
+        const pitch = $('#pitch');
+        const net = ev.side === 'home' ? 'net-r' : 'net-l';
+        pitch.classList.add('is-goal', net);
+        simWait(3.5).then(() => pitch.classList.remove('is-goal', net));
+        return;
+      }
+      case 'save': {
+        const v = { p: name(ev.side, ev.from), k: name(other(ev.side), ev.keeper), s: SHOT_KO[ev.kind] };
+        log(mm(ev), (ev.rebound ? '(세컨드볼) ' : '') + say(ev.caught ? 'caught' : 'parried', v), ev.side);
+        banner('SAVE!');
+        if (loud) Sound.ooh();
+        return;
+      }
+      case 'miss': {
+        const v = { p: name(ev.side, ev.from), s: SHOT_KO[ev.kind] };
+        if (ev.woodwork) {
+          banner(ev.woodwork === 'bar' ? 'CROSSBAR!' : 'OFF THE POST!', ev.side);
+          if (loud) { Sound.post(); Sound.ooh(); }
+          log(mm(ev), say(ev.woodwork, v), ev.side, true);
+          return;
+        }
+        if (loud && !ev.deflected) Sound.ooh();
+        log(mm(ev), (ev.rebound ? '(세컨드볼) ' : '') + say(ev.deflected ? 'deflected' : ev.over ? 'over' : 'wide', v), ev.side);
+        return;
+      }
+      case 'offside':
+        // (the offside player may have been the one shooting: kind is then a shot kind)
+        if (loud) Sound.whistle('short');
+        banner('OFFSIDE');
+        if (Math.random() < 0.7) log(mm(ev), `🚩 ${name(ev.side, ev.to)} 오프사이드`, ev.side);
+        live.offside = { n: (live.offside ? live.offside.n : 0) + 1 };
+        return;
+      case 'half':
+        $('#added').hidden = true;
+        if (loud) Sound.whistle('half');
+        log(45, `하프타임 ${live.score.home} : ${live.score.away}`, null, true);
+        banner('HALF TIME');
+        return;
+      case 'end': {
+        $('#added').hidden = true;
+        if (loud) Sound.whistle('end');
+        Sound.crowdStop();
+        log(mm(ev), `경기 종료 ${ev.score.home} : ${ev.score.away}`, null, true);
+        // a moment on the final whistle, then the result
+        const run = runId;
+        if (loud) simWait(1).then(() => { if (run === runId) finishE2(); });
+        return;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  // Skip: the rest of the match is computed at once, its events written to the log, then the result.
+  function skipE2() {
+    if (!e2) return;
+    skipping = true;
+    e2.skip();
+    e2.due(announceSafe);
+    if (!e2) return;
+    renderE2(e2.t);
+    finishE2();
+  }
+
+  function finishE2() {
+    if (!e2) return;
+    const res = e2.result();
+    if (!res) return;
+    // the result screen keeps the events and the stats, not the position track
+    result = { ...res, track: null };
+    disposeE2();
+    showResult();
+  }
+
+  // Let go of the Engine 2 match and its track (end, skip, replay, leaving).
+  function disposeE2() {
+    if (!e2) return;
+    e2.dispose();
+    e2 = null;
+    e2Agents.length = 0;
+  }
+
   // ---------- result ----------
   function showResult() {
     // settle the pitch behind the overlay and stop the animation loop (saves battery on tablets)
@@ -1879,6 +2225,7 @@
 
   let original = null;
   function start(home, away) {
+    disposeE2(); // a replay mid-match: the old Engine 2 match is dropped before the new one starts
     original = { home, away };
     // private copies: substitutions rewrite lineup entries during playback
     const copy = (t) => ({ ...t, lineup: t.lineup.map((e) => ({ ...e })) });
@@ -1887,9 +2234,12 @@
     skipping = false;
     timers = [];
     const stamina = Options.get('stamina');
-    result = Sim.simulate(home.lineup, away.lineup, (Math.random() * 2 ** 32) >>> 0,
-      { home: home.tactic, away: away.tactic },
-      { stamina, bench: { home: home.bench || [], away: away.bench || [] } });
+    const seed = (Math.random() * 2 ** 32) >>> 0;
+    const tactics = { home: home.tactic, away: away.tactic };
+    const opts = { stamina, bench: { home: home.bench || [], away: away.bench || [] } };
+    engineName = Options.get('engine2') ? 'e2' : 'sim';
+    // Engine 2 is computed during playback (startE2); the old engine plays a finished event list
+    result = engineName === 'e2' ? null : Sim.simulate(home.lineup, away.lineup, seed, tactics, opts);
     live.stamina = stamina;
     live.minute = 0;
     Sound.setEnabled(Options.get('sound'));
@@ -1926,6 +2276,7 @@
 
     const gen = ++rafGen;
     last = performance.now();
+    if (engineName === 'e2') { startE2(home, away, seed, tactics, opts, gen); return; }
     requestAnimationFrame((t) => frame(t, gen));
     play(runId);
   }
@@ -1944,6 +2295,7 @@
     rafGen++;
     timers = [];
     ball.fl = null;
+    disposeE2();
     resetStage();
   }
 
@@ -1968,6 +2320,7 @@
     timers.forEach((t) => t.resolve());
     timers = [];
     if (ball.fl) finishFlight();
+    if (e2) skipE2();
   });
   $('#rematch').addEventListener('click', () => { Sound.unlock(); start(original.home, original.away); });
 
@@ -1991,5 +2344,13 @@
   $('#exit').addEventListener('click', leave);
 
   // `debug` exposes live state to the playback tests (tests/match.test.js)
-  window.Match = { start, onBack: (cb) => { backCb = cb; }, debug: () => ({ ball, agents, live, simTime: () => simT }) };
+  // engine: 'sim' | 'e2'; player: the Engine 2 player (js/e2-player.js) while one is running
+  window.Match = {
+    start,
+    onBack: (cb) => { backCb = cb; },
+    debug: () => ({
+      ball, agents, live, simTime: () => simT, engine: engineName,
+      player: e2, match: e2 && e2.match, track: e2 && e2.track,
+    }),
+  };
 })();
