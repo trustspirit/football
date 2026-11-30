@@ -50,7 +50,7 @@
   // Whoever plays the ball next in the engine's story (to send them onto a loose ball).
   const nextTaker = (next) => {
     if (!next || !next.side) return null;
-    if (next.from !== undefined && ['pass', 'intercept', 'dribble', 'offside', 'goal', 'save', 'miss', 'nogoal'].includes(next.type)) return key(next.side, next.from);
+    if (next.from !== undefined && ['pass', 'intercept', 'dribble', 'onetwo', 'offside', 'goal', 'save', 'miss', 'nogoal'].includes(next.type)) return key(next.side, next.from);
     if (next.holder !== undefined && ['gkball', 'goalkick'].includes(next.type)) return key(next.side, next.holder);
     return null;
   };
@@ -594,6 +594,21 @@
     }
   }
 
+  // Offside line for the side attacking: the second-last opponent, the ball or the halfway line,
+  // whichever is furthest up the pitch (as a distance along the attacking direction).
+  function offsideLine(S) {
+    const dir = dirOf(S);
+    let last = -Infinity; let second = -Infinity;
+    activeAgents().forEach((o) => {
+      if (o.side === S || o.off) return;
+      const x = o.p.x * dir;
+      if (x > last) { second = last; last = x; } else if (x > second) second = x;
+    });
+    return Math.max(second, ball.p.x * dir, (W / 2) * dir);
+  }
+  // Meters by which a player is beyond that line (> 0: in an offside position).
+  const offMargin = (r, S) => r.p.x * dirOf(S) - offsideLine(S);
+
   // How close the nearest opponent stands to the path of a pass (its middle part), in meters.
   function laneGap(from, to, side) {
     const sx = to.x - from.x;
@@ -614,7 +629,7 @@
     const len = dist(from, to);
     if (!prof.air && len > 30) return { air: true, peak: 0.06 };
     if (prof.air && !fixed && len < 14) return PASS.short;
-    if (!prof.air && len > 6 && laneGap(from, to, side) < 1.3) return { air: true, peak: 0.07 };
+    if (!prof.air && len > 8 && laneGap(from, to, side) < 0.9) return { air: true, peak: 0.06 };
     return prof;
   }
   // Nobody throws a ball 40 m: the receiver comes towards the thrower first.
@@ -718,6 +733,14 @@
     } else if (!setPiece) await carry(fromK, S, isGK ? rand(0.6, 1.2) : rand(0.3, 1.1), isGK ? 2 : 6);
     else await runUp(agents[fromK], S);
     live.kickoff = false;
+    // the pass stands, so the receiver cannot be offside when it is played: he holds his run
+    // (no offside from a throw-in or a corner)
+    if (ev.kind !== 'throw' && ev.kind !== 'corner') {
+      for (let t = 0; t < 1.5 && offMargin(r, S) > 0 && !skipping; t += 0.15) {
+        r.ov = { t: inPitch({ x: (offsideLine(S) - 1.5) * dirOf(S), y: r.p.y }), spd: 'sprint' };
+        await simWait(0.15);
+      }
+    }
     const header = (ev.kind === 'cross' || setPiece) && ev.nextHeader;
     const flank = ev.kind === 'cross' || ev.kind === 'cutback';
     // a cross comes from the final third: a wide player who is still deep takes it down the line first
@@ -989,25 +1012,30 @@
     const vicK = key(ev.victimSide, ev.on);
     const f = agents[foulK];
     const v = agents[vicK];
-    const spot = foulSpot(ev.victimSide, v.p, next);
-    live.foulSpot = spot;
-    // if the decision needs a different place (e.g. into the box), the victim carries the ball there first
-    if (dist(v.p, spot) > 2.5 && !skipping) {
+    const A = ev.victimSide;
+    const dirA = dirOf(A);
+    if (!skipping) {
+      // The foul happens on the move: the victim keeps running with the ball (towards the place
+      // the decision needs, e.g. into the box for a penalty) while the fouler comes across and
+      // catches him. Nobody stands still waiting to be fouled.
       await collect(vicK);
-      v.ov = { t: spot, spd: 'sprint' };
-      await arrive(v, spot, 0, 3.5, false);
-      // he did not get that far: the foul is where he is (a penalty is still taken from the spot)
-      if (dist(v.p, spot) > 2.5 && !skipping) live.foulSpot = inPitch(v.p, 2);
+      const need = foulSpot(A, v.p, next);
+      const must = dist(v.p, need) > 2.5; // the decision needs him somewhere else first
+      const runTo = must ? need : foulSpot(A, inPitch({ x: v.p.x + dirA * 7, y: v.p.y }, 3), next);
+      v.ov = { t: runTo, spd: must ? 'sprint' : v.jog * 1.15 };
+      for (let t = 0; t < 3.6 && !skipping; t += 0.1) {
+        const there = !must || dist(v.p, need) < 2.5;
+        if (there && dist(f.p, v.p) < 1.7) break;
+        if (there && t > 2.2) break;
+        // he goes for where the runner will be, not where he was
+        f.ov = { t: { x: v.p.x + v.v.x * 0.25, y: v.p.y + v.v.y * 0.25 }, spd: 'sprint', acc: 22 };
+        await simWait(0.1);
+      }
     }
+    // the free kick is taken from where he actually went down
+    const spot = skipping ? foulSpot(A, v.p, next) : foulSpot(A, { x: v.p.x, y: v.p.y }, next);
+    live.foulSpot = spot;
     if (skipping) v.p = { ...spot };
-    // the challenge: the fouler has to get to his man first
-    v.ov = { t: { ...v.p }, spd: 2 };
-    for (let t = 0; t < 1.6 && dist(f.p, v.p) > 1.8 && !skipping; t += 0.1) {
-      f.ov = { t: { ...v.p }, spd: 'sprint', acc: 20 };
-      await simWait(0.1);
-    }
-    f.ov = { t: { ...v.p }, spd: 'sprint', acc: 20 };
-    await simWait(0.3);
     v.el.classList.add('is-down');
     v.ov = { t: { ...v.p }, spd: 0.5 };
     f.ov = { t: { x: f.p.x - dirOf(ev.victimSide) * 1, y: f.p.y }, spd: 2 };
@@ -1200,6 +1228,63 @@
     }
   }
 
+  // One-two (give-and-go): the carrier draws the defender, lays the ball off to a team-mate who has
+  // come alongside, sprints past his man on the other side and gets it straight back in his stride.
+  // Lost: the defender reads the return pass and steps in front of it.
+  async function doOneTwo(ev) {
+    const S = ev.side;
+    const D = other(S);
+    const aK = key(S, ev.from);
+    const dK = key(D, ev.by);
+    const a = agents[aK];
+    const b = agents[key(S, ev.via)];
+    const d = agents[dK];
+    const dir = dirOf(S);
+    live.possession = S;
+    live.kickoff = false;
+    await collect(aK);
+    // set-up: the defender closes the carrier down, the wall player shows for the ball on the other side of him
+    const away = d.p.y >= a.p.y ? -1 : 1;
+    const wallSpot = () => inPitch({ x: a.p.x + dir * 6, y: a.p.y + away * 8 }, 2);
+    a.ov = { t: inPitch({ x: a.p.x + dir * 7, y: a.p.y }, 3), spd: a.jog };
+    for (let t = 0; t < 2.6 && !skipping; t += 0.15) {
+      if (dist(a.p, d.p) < 6 && dist(b.p, wallSpot()) < 3.5) break;
+      d.ov = { t: inPitch({ x: a.p.x + dir * 2.5, y: a.p.y }, 1), spd: 'sprint', acc: 16 };
+      b.ov = { t: wallSpot(), spd: 'sprint' };
+      await simWait(0.15);
+    }
+    // the give: into the wall player's feet, and he is off past the defender
+    b.ov = { t: { x: b.p.x, y: b.p.y }, spd: 2 };
+    const run = inPitch({ x: a.p.x + dir * 14, y: a.p.y - away * 2.5 }, 3);
+    await kick(footOf(key(S, ev.via)), { air: false, arrive: 7, then: { mode: 'dead' } });
+    a.ov = { t: run, spd: 'sprint', acc: 18 };
+    d.ov = { t: lerpP(d.p, b.p, 0.35), spd: d.jog }; // he is drawn towards the ball
+    await simWait(0.25);
+    if (ev.ok) {
+      // the return: first time, into the space behind the defender
+      const lead = inPitch({ x: a.p.x + a.v.x * 0.6 + dir * 5, y: a.p.y + a.v.y * 0.6 }, 2);
+      const to = reachSpot(a, lead, flightTime(dist(ball.p, lead), PASS.through));
+      a.ov = { t: to, spd: 'sprint', acc: 18 };
+      await kick(to, { ...strike(PASS.through, ball.p, to, S, false), then: { mode: 'dead' } });
+      await collect(aK, 2);
+      if (Math.random() < 0.6) log(mm(ev), `${playerOf(S, ev.from).short} ↔ ${playerOf(S, ev.via).short} 원투 패스로 ${playerOf(D, ev.by).short} 돌파`, S);
+    } else {
+      // read: he steps into the return pass
+      const lead = inPitch({ x: a.p.x + dir * 5, y: a.p.y }, 2);
+      const mid = lerpP(ball.p, lead, 0.55);
+      const cut = reachSpot(d, mid, flightTime(dist(ball.p, mid), { arrive: 8 }));
+      d.ov = { t: cut, spd: 'sprint', acc: 20 };
+      await kick(cut, { air: false, arrive: 8, then: { mode: 'dead' } });
+      live.possession = D;
+      d.ov = null;
+      await collect(dK, 2);
+      if (Math.random() < 0.5) log(mm(ev), `${playerOf(D, ev.by).short}, ${playerOf(S, ev.from).short}의 원투 패스 차단`, D);
+    }
+    a.ov = null;
+    b.ov = null;
+    d.ov = null;
+  }
+
   // Substitution: the tired player jogs off, the token turns into the new player.
   async function doSub(ev) {
     const o = agents[key(ev.side, ev.i)];
@@ -1296,6 +1381,8 @@
         return doSub(ev);
       case 'dribble':
         return doDribble(ev);
+      case 'onetwo':
+        return doOneTwo(ev);
       case 'goal': {
         await doShot(ev);
         live.score = { ...ev.score };
@@ -1367,6 +1454,12 @@
         await carry(fromK, S, rand(0.3, 0.8), 6);
         const r = agents[toK];
         const prof = PASS[ev.kind] || PASS.short;
+        // he goes too early: already beyond the last defender when the ball is played
+        for (let t = 0; t < 4 && offMargin(r, S) < 1.2 && !skipping; t += 0.15) {
+          r.ov = { t: inPitch({ x: (offsideLine(S) + 3) * dirOf(S), y: r.p.y }), spd: 'sprint', acc: 16 };
+          await simWait(0.15);
+        }
+        live.offside = { n: (live.offside ? live.offside.n : 0) + 1, margin: offMargin(r, S) };
         const { A } = meetingPoint(r, prof, S);
         r.ov = { t: A, spd: 'sprint' };
         await kick(A, { ...prof, then: { mode: 'dead' } });
@@ -1454,6 +1547,7 @@
       ['기대 득점 (xG)', (h.xg || 0).toFixed(2), (a.xg || 0).toFixed(2)],
       ['패스 성공률', pct(h.completed, h.passes), pct(a.completed, a.passes)],
       ['드리블 (성공)', `${h.dribbles} (${h.dribblesWon})`, `${a.dribbles} (${a.dribblesWon})`],
+      ['원투 패스 (성공)', `${h.oneTwos || 0} (${h.oneTwosWon || 0})`, `${a.oneTwos || 0} (${a.oneTwosWon || 0})`],
       ['코너킥', h.corners, a.corners],
       ['프리킥 / PK', `${h.freekicks} / ${h.penalties}`, `${a.freekicks} / ${a.penalties}`],
       ['오프사이드', h.offsides || 0, a.offsides || 0],
@@ -1634,7 +1728,7 @@
     $('#added').hidden = true;
     Object.assign(live, {
       score: { home: 0, away: 0 }, possession: 'home', celebrate: null, kickoff: true, setPiece: null, lastOut: null,
-      cards: { home: { yellow: 0, red: 0 }, away: { yellow: 0, red: 0 } },
+      cards: { home: { yellow: 0, red: 0 }, away: { yellow: 0, red: 0 } }, offside: null,
     });
     Object.assign(ball, { p: { x: W / 2, y: H / 2 }, h: 0, mode: 'dead', holder: null, fl: null, alpha: 1, dest: null });
 

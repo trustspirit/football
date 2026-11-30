@@ -326,8 +326,8 @@ test('each match has a referee; cards are realistic and depend on how strict he 
     if (res.referee.strict >= 1.2) strict.push(yy);
     if (res.referee.strict <= 0.8) lenient.push(yy);
   }
-  assert.ok(y / N > 2 && y / N < 3.6, `yellows per match ${y / N}`);
-  assert.ok(r / N < 0.2, `reds per match ${r / N}`);
+  assert.ok(y / N > 1.2 && y / N < 3, `yellows per match ${y / N}`);
+  assert.ok(r / N < 0.15, `reds per match ${r / N}`);
   const avg = (a) => a.reduce((p, q) => p + q, 0) / a.length;
   assert.ok(strict.length > 30 && lenient.length > 30, 'both kinds of referee turn up');
   assert.ok(avg(strict) > avg(lenient) * 1.6, `strict ${avg(strict).toFixed(2)} vs lenient ${avg(lenient).toFixed(2)} yellows`);
@@ -468,7 +468,7 @@ test('the best penalty taker steps up (shooting and kicking, not general attacki
       if (e.type === 'penalty' && e.side === 'home') { n++; assert.equal(e.holder, 9, `seed ${s}`); }
     });
   }
-  assert.ok(n > 20, `penalties seen ${n}`);
+  assert.ok(n >= 10, `penalties seen ${n}`);
 });
 
 test('pace, dribbling and strength each help a side win', () => {
@@ -482,4 +482,32 @@ test('pace, dribbling and strength each help a side win', () => {
     const d = diff({ [k]: 93 });
     assert.ok(d > even, `${k} +18 on every player: goal difference ${d.toFixed(2)} vs ${even.toFixed(2)} for equal sides`);
   }
+});
+
+test('one-twos: players combine past a defender, better passers pull it off more often', () => {
+  const run = (lu) => {
+    let n = 0; let ok = 0;
+    for (let s = 1; s <= 400; s++) {
+      const r = simulate(lu, clones(), s);
+      r.events.forEach((e, i) => {
+        if (e.type !== 'onetwo' || e.side !== 'home') return;
+        n++;
+        if (e.ok) ok++;
+        assert.notEqual(e.from, e.via, 'played off a team-mate');
+        assert.notEqual(lu[e.via].slot.role, 'GK');
+        // lost: the next event with a team belongs to the defender who read it
+        if (!e.ok) {
+          const nx = r.events.slice(i + 1).find((x) => x.side);
+          if (nx) assert.equal(nx.side, 'away', `seed ${s}: ${nx.type} after a lost one-two`);
+        }
+      });
+      assert.equal(r.stats.home.oneTwos, r.events.filter((e) => e.type === 'onetwo' && e.side === 'home').length);
+    }
+    return { perMatch: n / 400, rate: ok / n };
+  };
+  const average = run(clones());
+  const passers = run(clones({ pas: 92 }));
+  assert.ok(average.perMatch > 1 && average.perMatch < 12, `one-twos per match ${average.perMatch}`);
+  assert.ok(passers.perMatch > average.perMatch * 1.3, `attempts: passers ${passers.perMatch} vs average ${average.perMatch}`);
+  assert.ok(passers.rate > average.rate + 0.08, `success: passers ${passers.rate.toFixed(2)} vs average ${average.rate.toFixed(2)}`);
 });

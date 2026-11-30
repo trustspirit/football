@@ -23,6 +23,14 @@
 
   const TACTIC_DEFAULT = { mentality: 'balanced', style: 'balanced', press: 'mid' };
   const LINE_NORM = { DEF: 4, MID: 3.5, FWD: 2.5 };
+  // Pass choice: team-mates within NEAR meters are equally easy to find; beyond that the chance
+  // of being picked falls off (by a factor e every FALLOFF meters, stretched for direct sides).
+  const NEAR = 16;
+  const FALLOFF = 9;
+  // Chance per touch of shooting inside the box / from its edge, and of a pass or dribble being fouled.
+  const SHOOT_BOX = 0.23;
+  const SHOOT_EDGE = 0.12;
+  const FOUL_P = 0.062;
   const AERIAL = new Set(['long', 'switch', 'cross', 'punt', 'corner', 'fkcross']);
 
   const PASS_MOD = {
@@ -31,7 +39,7 @@
   const SHOT_MOD = {
     shot: { on: 0.06, goal: 0.06 },
     long: { on: -0.1, goal: -0.05 },
-    header: { on: 0.04, goal: 0.05 },
+    header: { on: 0.04, goal: 0.07 },
     freekick: { on: -0.12, goal: 0 },
   };
   const MENTALITY = {
@@ -119,6 +127,11 @@
           break;
         }
         case 'miss': touch(e.side, e.from).r -= 0.05; break;
+        case 'onetwo':
+          // give-and-go: both players share the credit, the defender takes it when he reads it
+          if (e.ok) { touch(e.side, e.from).r += 0.08; touch(e.side, e.via).r += 0.06; touch(opp(e.side), e.by).r -= 0.04; }
+          else { touch(e.side, e.from).r -= 0.03; touch(opp(e.side), e.by).r += 0.1; }
+          break;
         case 'dribble':
           if (e.ok) { touch(e.side, e.from).r += 0.1; touch(opp(e.side), e.by).r -= 0.04; }
           else { touch(e.side, e.from).r -= 0.04; touch(opp(e.side), e.by).r += 0.1; }
@@ -173,7 +186,7 @@
     return {
       passes: 0, completed: 0, shots: 0, onTarget: 0, goals: 0,
       fouls: 0, yellows: 0, reds: 0, corners: 0, freekicks: 0, penalties: 0, throwins: 0,
-      dribbles: 0, dribblesWon: 0, offsides: 0, woodwork: 0, xg: 0,
+      dribbles: 0, dribblesWon: 0, offsides: 0, woodwork: 0, xg: 0, oneTwos: 0, oneTwosWon: 0,
     };
   }
 
@@ -342,7 +355,7 @@
         const open = clear && kind === 'shot' ? 1 : 0;
         const away = open * clamp((0.5 * eff(sh, 'pac') + 0.5 * eff(sh, 'dri') - 75) / 200, -0.04, 0.1);
         onTarget = clamp(0.17 + (a - 70) / 90 + mod.on - range + open * 0.04, 0.1, 0.65);
-        pGoal = clamp(0.18 + (a - gk) / 110 + mod.goal - range + menDown(oppSide) * 0.03 + open * 0.04 + away, 0.04, 0.55);
+        pGoal = clamp(0.2 + (a - gk) / 110 + mod.goal - range + menDown(oppSide) * 0.03 + open * 0.04 + away, 0.04, 0.55);
       }
       const spot = x ?? (kind === 'penalty' ? 89 : kind === 'header' ? 90 : 70);
       const xg = Math.round(clamp(onTarget * pGoal, 0.01, 0.95) * 100) / 100;
@@ -417,7 +430,7 @@
       const victim = T[side].lineup[victimIdx].player;
       const flair = 0.75 + (victim.pac + victim.att) / 400;
       const zone = t.x >= 60 ? 1.2 : 1;
-      const pf = 0.075 * PRESS[T[oppSide].tac.press].foul * flair * zone * (0.85 + 0.15 * referee.strict);
+      const pf = FOUL_P * PRESS[T[oppSide].tac.press].foul * flair * zone * (0.85 + 0.15 * referee.strict);
       if (rng() >= pf) return false;
 
       minute += 0.6;
@@ -429,8 +442,8 @@
       const r = rng();
       // the referee decides how many fouls are bookable; a booked player goes in more carefully
       const booked = T[oppSide].booked.has(by);
-      const yellowP = (0.15 + (t.x >= 70 ? 0.05 : 0)) * referee.strict * (booked ? 0.35 : 1);
-      const redP = 0.004 * referee.strict;
+      const yellowP = (0.12 + (t.x >= 70 ? 0.04 : 0)) * referee.strict * (booked ? 0.3 : 1);
+      const redP = 0.003 * referee.strict;
       if (r < redP) card = 'red';
       else if (r < redP + yellowP) card = booked ? 'second-yellow' : 'yellow';
       if (fouler.slot.role === 'GK' && card === 'red') card = 'yellow';
@@ -444,7 +457,7 @@
 
       // forwards' slots sit at x ~70-76: treat fouls there as in/around the box
       const inBox = t.x >= 68 && Math.abs(t.y - 50) < 30;
-      if (inBox && rng() < 0.07) setPiece = { type: 'penalty', side };
+      if (inBox && rng() < 0.1) setPiece = { type: 'penalty', side };
       else {
         const x = inBox ? 68 : t.x;
         const central = Math.abs(t.y - 50) < 28;
@@ -637,9 +650,9 @@
         else if (r < pHead + 0.22 * shooter) shotKind = 'shot';
       }
       else if (onGoal) { if (rng() < clamp(0.6 * men.shoot * shooter, 0.35, 0.85)) shotKind = 'shot'; }
-      else if (depth >= 70) { if (rng() < 0.15 * men.shoot * shooter) shotKind = 'shot'; }
+      else if (depth >= 70) { if (rng() < SHOOT_BOX * men.shoot * shooter) shotKind = 'shot'; }
       else if (depth >= 58 && h.slot.role !== 'DEF') {
-        if (rng() < 0.08 * men.shoot * shooter) { shotKind = 'shot'; edge = true; }
+        if (rng() < SHOOT_EDGE * men.shoot * shooter) { shotKind = 'shot'; edge = true; }
         // nothing on: a player who can hit them has a go from distance
         else if (depth < 66 && rng() < 0.03 * men.shoot * longRange) shotKind = 'long';
       }
@@ -685,6 +698,44 @@
         }
       }
 
+      // --- One-two (give-and-go): with a defender in front, the holder plays it to a team-mate
+      // close by, runs past his man and gets it straight back. Passing ability of both players
+      // (against the defender's reading of the game) decides it; quick players get away better.
+      if (!isGK && depth >= 35 && carried.n < 2 && !wasFresh) {
+        const mates = active(side).filter((o) => o.i !== holder && o.e.slot.role !== 'GK'
+          && o.e.slot.x >= h.slot.x - 10
+          && Math.hypot((o.e.slot.x - h.slot.x) * 1.05, (o.e.slot.y - h.slot.y) * 0.68) <= 26);
+        if (mates.length) {
+          const styleMul = { possession: 1.5, balanced: 1, counter: 0.9, direct: 0.6 }[team.tac.style] || 1;
+          const pTry = clamp((eff(h, 'pas') - 62) / 260, 0.015, 0.13) * styleMul * (h.slot.role === 'DEF' ? 0.5 : 1);
+          if (rng() < pTry) {
+            const mate = pickWeighted(rng, mates, (o) => Math.pow(eff(o.e, 'pas') / 75, 2));
+            const by = nearestOpponent(oppSide, depth + 6, h.slot.y, (e) => e.slot.role !== 'GK');
+            const m = T[oppSide].lineup[by];
+            const combo = 0.5 * eff(h, 'pas') + 0.5 * eff(mate.e, 'pas');
+            const pWin = clamp(0.58 + (combo - eff(m, 'def')) / 100 + (eff(h, 'pac') - eff(m, 'pac')) / 200, 0.3, 0.88);
+            minute += 0.25 + rng() * 0.15;
+            stats[side].passes += 2;
+            stats[side].oneTwos++;
+            if (rng() < pWin) {
+              stats[side].completed += 2;
+              stats[side].oneTwosWon++;
+              const adv = 8 + rng() * 8;
+              events.push({ type: 'onetwo', side, from: holder, via: mate.i, by, ok: true, minute: Math.floor(minute) });
+              carry = { key: side + holder, adv: carried.adv + adv, n: carried.n + 1 };
+              lastPasser = mate.i; // the wall player gets the assist if the runner scores
+              space = Math.max(space, 0.04);
+              chance = depth + adv >= 68; // played in behind his man in or near the box
+            } else {
+              stats[side].completed += 1;
+              events.push({ type: 'onetwo', side, from: holder, via: mate.i, by, ok: false, minute: Math.floor(minute) });
+              turnover(oppSide, by);
+            }
+            continue;
+          }
+        }
+      }
+
       // --- Dribble: good dribblers sometimes take a defender on ----------------
       // Success gains ground (and maybe a foul); failure loses the ball to the tackler.
       if (!isGK && depth >= 30 && carried.n < 2) {
@@ -717,9 +768,9 @@
       const boxRunners = active(side).filter((o) => o.i !== holder && o.e.slot.role !== 'GK'
         && (o.e.slot.role === 'FWD' || (o.e.slot.role === 'MID' && Math.abs(o.e.slot.y - 50) < 30)));
       if (!isGK && onFlank && boxRunners.length && (wasWingRun || depth >= 70)
-        && rng() < (wasWingRun ? 0.85 : 0.35) * Math.min(1.3, sty.cross)) {
+        && rng() < (wasWingRun ? 0.85 : 0.5) * Math.min(1.3, sty.cross)) {
         const byline = depth >= 72;
-        const kind = byline && rng() < 0.6 ? 'cutback' : 'cross';
+        const kind = byline && rng() < 0.75 ? 'cutback' : 'cross';
         const tgt = pickWeighted(rng, boxRunners, (o) => (kind === 'cross'
           ? Math.pow(o.e.player.phy / 70, 3) * (o.e.slot.role === 'FWD' ? 1.5 : 0.8)
           : (o.e.slot.role === 'MID' ? 1.4 : 1) * Math.pow(eff(o.e, 'sho') / 75, 2)));
@@ -765,9 +816,14 @@
         const maxBack = onGoal ? 15 : depth >= 62 ? 30 : Infinity;
         const progress = forward > -5 ? 1 + (forward / 18) * men.forward * (countering ? 1.5 : 1)
           : back > maxBack ? 0 : lookBack * Math.exp(-Math.max(0, back - 5) / 18);
-        const reach = dist > 50 && !goLong ? 0.25 : 1;
+        // the nearer team-mate is the natural pass: the further away he is, the less often he is picked
+        // (direct sides look long more readily, possession sides less; a counter is played quickly forward)
+        const meters = Math.hypot(forward * 1.05, (o.e.slot.y - h.slot.y) * 0.68);
+        const taste = sty.long * (countering ? 1.5 : 1);
         const inBox = o.e.slot.role === 'FWD' || (o.e.slot.role === 'MID' && o.e.slot.x >= 55 && Math.abs(o.e.slot.y - 50) < 20);
         const boxBias = wide && inBox ? 2 : 1;
+        // (a wide player looking into the box is crossing: that ball is meant to travel)
+        const reach = goLong || boxBias > 1 ? 1 : Math.exp(-Math.max(0, meters - NEAR) / (FALLOFF * taste)) * (dist > 50 ? 0.25 : 1);
         return progress === 0 ? 1e-6 : Math.max(0.005, progress * reach * boxBias);
       });
 
@@ -798,10 +854,14 @@
       if (kind === 'through') p += (eff(target.e, 'pac') - eff(marker, 'pac')) / 120;
       if (AERIAL.has(kind)) p += (eff(target.e, 'phy') - eff(marker, 'phy')) / 120 + (sty.aerial || 0);
       if (kind === 'cross' && !hasFullbacks(oppSide)) p += 0.08;
+      // a short pass to feet is safer than a long one
+      if (!isGK) p += clamp((22 - Math.hypot(dx * 1.05, dy * 0.68)) / 250, -0.07, 0.05);
       const pSuccess = clamp(p, 0.35, 0.96);
 
       stats[side].passes++;
-      minute += 0.28 + rng() * 0.22 + (kind === 'short' || kind === 'through' ? 0 : 0.1) + gs.waste;
+      // a short pass to a near team-mate is played quickly; a long ball takes its time
+      const quick = Math.hypot(dx * 1.05, dy * 0.68) < 26 ? 0.2 : 0.28;
+      minute += quick + rng() * 0.22 + (kind === 'short' || kind === 'through' ? 0 : 0.1) + gs.waste;
       if (counterLeft > 0) counterLeft--;
 
       // a run in behind (through ball / ball over the top to an attacker) may be flagged offside;

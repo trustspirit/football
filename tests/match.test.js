@@ -121,6 +121,8 @@ const TACTICS = [
 ];
 const finite = (p) => Number.isFinite(p.x) && Number.isFinite(p.y);
 
+const offsideMargins = [];
+
 // Plays one whole match and returns everything that looked wrong on the way.
 async function playMatch(n, speed) {
   const game = createGame(1000 + n);
@@ -129,13 +131,16 @@ async function playMatch(n, speed) {
     team('Home', FORMS[n % FORMS.length], n, TACTICS[n % 3]),
     team('Away', FORMS[(n * 3 + 1) % FORMS.length], n + 7, TACTICS[(n + 1) % 3]),
   );
-  const { ball, agents } = game.Match.debug();
+  const { ball, agents, live } = game.Match.debug();
   const problems = [];
+  let flags = 0;
   let frames = 0;
   const limit = (20 * 60 * 1000) / FRAME_MS; // 20 minutes of real time is far more than any match needs
   while (!game.finished() && frames < limit && problems.length < 5) {
     await game.frame();
     frames++;
+    // every offside flag: how far beyond the last defender the runner was when the ball was played
+    if (live.offside && live.offside.n > flags) { flags = live.offside.n; offsideMargins.push(live.offside.margin); }
     if (!finite(ball.p) || !Number.isFinite(ball.h)) problems.push(`ball position is not a number (frame ${frames})`);
     Object.values(agents).forEach((o) => {
       if (!o.gone && !finite(o.p)) problems.push(`${o.key} position is not a number (frame ${frames})`);
@@ -157,6 +162,12 @@ for (const [n, speed] of [[0, 4], [1, 2], [2, 4], [3, 4], [4, 1], [5, 4]]) {
     assert.ok(r.finished, 'the match reaches the result screen');
   });
 }
+
+test('offside is given against a player who really is beyond the last defender', () => {
+  const beyond = offsideMargins.filter((m) => m > 0).length;
+  assert.ok(offsideMargins.length >= 5, `offside flags seen in the matches above: ${offsideMargins.length}`);
+  assert.ok(beyond / offsideMargins.length >= 0.9, `${beyond} of ${offsideMargins.length} flagged runners were in an offside position`);
+});
 
 test('skipping jumps straight to the result', async () => {
   const game = createGame(77);
