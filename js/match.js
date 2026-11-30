@@ -126,7 +126,8 @@
       d += o.offs.dx * (inPoss ? 1 : 0.4);
       w += o.offs.dy;
     }
-    if (live.kickoff) d = Math.min(d, 48);
+    // kick-off: everyone in his own half, the other side outside the centre circle
+    if (live.kickoff) d = Math.min(d, side === live.possession ? 48 : 40);
     d = clamp(d, 1.5, 96);
     w = clamp(w, 4, 96);
     const xp = side === 'home' ? d : 100 - d;
@@ -144,6 +145,8 @@
     o.sprint = 5.8 + (((player.pac ?? 75) - 50) / 50) * 2.8;
     o.jog = o.sprint * 0.62;
     o.phy = player.phy ?? 70;
+    // with the ball at his feet nobody runs flat out: a good dribbler keeps more of his pace
+    o.ballSpd = o.sprint * clamp(0.78 + ((player.dri ?? 70) - 70) / 250, 0.74, 0.9);
   }
   // Stamina option: legs get heavier with minutes played (up to -14 %, less for strong players).
   function tiredness(o) {
@@ -158,6 +161,7 @@
     list.forEach((o) => {
       o.goal = shapeTarget(o);
       o.max = o.role === 'GK' ? o.jog * 0.85 : o.jog;
+      if (live.kickoff && ball.mode === 'dead') o.max *= 1.4; // trotting back for the kick-off
       o.acc = 8;
     });
 
@@ -225,6 +229,8 @@
         o.max = o.ov.spd === 'sprint' ? o.sprint : o.ov.spd;
         o.acc = o.ov.acc || 14;
       }
+      // ...and he picks it up over a few strides, not in one
+      if (ball.mode === 'held' && ball.holder === o.key) { o.max = Math.min(o.max, o.ballSpd); o.acc = Math.min(o.acc, 8); }
       if (!o.off) o.max *= tiredness(o);
     });
   }
@@ -783,6 +789,12 @@
     }
   }
 
+  // The ball was not struck at goal: the wall breaks and everyone plays on.
+  function releaseWall() {
+    (live.wall || []).forEach((o) => { o.ov = null; });
+    live.wall = null;
+  }
+
   function buildWall(spot, side, n) {
     const goal = { x: goalLineX(side), y: 34 };
     const dx = goal.x - spot.x;
@@ -815,8 +827,9 @@
     if (ev.kind === 'throw') {
       await comeShort(r, agents[fromK]);
       ball.h = 2.1; agents[fromK].el.classList.remove('is-throw'); agents[fromK].ov = null;
-    } else if (!setPiece) await carry(fromK, S, isGK ? rand(0.7, 1.3) : rand(0.5, 1.3), isGK ? 2 : 6);
+    } else if (!setPiece && !ev.fk) await carry(fromK, S, isGK ? rand(0.7, 1.3) : rand(0.5, 1.3), isGK ? 2 : 6);
     else await runUp(agents[fromK], S);
+    if (ev.fk) log(mm(ev), `${playerOf(S, ev.from).short}, 프리킥을 옆으로 살짝 내줌 → ${playerOf(S, ev.to).short}`, S);
     live.kickoff = false;
     // the pass stands, so the receiver cannot be offside when it is played: he holds his run
     // (no offside from a throw-in or a corner)
@@ -849,7 +862,7 @@
     // (a little longer if it is to be headed: nobody heads a cross from 30 m out)
     if (setPiece || flank) await waitForRun(r, A, prof, header ? 3.4 : 2.4);
     // a pass along the ground looks for a clear line first
-    if (!setPiece && !flank && !prof.air && ev.kind !== 'throw') {
+    if (!setPiece && !flank && !prof.air && ev.kind !== 'throw' && !ev.fk) {
       A = await openLane(agents[fromK], r, A, S, prof);
       r.ov = { t: A, spd: 'sprint' };
     }
@@ -864,7 +877,7 @@
     }
     if (flank && Math.random() < 0.6) log(mm(ev), `${playerOf(S, ev.from).short} ${ev.kind === 'cross' ? '크로스' : '컷백'} → ${playerOf(S, ev.to).short}`, S);
     await kick(A, { ...fly, h1: header ? 1.9 : 0, then: header ? { mode: 'hover', holder: toK } : { mode: 'dead' } });
-    if (setPiece) { live.setPiece = null; agents[fromK].ov = null; Object.values(agents).forEach((o) => { o.spot = null; }); }
+    if (setPiece || ev.fk) { live.setPiece = null; agents[fromK].ov = null; Object.values(agents).forEach((o) => { o.spot = null; }); releaseWall(); }
     if (fly.air && !header) {
       const d = dist(ball.p, agents[fromK].p) || 1;
       const dir = { x: (A.x - agents[fromK].p.x) / d, y: (A.y - agents[fromK].p.y) / d };
@@ -919,7 +932,7 @@
     const aerial = prof.air;
     const keeper = d.role === 'GK';
     await kick(C, { ...prof, arrive: 8, h1: aerial ? (keeper ? 2.2 : 1.8) : 0, then: { mode: 'dead' } });
-    if (setPiece) { live.setPiece = null; agents[fromK].ov = null; Object.values(agents).forEach((o) => { o.spot = null; }); }
+    if (setPiece) { live.setPiece = null; agents[fromK].ov = null; Object.values(agents).forEach((o) => { o.spot = null; }); releaseWall(); }
     live.possession = D;
     if (ev.out) {
       // touched out over the sideline
@@ -1097,7 +1110,7 @@
     const dx = Math.abs(goalX - p.x);
     const inBox = dx < 16.5 && Math.abs(p.y - 34) < 20;
     if (next && next.type === 'penalty') return { x: goalX - dir * clamp(dx, 5, 15), y: clamp(p.y, 17, 51) };
-    if (next && next.type === 'freekick' && next.direct) return { x: goalX - dir * clamp(dx, 18, 30), y: clamp(p.y, 21, 47) };
+    if (next && next.type === 'freekick' && (next.direct || next.range)) return { x: goalX - dir * clamp(dx, 18, 30), y: clamp(p.y, 21, 47) };
     if (inBox) return { x: goalX - dir * 17.5, y: p.y };
     return inPitch(p, 2);
   }
@@ -1123,7 +1136,7 @@
         if (there && dist(f.p, v.p) < 1.7) break;
         if (there && t > 2.2) break;
         // he goes for where the runner will be, not where he was
-        f.ov = { t: { x: v.p.x + v.v.x * 0.25, y: v.p.y + v.v.y * 0.25 }, spd: 'sprint', acc: 22 };
+        f.ov = { t: { x: v.p.x + v.v.x * 0.25, y: v.p.y + v.v.y * 0.25 }, spd: 'sprint', acc: 12 };
         await simWait(0.1);
       }
     }
@@ -1172,7 +1185,7 @@
     if (!f.off) f.ov = null;
   }
 
-  async function doFreekick(ev) {
+  async function doFreekick(ev, next) {
     const k = key(ev.side, ev.holder);
     // taken where the foul was (doFoul), not from the engine's rough zone
     const spot = live.foulSpot ? { ...live.foulSpot } : simToPitch(ev.side, ev.x, ev.y);
@@ -1182,12 +1195,19 @@
     t.ov = { t: { x: spot.x - dirOf(ev.side) * 1.2, y: spot.y }, spd: 'sprint' };
     setupSetPiece({ type: 'freekick', side: ev.side, crowd: ev.direct || ev.x >= 55 });
     let wall = [];
-    if (ev.direct) wall = buildWall(spot, ev.side, 4);
+    if (ev.direct || ev.range) wall = buildWall(spot, ev.side, ev.direct ? 4 : 3);
+    // a worked free kick: the team-mate who will strike it stands a few meters to the side of the ball
+    const mate = ev.routine && next && next.type === 'pass' && next.fk ? agents[key(ev.side, next.to)] : null;
+    if (mate) {
+      const sgn = spot.y < H / 2 ? 1 : -1; // towards the middle of the pitch
+      mate.spot = inPitch({ x: spot.x - dirOf(ev.side) * 1.5, y: spot.y + sgn * 5 }, 2);
+    }
     const gk = agents[gkKey(other(ev.side))];
     gk.ov = { t: { x: goalLineX(ev.side) - dirOf(ev.side) * 1.2, y: 34 + (spot.y < 34 ? 1.5 : -1.5) }, spd: 4 };
     const dangerous = ev.direct || ev.x >= 55;
-    if (dangerous) log(mm(ev), `${teams[ev.side].name} ${ev.direct ? '직접 프리킥' : '프리킥'} — ${playerOf(ev.side, ev.holder).short}`, ev.side);
+    if (dangerous) log(mm(ev), `${teams[ev.side].name} ${ev.direct ? '직접 프리킥' : ev.routine ? '프리킥 (약속된 플레이)' : '프리킥'} — ${playerOf(ev.side, ev.holder).short}`, ev.side);
     await arrive(t, t.ov.t, dangerous ? 2.2 : 0.8);
+    if (mate) await arrive(mate, mate.spot, 0, 6, false);
     gk.ov = null;
     if (!ev.direct && ev.x < 55) {
       // taken short: play on from the taker's feet
@@ -1277,13 +1297,14 @@
     // a take-on needs someone to take on: the carrier brings the ball forward while the defender closes him down
     c.ov = { t: inPitch({ x: c.p.x + dir * 8, y: c.p.y }, 3), spd: c.jog };
     for (let t = 0; t < 2.6 && dist(c.p, d.p) > 5 && !skipping; t += 0.15) {
-      d.ov = { t: inPitch({ x: c.p.x + dir * 2.5, y: c.p.y }, 1), spd: 'sprint', acc: 16 };
+      d.ov = { t: inPitch({ x: c.p.x + dir * 2.5, y: c.p.y }, 1), spd: 'sprint', acc: 11 };
       await simWait(0.15);
     }
     const engaged = dist(c.p, d.p) <= 7; // otherwise he simply runs into the space
     const meet = inPitch({ x: c.p.x + dir * 5, y: c.p.y + rand(-1, 1) }, 3);
-    c.ov = { t: meet, spd: 'sprint' };
-    d.ov = { t: lerpP(d.p, meet, 0.85), spd: 'sprint', acc: 16 };
+    // (with the ball he runs at his dribbling pace: see plan())
+    c.ov = { t: meet, spd: c.jog * 1.15, acc: 7 };
+    d.ov = { t: lerpP(d.p, meet, 0.85), spd: 'sprint', acc: 11 };
     await simWait(0.65);
     if (ev.ok && ev.wing) {
       // knocks it past the full-back and races down the touchline
@@ -1291,8 +1312,8 @@
       const top = (S === 'home' ? c.slot.y : 100 - c.slot.y) < 50;
       const line = top ? rand(3, 6) : H - rand(3, 6);
       const past = inPitch({ x: c.p.x + dir * rand(13, 19), y: line }, 2);
-      c.ov = { t: past, spd: 'sprint', acc: 18 };
-      d.ov = { t: lerpP(d.p, past, 0.5), spd: 'sprint' };
+      c.ov = { t: past, spd: 'sprint', acc: 9 };
+      d.ov = { t: lerpP(d.p, past, 0.5), spd: 'sprint', acc: 9 };
       if (Math.random() < 0.6) log(mm(ev), `${playerOf(S, ev.from).short} 측면 돌파 — ${playerOf(D, ev.by).short} 따돌림`, S);
       await simWait(1.3);
       d.ov = null;
@@ -1300,12 +1321,12 @@
     } else if (ev.ok) {
       const swerve = (c.p.y < H / 2 ? 1 : -1) * rand(2.5, 4.5);
       const past = inPitch({ x: c.p.x + dir * rand(7, 11), y: c.p.y + swerve }, 3);
-      c.ov = { t: past, spd: 'sprint', acc: 18 };
+      c.ov = { t: past, spd: 'sprint', acc: 9 };
       // only a defender who was actually beaten is left on the floor
       if (engaged) {
         d.ov = { t: { x: d.p.x, y: d.p.y - swerve * 0.3 }, spd: 2 };
         d.el.classList.add('is-down');
-      } else d.ov = { t: past, spd: 'sprint' };
+      } else d.ov = { t: past, spd: 'sprint', acc: 9 };
       if (Math.random() < 0.45 || playerOf(S, ev.from).dri >= 88) log(mm(ev), `${playerOf(S, ev.from).short} 드리블 돌파 — ${playerOf(D, ev.by).short} 제침`, S);
       await simWait(1.0);
       d.el.classList.remove('is-down');
@@ -1314,7 +1335,7 @@
     } else {
       // the tackler has to reach the carrier before he can take the ball off him
       for (let t = 0; t < 1.8 && (t < 0.25 || dist(d.p, c.p) > 1.7) && !skipping; t += 0.1) {
-        d.ov = { t: { ...c.p }, spd: 'sprint', acc: 22 };
+        d.ov = { t: { ...c.p }, spd: 'sprint', acc: 12 };
         await simWait(0.1);
       }
       c.ov = null;
@@ -1347,7 +1368,7 @@
     a.ov = { t: inPitch({ x: a.p.x + dir * 7, y: a.p.y }, 3), spd: a.jog };
     for (let t = 0; t < 2.6 && !skipping; t += 0.15) {
       if (dist(a.p, d.p) < 6 && dist(b.p, wallSpot()) < 3.5) break;
-      d.ov = { t: inPitch({ x: a.p.x + dir * 2.5, y: a.p.y }, 1), spd: 'sprint', acc: 16 };
+      d.ov = { t: inPitch({ x: a.p.x + dir * 2.5, y: a.p.y }, 1), spd: 'sprint', acc: 11 };
       b.ov = { t: wallSpot(), spd: 'sprint' };
       await simWait(0.15);
     }
@@ -1355,14 +1376,14 @@
     b.ov = { t: { x: b.p.x, y: b.p.y }, spd: 2 };
     const run = inPitch({ x: a.p.x + dir * 14, y: a.p.y - away * 2.5 }, 3);
     await kick(footOf(key(S, ev.via)), { air: false, arrive: 7, then: { mode: 'dead' } });
-    a.ov = { t: run, spd: 'sprint', acc: 18 };
+    a.ov = { t: run, spd: 'sprint', acc: 10 };
     d.ov = { t: lerpP(d.p, b.p, 0.35), spd: d.jog }; // he is drawn towards the ball
     await simWait(0.25);
     if (ev.ok) {
       // the return: first time, into the space behind the defender
       const lead = inPitch({ x: a.p.x + a.v.x * 0.6 + dir * 5, y: a.p.y + a.v.y * 0.6 }, 2);
       const to = reachSpot(a, lead, flightTime(dist(ball.p, lead), PASS.through));
-      a.ov = { t: to, spd: 'sprint', acc: 18 };
+      a.ov = { t: to, spd: 'sprint', acc: 10 };
       await kick(to, { ...strike(PASS.through, ball.p, to, S, false), then: { mode: 'dead' } });
       await collect(aK, 2);
       if (Math.random() < 0.6) log(mm(ev), `${playerOf(S, ev.from).short} ↔ ${playerOf(S, ev.via).short} 원투 패스로 ${playerOf(D, ev.by).short} 돌파`, S);
@@ -1371,7 +1392,7 @@
       const lead = inPitch({ x: a.p.x + dir * 5, y: a.p.y }, 2);
       const mid = lerpP(ball.p, lead, 0.55);
       const cut = reachSpot(d, mid, flightTime(dist(ball.p, mid), { arrive: 8 }));
-      d.ov = { t: cut, spd: 'sprint', acc: 20 };
+      d.ov = { t: cut, spd: 'sprint', acc: 12 };
       await kick(cut, { air: false, arrive: 8, then: { mode: 'dead' } });
       live.possession = D;
       d.ov = null;
@@ -1403,6 +1424,16 @@
     if (!skipping) await simWait(0.6);
   }
 
+  // Kick-off line-up: everyone at (or very near) his place in his own half.
+  function linedUp() {
+    return activeAgents().every((o) => {
+      if (o.off || !o.goal || o.ov) return true;
+      const ownHalf = (o.p.x - W / 2) * dirOf(o.side) <= 0.5;
+      const outOfCircle = o.side === live.possession || dist(o.p, { x: W / 2, y: H / 2 }) >= 9.15;
+      return ownHalf && outOfCircle && dist(o.p, o.goal) < 3;
+    });
+  }
+
   async function step(ev, next) {
     if (ev.minute !== undefined) {
       const label = mm(ev) + "'";
@@ -1422,12 +1453,16 @@
         const k = key(ev.side, ev.holder);
         agents[k].ov = { t: { x: W / 2 - dirOf(ev.side) * 0.7, y: H / 2 }, spd: 7 };
         if (ev.minute === 0 && result.referee) log(0, `주심 ${result.referee.name} — ${refStyle(result.referee.strict)}`, null);
-        if (ev.minute === 0 || ev.minute === 45) {
-          log(mm(ev), `${teams[ev.side].name} 킥오프`, ev.side);
-          Sound.whistle('short');
-        }
-        // not before the taker is back on the centre spot (he may have been celebrating in the corner)
-        await arrive(agents[k], agents[k].ov.t, ev.minute === 0 ? 1.2 : 3.2, 10);
+        if (ev.minute === 0 || ev.minute === 45) log(mm(ev), `${teams[ev.side].name} 킥오프`, ev.side);
+        // not before the taker is on the centre spot (he may have been celebrating in the corner)
+        // and both teams are back in shape in their own halves
+        await arrive(agents[k], agents[k].ov.t, ev.minute === 0 ? 1.2 : 2, 10, false);
+        for (let t = 0; t < 9 && !skipping && !linedUp(); t += 0.2) await simWait(0.2);
+        if (dist(agents[k].p, agents[k].ov.t) > 0.9) { agents[k].p = { ...agents[k].ov.t }; agents[k].v = { x: 0, y: 0 }; }
+        // the referee looks round, then whistles: only now is the ball played
+        await simWait(0.5);
+        Sound.whistle('short');
+        await simWait(0.35);
         agents[k].ov = null;
         await collect(k);
         return simWait(0.3);
@@ -1459,7 +1494,7 @@
       case 'foul':
         return doFoul(ev, next);
       case 'freekick':
-        return doFreekick(ev);
+        return doFreekick(ev, next);
       case 'penalty':
         return doPenalty(ev);
       case 'corner':

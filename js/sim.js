@@ -186,7 +186,7 @@
     return {
       passes: 0, completed: 0, shots: 0, onTarget: 0, goals: 0,
       fouls: 0, yellows: 0, reds: 0, corners: 0, freekicks: 0, penalties: 0, throwins: 0,
-      dribbles: 0, dribblesWon: 0, offsides: 0, woodwork: 0, xg: 0, oneTwos: 0, oneTwosWon: 0, switches: 0,
+      dribbles: 0, dribblesWon: 0, offsides: 0, woodwork: 0, xg: 0, oneTwos: 0, oneTwosWon: 0, switches: 0, fkShots: 0, fkRoutines: 0,
     };
   }
 
@@ -463,7 +463,8 @@
       else {
         const x = inBox ? 68 : t.x;
         const central = Math.abs(t.y - 50) < 28;
-        setPiece = { type: 'freekick', side, x, y: t.y, direct: x >= 66 && central && rng() < 0.6 };
+        // (in shooting range: whether it is struck at goal or worked is decided by who takes it)
+        setPiece = { type: 'freekick', side, x, y: t.y, inRange: x >= 66 && central };
       }
       return true;
     }
@@ -542,10 +543,34 @@
       // free kick
       st.freekicks++;
       const taker = bestBy(side, (e) => e.player.fk, (e) => e.slot.role !== 'GK');
-      events.push({ type: 'freekick', side, holder: taker, x: sp.x, y: sp.y, direct: sp.direct, minute: Math.floor(minute) });
+      const fk = eff(T[side].lineup[taker], 'fk');
+      // In range, a specialist goes for goal (the closer, the more often); otherwise it is worked:
+      // rolled square for a team-mate to strike past the wall, or swung into the box.
+      // Wide in the final third it is mostly crossed, now and then played short.
+      let plan = 'short';
+      if (sp.inRange) {
+        const wShot = clamp(1 + (fk - 72) / 12, 0.25, 3) * (sp.x >= 72 ? 1.3 : 1);
+        plan = pickWeighted(rng, [['direct', wShot], ['routine', 0.8], ['cross', 0.6]], (o) => o[1])[0];
+      } else if (sp.x >= 55) plan = rng() < 0.22 ? 'routine' : 'cross';
+      const direct = plan === 'direct';
+      events.push({ type: 'freekick', side, holder: taker, x: sp.x, y: sp.y, direct, routine: plan === 'routine', range: !!sp.inRange, minute: Math.floor(minute) });
       holder = taker;
-      if (sp.direct) shoot('freekick', taker, false, sp.x);
-      else if (sp.x >= 55) deliver('fkcross', taker);
+      if (direct) { st.fkShots++; shoot('freekick', taker, false, sp.x); return; }
+      if (plan === 'cross') { deliver('fkcross', taker); return; }
+      if (plan === 'routine') {
+        st.fkRoutines++;
+        // the best striker of a ball near by (not the taker) takes the lay-off
+        const mates = active(side).filter((o) => o.i !== taker && o.e.slot.role !== 'GK');
+        const mate = pickWeighted(rng, mates, (o) => Math.pow(eff(o.e, 'sho') / 75, 3) * (o.e.slot.role === 'DEF' ? 0.3 : 1));
+        stats[side].passes++; stats[side].completed++;
+        minute += 0.3;
+        events.push({ type: 'pass', kind: 'short', fk: true, side, from: taker, to: mate.i, minute: Math.floor(minute) });
+        lastPasser = taker;
+        holder = mate.i;
+        // struck first time from the edge of the box (the wall has to break before it can close him down)
+        if (sp.inRange && rng() < 0.7) shoot(sp.x >= 72 ? 'shot' : 'long', mate.i, true, sp.x);
+        return;
+      }
       // otherwise: taken short, play continues from the taker
     }
 

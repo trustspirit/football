@@ -366,6 +366,26 @@ test('offside: well-timed runs and passes are caught less often than clumsy ones
   assert.ok(flags(clumsy) > good * 1.5, `clumsy ${flags(clumsy)} vs good ${good} offsides per match`);
 });
 
+test('free kicks: specialists go for goal, otherwise they are worked short or crossed', () => {
+  const count = (home) => {
+    const c = { range: 0, direct: 0, routine: 0, layoffShots: 0 };
+    many(800, (r) => r.events.forEach((e, i) => {
+      if (e.type === 'freekick' && e.side === 'home' && e.range) { c.range++; if (e.direct) c.direct++; }
+      if (e.type === 'freekick' && e.side === 'home' && e.routine) {
+        c.routine++;
+        const pass = r.events[i + 1];
+        assert.ok(pass.type === 'pass' && pass.fk && pass.from === e.holder, 'a worked free kick is rolled to a team-mate');
+        if (isShot(r.events[i + 2] || {})) c.layoffShots++;
+      }
+    }), home);
+    return c;
+  };
+  const good = count(strong);
+  const poor = count(strong.map((e) => ({ ...e, player: { ...e.player, fk: 55 } })));
+  assert.ok(good.routine > 50 && good.layoffShots > 20, `worked free kicks ${good.routine}, struck after the lay-off ${good.layoffShots}`);
+  assert.ok(good.direct / good.range > poor.direct / poor.range + 0.15, `direct from range: good takers ${(good.direct / good.range).toFixed(2)}, poor ${(poor.direct / poor.range).toFixed(2)}`);
+});
+
 test('woodwork and rebounds: shots hit the frame, parries and posts give second chances', () => {
   let wood = 0; let rebounds = 0; let reboundGoals = 0; const N = 300;
   many(N, (r) => r.events.forEach((e) => {

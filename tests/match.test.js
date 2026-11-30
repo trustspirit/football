@@ -145,7 +145,9 @@ async function playMatch(n, speed) {
     // every offside flag: how far beyond the last defender the runner was when the ball was played
     if (live.offside && live.offside.n > flags) { flags = live.offside.n; offsideMargins.push(live.offside.margin); }
     // a corner is taken from the side of the goal the ball went out on
-    if ((ball.p.x < 0 || ball.p.x > 105) && finite(ball.p)) outY = ball.p.y;
+    // (at 4x a frame is a third of a second: the ball may go out and the corner be set up in one frame,
+    // so the last sighting of a loose ball near a byline counts)
+    if ((ball.p.x < 8 || ball.p.x > 97) && ball.mode !== 'held' && !live.setPiece && finite(ball.p)) outY = ball.p.y;
     const corner = live.setPiece && live.setPiece.type === 'corner';
     if (corner && !inCorner && outY !== null) {
       corners.n++;
