@@ -38,6 +38,10 @@
   const PRESS_DIST = { high: 2.6, mid: 5.2, low: 7 }; // stand-off of the man pressing (as the playback)
   const PRESS_SPEED = { high: 0.95, mid: 0.76, low: 0.64 }; // share of top speed closing down
   const RUN_LEAD = 0.4; // s: a runner breaks this long before the passer looks up
+  const RUN_STALE = 0.3; // s: after the passer's moment, a run with no pass is given up
+  const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
+  const CARRY_MAX = 25; // ...and from here he looks for anything but another carry
+  const SHOOT_ALT_MAX = 22; // m: shooting only because no pass beats it is for inside this
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
   const DRIB = [[1, 0], [0.8, 0.6], [0.8, -0.6], [0.25, 1], [0.25, -1], [-0.5, 0.85], [-0.5, -0.85]];
   const DRIB_LEN = 6;
@@ -73,6 +77,9 @@
       seen: new Int16Array(22), // ball owner at the last off-ball decision (reacts to a change)
       run: new Uint8Array(22), // 1 = running in behind
       runFor: new Int16Array(22), // the passer the run is for
+      runAt: new Float64Array(22), // when that passer was due to play it
+      reset: new Uint8Array(22), // 1 = a run came to nothing: get back and settle before the next
+      carryX: 0, carryY: 0, // where the current owner got the ball
       owner: -2, // ball owner last seen by the brain
     };
     for (let p = 0; p < 22; p++) {
@@ -96,7 +103,10 @@
     const o = world.ball.owner;
     if (o !== br.owner) {
       br.owner = o;
-      if (o >= 0) br.nextOn[o] = world.t + onInterval(world, o);
+      if (o >= 0) {
+        br.nextOn[o] = world.t + onInterval(world, o);
+        br.carryX = world.px[o]; br.carryY = world.py[o];
+      }
     }
   }
 
@@ -138,7 +148,8 @@
 
   // How much a ball to (x, y) is worth from (bx, by), before risk: 1 for keeping it, plus ground
   // gained, nearer goal and room for the receiver; tactics and DIRECTNESS on top.
-  function valueAt(world, side, bx, by, x, y, ahead) {
+  // kind: 0 ball to feet, 1 ball into space, 2 carrying it himself (no passing-length style factors)
+  function valueAt(world, side, bx, by, x, y, kind) {
     const dir = dirOf(side);
     const tac = tacOf(world, side);
     const sty = Sim.STYLE[tac.style] || Sim.STYLE.balanced;
@@ -151,9 +162,11 @@
     let v = 1 + 0.03 * adv * ment.forward * sty.through + 0.03 * gain + 0.4 * room;
     if (adv > 3) v *= DIRECTNESS; else v /= DIRECTNESS; // square or back
     // style: possession keeps it short, direct goes long, through balls by the style's taste
-    if (len < 15) v *= 1 + sty.short * 5;
-    else if (len > 25) v *= Math.sqrt(sty.long);
-    if (ahead) v *= sty.through;
+    if (kind !== 2) {
+      if (len < 15) v *= 1 + sty.short * 5;
+      else if (len > 25) v *= Math.sqrt(sty.long);
+    }
+    if (kind === 1) v *= sty.through;
     return v < 0.05 ? 0.05 : v;
   }
 
@@ -270,7 +283,7 @@
       const xg = Rules.xg(bx, by, blockers);
       const sho = eff(e, 'sho');
       const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3)) / ment.shoot;
-      if (xg >= thr || (xg > bestChance && xg >= thr * 0.4)) {
+      if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) {
         const placement = clamp(0.35 + (sho - 70) / 100 + rng() * 0.4, 0, 1);
         // into the side away from the keeper
         let gkY = GOAL_Y;
@@ -286,8 +299,15 @@
     let dScore = -1; let dX = 0; let dY = 0; let takeOn = -1;
     const dri = eff(e, 'dri');
     let closeOpp = -1;
-    for (let i = 0; i < nOpp; i++) if (Math.hypot(OX[i] - bx, OY[i] - by) < 2.5) { closeOpp = i; break; }
-    const tryIt = closeOpp < 0 || rng() < clamp((dri - 45) / 50, 0.1, 0.85);
+    let closeD = 2.5;
+    for (let i = 0; i < nOpp; i++) {
+      const d = Math.hypot(OX[i] - bx, OY[i] - by);
+      if (d < closeD) { closeD = d; closeOpp = i; }
+    }
+    // a long solo carry gets less and less tempting (none past CARRY_MAX): look for the pass
+    const carried = Math.hypot(world.px[p] - br.carryX, world.py[p] - br.carryY);
+    const tired = clamp(1 - (carried - CARRY_FREE) / (CARRY_MAX - CARRY_FREE), 0, 1);
+    const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp((dri - 45) / 50, 0.1, 0.85));
     if (tryIt) {
       let bestRoom = -Infinity;
       for (let k = 0; k < DRIB.length; k++) {
@@ -305,7 +325,7 @@
         if (sc > bestRoom) { bestRoom = sc; dX = x; dY = y; dScore = room; }
       }
       const keep = closeOpp >= 0 ? clamp(0.45 + (dri - eff(world.entry[OP[closeOpp]], 'def')) / 100, 0.2, 0.75) : clamp(dScore / 8, 0.25, 1);
-      dScore = valueAt(world, side, bx, by, dX, dY, 0) * 0.85 * Math.pow(keep, caution);
+      dScore = valueAt(world, side, bx, by, dX, dY, 2) * 0.85 * tired * Math.pow(keep, caution);
       if (closeOpp >= 0) takeOn = OP[closeOpp];
     }
     // hold: shield it and wait
@@ -366,6 +386,8 @@
       const react = world.t + 0.1 + world.rng() * 0.25;
       if (react < br.nextOff[p]) br.nextOff[p] = react;
     }
+    // a runner whose pass did not come turns back at once
+    if (br.run[p] && b.owner === br.runFor[p] && world.t > br.runAt[p] + RUN_STALE) br.nextOff[p] = world.t;
     if (world.t < br.nextOff[p] - 1e-9) return;
     br.nextOff[p] = world.t + 0.5 + world.rng() * 0.5;
     const side = sideOf(p);
@@ -387,24 +409,30 @@
     const owner = b.owner;
     const mateOwns = owner >= 0 && sideOf(owner) === side;
 
-    // a run in behind lasts while the passer has it or his pass is on its way
-    if (br.run[p] && !(owner === br.runFor[p] || (owner < 0 && b.last === br.runFor[p]))) {
+    // a run in behind lasts while the passer has it or his pass is on its way; if the passer was due
+    // and kept it instead (hold, dribble), the run is dead: back onside
+    if (br.run[p] && (!(owner === br.runFor[p] || (owner < 0 && b.last === br.runFor[p]))
+      || (owner === br.runFor[p] && world.t > br.runAt[p] + RUN_STALE))) {
+      if (owner === br.runFor[p]) br.reset[p] = 1;
       br.run[p] = 0; br.runFor[p] = -1;
     }
+    // after a dead run: settled once back behind the line and no longer charging on
+    if (br.reset[p] && (line - world.px[p]) * dir >= 0.5 && world.vx[p] * dir < 1) br.reset[p] = 0;
     const depth = side === 'home' ? b.x : W - b.x;
     const wideBall = Math.abs(b.y - GOAL_Y) > 18;
 
     if (role === 'FWD') {
       // on the last line, ready to go
       if ((line - dir - tx) * dir > 0) tx = line - dir;
-      if (!br.run[p] && mateOwns && depth < W - 22) {
+      // a new run only from onside, and not straight on from one that came to nothing
+      if (!br.run[p] && !br.reset[p] && mateOwns && depth < W - 22 && (line - world.px[p]) * dir >= 0) {
         // break when the passer looks up (his next decision), timed by the striker's reading of it
         loadOpp(world, side);
         const looks = nearestOpp(world.px[owner], world.py[owner]) > 2.5;
         const att = eff(e, 'att');
         const err = (world.rng() - 0.5) * 2 * clamp((95 - att) / 100, 0.05, 0.4);
         const go = br.nextOn[owner] - RUN_LEAD + err;
-        if (looks && world.t >= go - 1e-9) { br.run[p] = 1; br.runFor[p] = owner; }
+        if (looks && world.t >= go - 1e-9) { br.run[p] = 1; br.runFor[p] = owner; br.runAt[p] = br.nextOn[owner]; }
         else if (looks && go < br.nextOff[p]) br.nextOff[p] = go; // come back to it on time
       }
     }
@@ -567,7 +595,7 @@
     let tx = gx + (ux / ul) * k;
     let ty = GOAL_Y + (uy / ul) * k;
     const off = (tx - gx) * dir;
-    if (off < 1) { const kk = 1 / Math.max(ax, 0.05); tx = gx + (ux / ul) * kk; ty = GOAL_Y + (uy / ul) * kk; }
+    if (off < 1) { const kk = Math.min(1 / Math.max(ax, 0.05), ul * 0.8); tx = gx + (ux / ul) * kk; ty = GOAL_Y + (uy / ul) * kk; }
     world.tx[p] = tx;
     world.ty[p] = clamp(ty, GOAL_Y - 6, GOAL_Y + 6);
     world.want[p] = top * 0.8;

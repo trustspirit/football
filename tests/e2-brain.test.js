@@ -211,3 +211,65 @@ test('mirrored for the away side: the forward holds the line, the keeper guards 
   const ux = w.ball.x - 105; const uy = w.ball.y - 34;
   assert.ok(Math.abs((w.tx[11] - 105) * uy - (w.ty[11] - 34) * ux) / Math.hypot(ux, uy) < 0.5, 'on the ball-goal line');
 });
+
+test('a run that gets no pass is given up: back onside soon after the passer keeps it', () => {
+  // the passer never releases it (every decision is treated as a hold); the runner must not camp offside
+  for (const startX of [66, 71]) {
+    const w = scene([[6, 55, 34], [9, startX, 34], [13, 72, 28], [14, 72, 40]]);
+    giveBall(w, 6);
+    let streak = 0; let worst = 0; let runs = 0;
+    for (let i = 0; i < 100; i++) {
+      if (Brain.dueOnBall(w, 6)) Brain.onBall(w, 6, {});
+      Brain.offBall(w, 9);
+      World.stepPlayers(w, DT);
+      if (w.brain.run[9]) runs++;
+      streak = Rules.isOffside(w, 6, 9, false) ? streak + DT : 0;
+      if (streak > worst) worst = streak;
+    }
+    assert.ok(runs > 0, `start ${startX}: he does make runs`);
+    // he is sprinting when the pass does not come: braking and turning takes about a second and a half
+    assert.ok(worst <= 1.6 + 1e-9, `start ${startX}: offside for ${worst.toFixed(1)} s in a row`);
+  }
+});
+
+test('no hopeful long shots: 25-30 m out with a clear sight of goal but team-mates marked', () => {
+  for (const x of [75, 80]) {
+    const w = scene([[10, x, 34], [9, 92, 22], [8, 92, 46], [13, 93, 20], [14, 93, 48]]);
+    setStat(w, 10, { sho: 90 });
+    giveBall(w, 10);
+    const shots = share(w, 10, (o) => o.action === 'shoot');
+    assert.ok(shots < 0.3, `${105 - x} m: shoots ${shots}`);
+  }
+});
+
+test('no endless solo carries: with nothing on, he stops running with it after 25-30 m', () => {
+  // worst case: no team-mate but the keeper, the defence sits deep and does not come out
+  let long = 0;
+  const E = 100;
+  for (let seed = 1; seed <= E; seed++) {
+    const w = scene([[6, 30, 34], [13, 85, 30], [14, 85, 38], [12, 85, 20], [15, 85, 48]], { seed });
+    giveBall(w, 6);
+    const x0 = w.px[6]; const y0 = w.py[6];
+    const out = {};
+    for (let i = 0; i < 120; i++) {
+      if (Brain.dueOnBall(w, 6)) {
+        Brain.onBall(w, 6, out);
+        if (out.action === 'dribble') { w.tx[6] = out.tx; w.ty[6] = out.ty; w.want[6] = out.speed; }
+        else if (out.action === 'hold') { w.tx[6] = w.px[6]; w.ty[6] = w.py[6]; }
+        else break;
+      }
+      World.stepPlayers(w, DT);
+      World.stepBall(w, DT);
+    }
+    if (Math.hypot(w.px[6] - x0, w.py[6] - y0) > 30) long++;
+  }
+  assert.ok(long / E < 0.1, `carried over 30 m in ${long} of ${E}`);
+});
+
+test('mirrored for the away side: he passes to the free man', () => {
+  const w = scene([[17, 55, 34], [16, 39, 46], [2, 47, 40], [18, 39, 22], [1, 17, 43], [4, 17, 25]]);
+  setStat(w, 17, { pas: 85 });
+  giveBall(w, 17);
+  const free = share(w, 17, (o) => o.action === 'pass' && o.to === 18);
+  assert.ok(free > 0.8, `away, pas 85: free man ${free}`);
+});
