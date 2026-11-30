@@ -363,10 +363,8 @@
     await kick(b1, { air: true, T: 0.42, peakAbs: 0.7, h0: 0, h1: 0, then: { mode: 'dead' }, silent: true });
     const b2 = inPitch({ x: b1.x + ux * 1.3, y: b1.y + uy * 1.3 });
     await kick(b2, { air: true, T: 0.24, peakAbs: 0.22, h0: 0, h1: 0, then: { mode: 'dead' }, silent: true });
-    if (toK) {
-      const f = footOf(toK);
-      await kick(f, { air: false, arrive: 1.5, dec: 4, then: { mode: 'held', holder: toK }, silent: true });
-    }
+    // he runs onto it (and it only rolls to him if he cannot get there)
+    if (toK) await collect(toK, 1.5);
   }
 
   const footOf = (k) => {
@@ -596,6 +594,37 @@
     }
   }
 
+  // How close the nearest opponent stands to the path of a pass (its middle part), in meters.
+  function laneGap(from, to, side) {
+    const sx = to.x - from.x;
+    const sy = to.y - from.y;
+    const L2 = sx * sx + sy * sy || 1;
+    let gap = Infinity;
+    activeAgents().forEach((o) => {
+      if (o.side === side || o.off) return;
+      const u = clamp(((o.p.x - from.x) * sx + (o.p.y - from.y) * sy) / L2, 0.15, 0.9);
+      gap = Math.min(gap, Math.hypot(from.x + sx * u - o.p.x, from.y + sy * u - o.p.y));
+    });
+    return gap;
+  }
+  // How the ball is actually struck depends on the real distance, not only on the engine's label:
+  // too far to roll -> driven through the air, too close to loft -> along the ground,
+  // an opponent standing in the way -> clipped over him.
+  function strike(prof, from, to, side, fixed) {
+    const len = dist(from, to);
+    if (!prof.air && len > 30) return { air: true, peak: 0.06 };
+    if (prof.air && !fixed && len < 14) return PASS.short;
+    if (!prof.air && len > 6 && laneGap(from, to, side) < 1.3) return { air: true, peak: 0.07 };
+    return prof;
+  }
+  // Nobody throws a ball 40 m: the receiver comes towards the thrower first.
+  async function comeShort(r, thrower, maxLen = 20, maxSec = 3) {
+    for (let w = 0; w < maxSec && dist(r.p, thrower.p) > maxLen && !skipping; w += 0.15) {
+      r.ov = { t: lerpP(thrower.p, r.p, (maxLen - 4) / dist(r.p, thrower.p)), spd: 'sprint' };
+      await simWait(0.15);
+    }
+  }
+
   async function carry(k, side, sec, reach = 6) {
     const c = agents[k];
     await collect(k);
@@ -606,7 +635,7 @@
 
   // Dead balls stay put: the taker must walk/run to the ball, however far away he was.
   // Waits (in sim time) until he is there; `minSec` keeps a short pause for set-up.
-  async function arrive(o, spot, minSec, maxSec = 12) {
+  async function arrive(o, spot, minSec, maxSec = 12, snap = true) {
     let t = 0;
     while (t < maxSec && (t < minSec || dist(o.p, spot) > 0.9)) {
       if (skipping) break;
@@ -615,7 +644,7 @@
       await simWait(0.2);
       t += 0.2;
     }
-    if (dist(o.p, spot) > 0.9) { o.p = { ...spot }; o.v = { x: 0, y: 0 }; } // skip mode / safety
+    if ((snap || skipping) && dist(o.p, spot) > 0.9) { o.p = { ...spot }; o.v = { x: 0, y: 0 }; } // skip mode / safety
   }
   // Short run-up, then the dead ball is struck from where it lies (never pulled to the feet).
   async function runUp(o, side) {
@@ -683,27 +712,44 @@
     live.possession = S;
     const setPiece = ev.kind === 'corner' || ev.kind === 'fkcross';
     const isGK = agents[fromK].role === 'GK';
-    if (ev.kind === 'throw') { ball.h = 2.1; agents[fromK].el.classList.remove('is-throw'); agents[fromK].ov = null; }
-    else if (!setPiece) await carry(fromK, S, isGK ? rand(0.6, 1.2) : rand(0.3, 1.1), isGK ? 2 : 6);
+    if (ev.kind === 'throw') {
+      await comeShort(r, agents[fromK]);
+      ball.h = 2.1; agents[fromK].el.classList.remove('is-throw'); agents[fromK].ov = null;
+    } else if (!setPiece) await carry(fromK, S, isGK ? rand(0.6, 1.2) : rand(0.3, 1.1), isGK ? 2 : 6);
     else await runUp(agents[fromK], S);
     live.kickoff = false;
+    const header = (ev.kind === 'cross' || setPiece) && ev.nextHeader;
+    const flank = ev.kind === 'cross' || ev.kind === 'cutback';
+    // a cross comes from the final third: a wide player who is still deep takes it down the line first
+    if (flank && !skipping) {
+      const c = agents[fromK];
+      const spot = inPitch({ x: goalLineX(S) - dirOf(S) * (ev.kind === 'cutback' ? 9 : 20), y: c.p.y }, 2);
+      if ((spot.x - c.p.x) * dirOf(S) > 4) {
+        c.ov = { t: spot, spd: 'sprint' };
+        for (let t = 0; t < 3.5 && (spot.x - c.p.x) * dirOf(S) > 3 && !skipping; t += 0.15) await simWait(0.15);
+        c.ov = null;
+      }
+    }
 
     // crosses are swung into the six-yard / penalty-spot area, cut-backs pulled back to the spot
-    const flank = ev.kind === 'cross' || ev.kind === 'cutback';
     let A = setPiece ? inPitch({ x: goalLineX(S) - dirOf(S) * rand(6, 11), y: 34 + rand(-7, 7) })
       : ev.kind === 'cross' ? inPitch({ x: goalLineX(S) - dirOf(S) * rand(5, 12), y: 34 + rand(-8, 8) })
         : ev.kind === 'cutback' ? inPitch({ x: goalLineX(S) - dirOf(S) * rand(10, 15), y: 34 + rand(-6, 6) })
           : meetingPoint(r, prof, S).A;
     r.ov = { t: A, spd: 'sprint' };
     // a ball into the box is only delivered once the runner can get on the end of it
-    if (setPiece || flank) await waitForRun(r, A, prof);
+    // (a little longer if it is to be headed: nobody heads a cross from 30 m out)
+    if (setPiece || flank) await waitForRun(r, A, prof, header ? 3.4 : 2.4);
+    // nobody hits a 70 m cross: from very deep it is a long ball towards the box instead
+    const far = dist(ball.p, A);
+    if ((setPiece || flank) && far > 46) A = lerpP(ball.p, A, 46 / far);
     A = reachSpot(r, A, flightTime(dist(ball.p, A), prof));
     r.ov = { t: A, spd: 'sprint' };
+    const fly = strike(prof, ball.p, A, S, setPiece || flank || ev.kind === 'throw');
     if (flank && Math.random() < 0.6) log(mm(ev), `${playerOf(S, ev.from).short} ${ev.kind === 'cross' ? '크로스' : '컷백'} → ${playerOf(S, ev.to).short}`, S);
-    const header = (ev.kind === 'cross' || setPiece) && ev.nextHeader;
-    await kick(A, { ...prof, h1: header ? 1.9 : 0, then: header ? { mode: 'hover', holder: toK } : { mode: 'dead' } });
+    await kick(A, { ...fly, h1: header ? 1.9 : 0, then: header ? { mode: 'hover', holder: toK } : { mode: 'dead' } });
     if (setPiece) { live.setPiece = null; agents[fromK].ov = null; Object.values(agents).forEach((o) => { o.spot = null; }); }
-    if (prof.air && !header) {
+    if (fly.air && !header) {
       const d = dist(ball.p, agents[fromK].p) || 1;
       const dir = { x: (A.x - agents[fromK].p.x) / d, y: (A.y - agents[fromK].p.y) / d };
       await bounceAndRoll(A, dir, toK);
@@ -720,24 +766,38 @@
     const prof = PASS[ev.kind] || PASS.short;
     const setPiece = ev.kind === 'corner' || ev.kind === 'fkcross';
     live.possession = S;
-    if (ev.kind === 'throw') { ball.h = 2.1; agents[fromK].el.classList.remove('is-throw'); agents[fromK].ov = null; }
-    else if (!setPiece) await carry(fromK, S, rand(0.3, 0.9));
-    else await runUp(agents[fromK], S);
-    live.kickoff = false;
-
     const r = agents[toK];
     const d = agents[byK];
-    const { A } = setPiece
-      ? { A: inPitch({ x: goalLineX(S) - dirOf(S) * rand(5, 10), y: 34 + rand(-6, 6) }) }
-      : meetingPoint(r, prof, S);
-    const P0 = { ...ball.p };
-    const seg = { x: A.x - P0.x, y: A.y - P0.y };
-    const L2 = seg.x * seg.x + seg.y * seg.y || 1;
-    const u = clamp(((d.p.x - P0.x) * seg.x + (d.p.y - P0.y) * seg.y) / L2, 0.35, 0.92);
-    // cut out on the passing lane — or, if the defender is too far off it, the pass is simply
-    // misplaced towards him: he has to be where the ball is when he wins it
-    let C = setPiece ? A : { x: P0.x + seg.x * u, y: P0.y + seg.y * u };
-    C = reachSpot(d, C, flightTime(dist(P0, C), { ...prof, arrive: 8 }));
+    if (ev.kind === 'throw') {
+      await comeShort(r, agents[fromK]);
+      ball.h = 2.1; agents[fromK].el.classList.remove('is-throw'); agents[fromK].ov = null;
+    } else if (!setPiece) {
+      d.ov = { t: lerpP(agents[fromK].p, r.p, 0.6), spd: 'sprint' }; // he reads the pass and steps into the lane
+      await carry(fromK, S, rand(0.3, 0.9));
+    } else await runUp(agents[fromK], S);
+    live.kickoff = false;
+
+    const struck = { ...prof, arrive: 8 };
+    let A; let P0; let seg; let u; let C;
+    // where on the passing lane the defender cuts the ball out
+    const lane = () => {
+      A = setPiece ? A || inPitch({ x: goalLineX(S) - dirOf(S) * rand(5, 10), y: 34 + rand(-6, 6) }) : meetingPoint(r, prof, S).A;
+      P0 = { ...ball.p };
+      seg = { x: A.x - P0.x, y: A.y - P0.y };
+      const L2 = seg.x * seg.x + seg.y * seg.y || 1;
+      u = clamp(((d.p.x - P0.x) * seg.x + (d.p.y - P0.y) * seg.y) / L2, 0.35, 0.92);
+      C = setPiece ? A : { x: P0.x + seg.x * u, y: P0.y + seg.y * u };
+    };
+    lane();
+    // the pass is only played once he is close enough to the lane to get there...
+    for (let w = 0; w < 1.3 && !setPiece && !skipping; w += 0.15) {
+      if (dist(d.p, C) <= d.sprint * 0.7 * flightTime(dist(P0, C), struck) + 0.8) break;
+      d.ov = { t: C, spd: 'sprint', acc: 16 };
+      await simWait(0.15);
+      lane();
+    }
+    // ...and if he still is not, it is simply misplaced towards him: he has to be where the ball is when he wins it
+    C = reachSpot(d, C, flightTime(dist(P0, C), struck));
     r.ov = { t: A, spd: 'sprint' };
     d.ov = { t: C, spd: 'sprint', acc: 16 };
     const aerial = prof.air;
@@ -785,20 +845,24 @@
   }
 
   // Engine depth (0..100, x >= 70 = in the box) -> distance up the pitch, as a fraction of W.
-  const shotDepth = (x) => (x >= 70 ? Math.min(0.95, 0.83 + (x - 70) * 0.006) : 0.55 + (x - 50) * 0.014);
+  // Outside the box: x 54..58 are long-range efforts (~27-30 m out), 58..70 the edge of the box (27 -> 18 m).
+  const shotDepth = (x) => (x >= 70 ? Math.min(0.95, 0.83 + (x - 70) * 0.006) : 0.68 + (x - 50) * 0.0075);
   // Carries the ball up to where the engine took the shot from, if the shooter is short of it.
   async function toShotSpot(k, S, ev) {
     if (ev.x == null || skipping) return;
     const c = agents[k];
     await collect(k);
-    const fx = shotDepth(ev.x) * W;
-    const want = inPitch({
-      x: S === 'home' ? fx : W - fx,
-      y: ev.x >= 70 ? clamp(c.p.y, H / 2 - 13, H / 2 + 13) : c.p.y,
-    }, 3);
-    if ((want.x - c.p.x) * dirOf(S) < 2) return;
+    // never backs away from goal to shoot (keeps his depth if he is already beyond the spot),
+    // and comes inside from a hopeless angle near the byline or out wide
+    const own = S === 'home' ? c.p.x : W - c.p.x;
+    const fx = Math.min(Math.max(shotDepth(ev.x) * W, own), 0.93 * W);
+    const wide = ev.x >= 70 ? 13 : ev.kind === 'long' ? 11 : 18;
+    const want = inPitch({ x: S === 'home' ? fx : W - fx, y: clamp(c.p.y, H / 2 - wide, H / 2 + wide) }, 3);
+    if (dist(c.p, want) < 2) return;
     c.ov = { t: want, spd: 'sprint' };
-    for (let t = 0; t < 1.8 && dist(c.p, want) > 2 && !skipping; t += 0.15) await simWait(0.15);
+    // a second ball is hit at once; otherwise he drives forward until he is in range
+    const maxSec = ev.rebound ? 1.5 : 4.5;
+    for (let t = 0; t < maxSec && dist(c.p, want) > 2 && !skipping; t += 0.15) await simWait(0.15);
     c.ov = null;
   }
 
@@ -808,11 +872,15 @@
     const gkK = ev.keeper !== undefined ? key(other(S), ev.keeper) : gkKey(other(S));
     const gk = agents[gkK];
     live.possession = S;
+    // a ball that dropped to him far from goal is not headed at goal from there:
+    // he brings it down, drives into range and shoots
+    let kind = ev.kind;
+    if (kind === 'header' && !skipping && dist(agents[shK].p, { x: goalLineX(S), y: H / 2 }) > 20) kind = 'shot';
 
-    if (ev.kind === 'header') {
+    if (kind === 'header') {
       ball.mode = 'hover'; ball.holder = shK; ball.h = 1.9;
       await simWait(0.15);
-    } else if (ev.kind === 'penalty' || ev.kind === 'freekick') {
+    } else if (kind === 'penalty' || kind === 'freekick') {
       // struck from the spot after a run-up; the wall jumps as the ball goes
       await runUp(agents[shK], S);
       agents[shK].ov = null;
@@ -826,7 +894,7 @@
       }
     } else {
       await toShotSpot(shK, S, ev);
-      await carry(shK, S, ev.kind === 'long' ? rand(0.4, 0.8) : rand(0.2, 0.5), 3);
+      await carry(shK, S, kind === 'long' ? rand(0.4, 0.8) : rand(0.2, 0.5), 3);
     }
 
     const lineX = goalLineX(S);
@@ -834,10 +902,10 @@
     const target = { x: lineX, y: gy };
     const D = dist(ball.p, target);
     let opts;
-    if (ev.kind === 'header') opts = { air: true, T: D / 14, h0: 1.9, h1: rand(0.2, 1.2), peakAbs: 0.2 };
-    else if (ev.kind === 'long') opts = { air: true, T: D / 27, h0: 0, h1: rand(0.5, 2.2), peakAbs: rand(1.2, 3) };
-    else if (ev.kind === 'freekick') opts = { air: true, T: D / 22, h0: 0, h1: rand(0.6, 2.1), peakAbs: rand(2.6, 3.4) }; // up and over the wall
-    else if (ev.kind === 'penalty') opts = { air: true, T: D / 25, h0: 0, h1: rand(0, 1.8), peakAbs: rand(0, 0.4) };
+    if (kind === 'header') opts = { air: true, T: D / 14, h0: 1.9, h1: rand(0.2, 1.2), peakAbs: 0.2 };
+    else if (kind === 'long') opts = { air: true, T: D / 27, h0: 0, h1: rand(0.5, 2.2), peakAbs: rand(1.2, 3) };
+    else if (kind === 'freekick') opts = { air: true, T: D / 22, h0: 0, h1: rand(0.6, 2.1), peakAbs: rand(2.6, 3.4) }; // up and over the wall
+    else if (kind === 'penalty') opts = { air: true, T: D / 25, h0: 0, h1: rand(0, 1.8), peakAbs: rand(0, 0.4) };
     else opts = { air: true, T: D / 24, h0: 0, h1: rand(0, 1.6), peakAbs: rand(0, 0.8) };
     if (ev.type === 'miss' && ev.over) opts.h1 = rand(2.7, 4.2);
     if (ball.holder) ball.holder = null;
@@ -855,7 +923,7 @@
 
     if (ev.type === 'save') {
       const hands = { x: lineX - dirOf(S) * 1.2, y: diveY };
-      await kick(hands, { ...opts, h1: rand(0.3, 1.6), then: { mode: ev.caught ? 'held' : 'dead', holder: gkK } });
+      await kick(hands, { ...opts, h1: rand(0.3, 1.6), then: { mode: 'dead' } });
       if (!ev.caught && !skipping) {
         // parried: either out for a corner, or loose and gathered
         const toCorner = !!(next && next.type === 'corner');
@@ -871,7 +939,7 @@
           await collect(taker, 3);
           gk.ov = null;
         } else ball.alpha = 0;
-      } else holdBy(gkK);
+      } else await collect(gkK, 0.6);
     } else if (ev.woodwork) {
       // off the frame and back into the box, to whoever wins the second ball
       const post = ev.woodwork === 'post'
@@ -927,7 +995,9 @@
     if (dist(v.p, spot) > 2.5 && !skipping) {
       await collect(vicK);
       v.ov = { t: spot, spd: 'sprint' };
-      await arrive(v, spot, 0, 3.5);
+      await arrive(v, spot, 0, 3.5, false);
+      // he did not get that far: the foul is where he is (a penalty is still taken from the spot)
+      if (dist(v.p, spot) > 2.5 && !skipping) live.foulSpot = inPitch(v.p, 2);
     }
     if (skipping) v.p = { ...spot };
     // the challenge: the fouler has to get to his man first
@@ -1078,13 +1148,22 @@
     live.kickoff = false;
     await collect(ck);
     const dir = dirOf(S);
+    // a take-on needs someone to take on: the carrier brings the ball forward while the defender closes him down
+    c.ov = { t: inPitch({ x: c.p.x + dir * 8, y: c.p.y }, 3), spd: c.jog };
+    for (let t = 0; t < 2.6 && dist(c.p, d.p) > 5 && !skipping; t += 0.15) {
+      d.ov = { t: inPitch({ x: c.p.x + dir * 2.5, y: c.p.y }, 1), spd: 'sprint', acc: 16 };
+      await simWait(0.15);
+    }
+    const engaged = dist(c.p, d.p) <= 7; // otherwise he simply runs into the space
     const meet = inPitch({ x: c.p.x + dir * 5, y: c.p.y + rand(-1, 1) }, 3);
     c.ov = { t: meet, spd: 'sprint' };
     d.ov = { t: lerpP(d.p, meet, 0.85), spd: 'sprint', acc: 16 };
     await simWait(0.65);
     if (ev.ok && ev.wing) {
       // knocks it past the full-back and races down the touchline
-      const line = c.p.y < H / 2 ? rand(3, 6) : H - rand(3, 6);
+      // down his own flank (from the formation), wherever play has dragged him
+      const top = (S === 'home' ? c.slot.y : 100 - c.slot.y) < 50;
+      const line = top ? rand(3, 6) : H - rand(3, 6);
       const past = inPitch({ x: c.p.x + dir * rand(13, 19), y: line }, 2);
       c.ov = { t: past, spd: 'sprint', acc: 18 };
       d.ov = { t: lerpP(d.p, past, 0.5), spd: 'sprint' };
@@ -1096,8 +1175,11 @@
       const swerve = (c.p.y < H / 2 ? 1 : -1) * rand(2.5, 4.5);
       const past = inPitch({ x: c.p.x + dir * rand(7, 11), y: c.p.y + swerve }, 3);
       c.ov = { t: past, spd: 'sprint', acc: 18 };
-      d.ov = { t: { x: d.p.x, y: d.p.y - swerve * 0.3 }, spd: 2 };
-      d.el.classList.add('is-down');
+      // only a defender who was actually beaten is left on the floor
+      if (engaged) {
+        d.ov = { t: { x: d.p.x, y: d.p.y - swerve * 0.3 }, spd: 2 };
+        d.el.classList.add('is-down');
+      } else d.ov = { t: past, spd: 'sprint' };
       if (Math.random() < 0.45 || playerOf(S, ev.from).dri >= 88) log(mm(ev), `${playerOf(S, ev.from).short} 드리블 돌파 — ${playerOf(D, ev.by).short} 제침`, S);
       await simWait(1.0);
       d.el.classList.remove('is-down');
