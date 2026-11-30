@@ -12,8 +12,9 @@
   const PRESS_SHIFT = { low: -7, mid: 0, high: 6 };
 
   // Where a player takes up position (before his own small drift and any pressing).
-  // bD, bW: the ball, in this team's frame.
-  function shapeSpot(slot, tac, bD, bW, inPoss) {
+  // bD, bW: the ball, in this team's frame. `out` (optional) is filled and returned instead of a
+  // new object, for callers in a hot loop.
+  function shapeSpot(slot, tac, bD, bW, inPoss, out) {
     let d;
     let w;
     if (slot.role === 'GK') {
@@ -34,6 +35,7 @@
       if (!inPoss && slot.role === 'DEF') d = Math.min(d, Math.max(bD - 6, 8)); // hold a line behind the ball
       w = 50 + (slot.y - 50) * (inPoss ? 1 : 0.78) + (bW - 50) * (inPoss ? 0.2 : 0.35);
     }
+    if (out) { out.d = d; out.w = w; return out; }
     return { d, w };
   }
 

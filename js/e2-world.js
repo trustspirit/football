@@ -23,6 +23,13 @@
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const idxOf = (p) => (p < 11 ? p : p - 11);
 
+  // Team frame (Shape: d 0..100 own goal line -> opponent's, w 0..100 across) <-> pitch meters.
+  // The away side's frame is mirrored in both axes. Each map is its own inverse up to scale.
+  const pitchX = (side, d) => (side === 'home' ? (d / 100) * W : W - (d / 100) * W);
+  const pitchY = (side, w) => (side === 'home' ? (w / 100) * H : H - (w / 100) * H);
+  const frameD = (side, x) => (side === 'home' ? (x / W) * 100 : ((W - x) / W) * 100);
+  const frameW = (side, y) => (side === 'home' ? (y / H) * 100 : ((H - y) / H) * 100);
+
   function create(opts) {
     const rng = Sim.mulberry32(opts.seed >>> 0);
     const formOf = Sim.makeForm(opts.seed >>> 0);
@@ -51,11 +58,9 @@
         const e = lu[i];
         world.entry[p] = { player: e.player, slot: e.slot, form: formOf(e.player.id), energy: world.stamina ? 100 : null };
         const spot = Shape.shapeSpot(e.slot, world.tactic[side], 50, 50, false);
-        const x = side === 'home' ? (spot.d / 100) * W : W - (spot.d / 100) * W;
-        const y = side === 'home' ? (spot.w / 100) * H : H - (spot.w / 100) * H;
         world.on[p] = 1;
         world.fx[p] = dir;
-        place(world, p, x, y);
+        place(world, p, pitchX(side, spot.d), pitchY(side, spot.w));
       }
     }
     for (let p = 0; p < 22; p++) world.want[p] = topSpeed(world, p);
@@ -191,7 +196,7 @@
     return disc > 0 ? (speed - Math.sqrt(disc)) / ROLL_DEC : speed / ROLL_DEC;
   }
 
-  const api = { W, H, ACC, ACC_BALL, ROLL_DEC, create, topSpeed, stepPlayers, stepBall, kick, place };
+  const api = { W, H, ACC, ACC_BALL, ROLL_DEC, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.World = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

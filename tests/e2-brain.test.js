@@ -1,0 +1,213 @@
+// Run with: node --test
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+global.window = global;
+require('../js/players.js');
+require('../js/formations.js');
+const Sim = require('../js/sim.js');
+const Shape = require('../js/shape.js');
+const World = require('../js/e2-world.js');
+const Rules = require('../js/e2-rules.js');
+const Brain = require('../js/e2-brain.js');
+
+const P = global.PLAYER_BY_ID;
+const lineup = (formation, ids) => global.FORMATIONS[formation].map((slot, i) => ({ player: P[ids[i]], slot }));
+const home = lineup('4-3-3', ['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe']);
+const away = lineup('4-4-2', ['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son']);
+const DT = 0.1;
+const N = 500;
+
+// A world with only the keepers (at their goals) and the listed players on: [pid, x, y].
+function scene(cast, opts = {}) {
+  const w = World.create({ home: { lineup: home, bench: [] }, away: { lineup: away, bench: [] }, seed: opts.seed || 7 });
+  w.tac = { home: { ...Sim.TACTIC_DEFAULT, ...opts.home }, away: { ...Sim.TACTIC_DEFAULT, ...opts.away } };
+  w.on.fill(0);
+  w.on[0] = 1; w.on[11] = 1;
+  World.place(w, 0, 3, 34);
+  World.place(w, 11, 102, 34);
+  for (const [p, x, y] of cast) { w.on[p] = 1; World.place(w, p, x, y); }
+  for (let p = 0; p < 22; p++) w.entry[p].form = 1;
+  Brain.init(w);
+  return w;
+}
+const setStat = (w, p, stats) => { w.entry[p].player = { ...w.entry[p].player, pos: w.entry[p].slot.role, ...stats }; };
+function giveBall(w, p) {
+  Object.assign(w.ball, { owner: p, last: p, h: 0, vh: 0, live: true });
+  w.poss = w.sideOf(p);
+  World.place(w, p, w.px[p], w.py[p]);
+}
+// Share of N on-ball decisions for which pick(out) is true.
+function share(w, p, pick) {
+  const out = {};
+  let n = 0;
+  for (let i = 0; i < N; i++) if (pick(Brain.onBall(w, p, out))) n++;
+  return n / N;
+}
+// Opponents of `side` as arrays, for measuring pass safety the way the brain does.
+function safetyTo(w, fromX, fromY, p) {
+  const opp = w.sideOf(p) === 'home' ? 11 : 0;
+  const dx = []; const dy = []; const ds = [];
+  for (let q = opp; q < opp + 11; q++) if (w.on[q]) { dx.push(w.px[q]); dy.push(w.py[q]); ds.push(World.topSpeed(w, q)); }
+  return Shape.passSafetyXY(fromX, fromY, w.px[p], w.py[p], dx, dy, ds, dx.length, false);
+}
+
+// Carrier 6 at the centre circle; A (5) with a defender standing in the lane, B (7) free, both as far forward.
+function freeManScene(pas) {
+  const w = scene([[6, 50, 34], [5, 66, 22], [13, 58, 28], [7, 66, 46], [12, 88, 25], [14, 88, 43]]);
+  setStat(w, 6, { pas });
+  giveBall(w, 6);
+  return w;
+}
+
+test('he passes to the free man, not into the man standing in the lane', () => {
+  const sharp = share(freeManScene(85), 6, (o) => o.action === 'pass' && o.to === 7);
+  const plain = share(freeManScene(55), 6, (o) => o.action === 'pass' && o.to === 7);
+  assert.ok(sharp > 0.8, `pas 85: free man ${sharp}`);
+  assert.ok(plain > 0.5 && plain < sharp, `pas 55: free man ${plain} (85: ${sharp})`);
+});
+
+// Two options: B (7) free well forward, C (5) less far on with a man near him. The best single
+// option is the ball into B's path.
+function choiceScene(pas) {
+  const w = scene([[6, 50, 34], [7, 68, 44], [5, 62, 18], [16, 70, 10], [12, 90, 25], [14, 90, 43]]);
+  setStat(w, 6, { pas });
+  giveBall(w, 6);
+  return w;
+}
+
+test('a better passer picks the best option more often', () => {
+  const best = (o) => o.action === 'pass' && o.to === 7 && o.tx > 69;
+  const good = share(choiceScene(90), 6, best);
+  const poor = share(choiceScene(55), 6, best);
+  assert.ok(good - poor > 0.15, `pas 90: ${good}, pas 55: ${poor}`);
+});
+
+// Same picture shifted up the pitch: a safe square ball to 5, or a riskier one forward to 9 who has a man close.
+function riskScene(ox) {
+  const w = scene([[6, ox, 34], [5, ox - 2, 50], [9, ox + 16, 30], [13, ox + 15, 32.5], [12, ox + 26, 20], [14, ox + 26, 46]]);
+  setStat(w, 6, { pas: 80 });
+  giveBall(w, 6);
+  return w;
+}
+
+test('in the final third he takes more risk than in his own half', () => {
+  const risky = (o) => o.action === 'pass' && o.to === 9;
+  const own = share(riskScene(22), 6, risky);
+  const fin = share(riskScene(72), 6, risky);
+  assert.ok(fin > own + 0.1, `final third ${fin} vs own half ${own}`);
+});
+
+test('he shoots when clear in the box, not from 40 m', () => {
+  const near = scene([[9, 93, 34]]);
+  giveBall(near, 9);
+  const shots = share(near, 9, (o) => o.action === 'shoot');
+  assert.ok(shots > 0.8, `12 m, clear: ${shots}`);
+  const far = scene([[9, 65, 34], [12, 95, 20]]);
+  giveBall(far, 9);
+  assert.equal(share(far, 9, (o) => o.action === 'shoot'), 0);
+});
+
+test('a forward waits on the line, then runs in behind when the passer looks up', () => {
+  const w = scene([[2, 30, 34], [6, 45, 34], [9, 66, 34], [13, 72, 28], [14, 72, 40]]);
+  setStat(w, 9, { att: 92 });
+  w.poss = 'home';
+  w.ball.owner = -1; w.ball.last = 2; w.ball.x = 30.6; w.ball.y = 34;
+  World.kick(w, 2, 44.4, 34, { speed: 12 });
+  let received = false;
+  let checked = false;
+  for (let i = 0; i < 80 && !checked; i++) {
+    const line = Rules.offsideLine(w, 'home');
+    if (!received) assert.ok(w.px[9] <= line - 1 + 0.2, `before the ball arrives: x ${w.px[9].toFixed(2)}, line ${line}`);
+    if (received && Brain.dueOnBall(w, 6)) {
+      assert.ok(w.tx[9] > line + 3, `running in behind: target ${w.tx[9].toFixed(1)}, line ${line}`);
+      assert.ok(w.vx[9] > 1.5, `on the move: vx ${w.vx[9].toFixed(2)}`);
+      assert.ok(!Rules.isOffside(w, 6, 9, false), 'still onside when the pass is played');
+      checked = true;
+      break;
+    }
+    Brain.offBall(w, 9);
+    World.stepPlayers(w, DT);
+    World.stepBall(w, DT);
+    if (!received && Math.hypot(w.ball.x - w.px[6], w.ball.y - w.py[6]) < 1) { giveBall(w, 6); received = true; }
+  }
+  assert.ok(received && checked, `received ${received}, decision reached ${checked}`);
+});
+
+test('the nearest defender presses at the distance his tactic asks for', () => {
+  for (const [press, want] of [['high', 2.6], ['mid', 5.2], ['low', 7]]) {
+    const w = scene([[20, 50, 34], [6, 35, 40]], { home: { press } });
+    giveBall(w, 20);
+    for (let i = 0; i < 30; i++) { Brain.offBall(w, 6); World.stepPlayers(w, DT); }
+    const d = Math.hypot(w.px[6] - w.px[20], w.py[6] - w.py[20]);
+    assert.ok(Math.abs(d - want) <= 1.5, `${press}: ${d.toFixed(2)} m (wants ${want})`);
+    assert.ok(w.px[6] < w.px[20], `${press}: goal side of the ball`);
+  }
+});
+
+test('a team-mate whose lane is blocked moves to open it', () => {
+  const w = scene([[6, 45, 34], [12, 90, 25], [14, 90, 43]]);
+  giveBall(w, 6);
+  const spot = Brain.homeSpot(w, 5, {});
+  w.on[5] = 1; World.place(w, 5, spot.x, spot.y);
+  w.on[16] = 1; World.place(w, 16, (45 + spot.x) / 2, (34 + spot.y) / 2); // in the lane
+  const s0 = safetyTo(w, w.ball.x, w.ball.y, 5);
+  for (let i = 0; i < 20; i++) { Brain.offBall(w, 5); World.stepPlayers(w, DT); World.stepBall(w, DT); }
+  const s1 = safetyTo(w, w.ball.x, w.ball.y, 5);
+  assert.ok(s1 >= s0 + 0.2, `safety ${s0.toFixed(2)} -> ${s1.toFixed(2)}`);
+});
+
+test('the keeper stays between the ball and the goal', () => {
+  for (const [bx, by] of [[30, 10], [20, 50], [12, 34], [60, 60], [8, 20]]) {
+    const w = scene([[20, bx, by]]);
+    giveBall(w, 20);
+    Brain.keeper(w, 0);
+    const gx = 0; const gy = 34;
+    const ux = w.ball.x - gx; const uy = w.ball.y - gy;
+    const off = Math.abs((w.tx[0] - gx) * uy - (w.ty[0] - gy) * ux) / Math.hypot(ux, uy);
+    assert.ok(off < 0.5, `ball ${bx},${by}: ${off.toFixed(2)} m off the ball-goal line`);
+    assert.ok(w.tx[0] >= 1 - 1e-9 && w.tx[0] <= 6 + 1e-9, `ball ${bx},${by}: ${w.tx[0].toFixed(2)} m off the line`);
+  }
+});
+
+test('the keeper comes for a high ball dropping into his box', () => {
+  const w = scene([[20, 40, 60]]);
+  w.poss = 'away';
+  Object.assign(w.ball, { owner: -1, last: 20, x: 40, y: 60 });
+  const T = World.kick(w, 20, 9, 36, { speed: 20, loft: 1 });
+  Brain.keeper(w, 0);
+  const land = Math.hypot(w.tx[0] - 9, w.ty[0] - 36);
+  assert.ok(T > 1 && land < 1.5, `keeper heads for ${w.tx[0].toFixed(1)},${w.ty[0].toFixed(1)}`);
+});
+
+test('pressed in his own box, a defender clears it long', () => {
+  const w = scene([[2, 8, 30], [20, 10, 31.5]]);
+  giveBall(w, 2);
+  const out = Brain.onBall(w, 2, {});
+  assert.equal(out.action, 'clear');
+  assert.ok(out.tx > 35 && out.loft > 0, `clears to ${out.tx.toFixed(1)}`);
+});
+
+test('decisions come round on time, staggered for players off the ball', () => {
+  const w = scene([[6, 50, 34], [5, 60, 20]]);
+  giveBall(w, 6);
+  assert.equal(Brain.dueOnBall(w, 6), false, 'just got it: looks first');
+  let t = 0;
+  while (!Brain.dueOnBall(w, 6)) { World.stepPlayers(w, DT); t += DT; assert.ok(t < 1, 'decides within a second'); }
+  const out = {};
+  assert.equal(Brain.onBall(w, 6, out), out, 'fills the caller\'s object');
+  assert.equal(Brain.dueOnBall(w, 6), false);
+});
+
+test('mirrored for the away side: the forward holds the line, the keeper guards the far goal', () => {
+  const w = scene([[16, 60, 34], [6, 57.8, 34], [20, 45, 30], [2, 33, 28], [3, 33, 40]]); // carrier closed down: no run yet
+  giveBall(w, 16);
+  for (let i = 0; i < 40; i++) { Brain.offBall(w, 20); World.stepPlayers(w, DT); }
+  const line = Rules.offsideLine(w, 'away');
+  assert.ok(Math.abs(w.px[20] - (line + 1)) < 0.3, `away forward at ${w.px[20].toFixed(2)}, line ${line}`);
+  Brain.keeper(w, 11);
+  const off = 105 - w.tx[11];
+  assert.ok(off >= 1 && off <= 6, `away keeper ${off.toFixed(2)} m off his line`);
+  const ux = w.ball.x - 105; const uy = w.ball.y - 34;
+  assert.ok(Math.abs((w.tx[11] - 105) * uy - (w.ty[11] - 34) * ux) / Math.hypot(ux, uy) < 0.5, 'on the ball-goal line');
+});
