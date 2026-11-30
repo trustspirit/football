@@ -1,8 +1,8 @@
 // Service worker: offline app shell + cached player photos and fonts.
-const VERSION = 'mdc-v28';
+const VERSION = 'mdc-v29';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'js/players.js', 'js/formations.js', 'js/photos.js', 'js/sim.js', 'js/options.js', 'js/sound.js', 'js/match.js', 'js/draft.js',
+  'js/players.js', 'js/formations.js', 'js/photos.js', 'js/shape.js', 'js/sim.js', 'js/options.js', 'js/sound.js', 'js/match.js', 'js/draft.js',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
 ];
 const RUNTIME = 'mdc-runtime-v2'; // v1 held opaque photo responses that break CORS <img> loads

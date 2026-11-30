@@ -237,8 +237,11 @@ test('in on goal after a through ball: shoot or take the man on, rarely pass bac
     ev.forEach((e, i) => {
       const L = e.side === 'home' ? strong : weaker;
       // open play only: a corner or free kick aimed at a centre-back who has come up is not a back pass
-      // (nor is the kick-off, which a forward plays back from the centre spot)
-      if (e.type === 'pass' && !['throw', 'corner', 'fkcross'].includes(e.kind) && L[e.from].slot.x >= 70 && ev[i - 1].type !== 'kickoff') {
+      // (nor is the kick-off, which a forward plays back from the centre spot), and only a forward who
+      // was found up the pitch by a team-mate: one who won the ball back in his own half may well lay it back
+      const prev = ev[i - 1];
+      const foundUpfield = !!prev && prev.type === 'pass' && prev.side === e.side && prev.to === e.from && prev.kind !== 'throw';
+      if (e.type === 'pass' && !['throw', 'corner', 'fkcross'].includes(e.kind) && L[e.from].slot.x >= 70 && foundUpfield) {
         fwdPasses++;
         if (L[e.from].slot.x - L[e.to].slot.x > 30) longBack++;
       }

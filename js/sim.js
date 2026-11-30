@@ -9,6 +9,8 @@
 //  - Set pieces: fouls -> free kicks / penalties (+ yellow/red cards), corners from
 //    parries, deflections and clearances.
 (function (root) {
+  // team shape and pitch control, shared with the playback (js/shape.js)
+  const Shape = typeof module !== 'undefined' && module.exports ? require('./shape.js') : root.Shape;
   function mulberry32(a) {
     return function () {
       a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -28,6 +30,9 @@
   const NEAR = 16;
   const FALLOFF = 9;
   // Chance per touch of shooting inside the box / from its edge, and of a pass or dribble being fouled.
+  // pass success: how much the pitch-control safety of the chosen pass moves it, around its usual value
+  const SAFE_MEAN = 0.7;
+  const SAFE_WEIGHT = 0.25;
   const SHOOT_BOX = 0.23;
   const SHOOT_EDGE = 0.12;
   const FOUL_P = 0.042; // about 8 fouls a match: a real match has more, but this one is over in a few minutes
@@ -283,6 +288,48 @@
       });
       return best;
     };
+    // Pitch-control picture for the side on the ball, holder at (depth, h.slot.y) in its frame (meters).
+    function passSafetyMap(candidates) {
+      const oppSide = other(side);
+      const h = T[side].lineup[holder];
+      const carried = carry.key === side + holder ? carry.adv : 0;
+      // where the man on the ball really is: the playback puts him where the shape says for a ball at
+      // his own feet (a fixed point), plus whatever he has carried it forward
+      let bd = h.slot.x;
+      let bw = h.slot.y;
+      if (h.slot.role !== 'GK') {
+        for (let k = 0; k < 4; k++) {
+          const q = Shape.shapeSpot(h.slot, T[side].tac, bd, bw, true);
+          bd = clamp(q.d, 1.5, 96);
+          bw = clamp(q.w, 4, 96);
+        }
+      }
+      bd = clamp(bd + Math.max(0, carried) * 0.8, 1.5, 92);
+      const ballM = { x: bd * 1.05, y: bw * 0.68 };
+      const at = (q, flip) => ({
+        x: (flip ? 100 - clamp(q.d, 1.5, 96) : clamp(q.d, 1.5, 96)) * 1.05,
+        y: (flip ? 100 - clamp(q.w, 4, 96) : clamp(q.w, 4, 96)) * 0.68,
+      });
+      const oppTac = T[oppSide].tac;
+      const defs = active(oppSide).map((o) => ({
+        i: o.i,
+        gk: o.e.slot.role === 'GK',
+        p: at(Shape.shapeSpot(o.e.slot, oppTac, 100 - bd, 100 - bw, false), true),
+        speed: Shape.topSpeed(eff(o.e, 'pac')),
+      }));
+      // the nearest outfield man closes the ball down, staying goal side: how close depends on the press
+      let presser = null;
+      defs.forEach((o) => { if (!o.gk && (!presser || Math.hypot(o.p.x - ballM.x, o.p.y - ballM.y) < Math.hypot(presser.p.x - ballM.x, presser.p.y - ballM.y))) presser = o; });
+      if (presser) presser.p = { x: ballM.x + (oppTac.press === 'high' ? 2.6 : oppTac.press === 'low' ? 7 : 5.2), y: ballM.y };
+      const map = new Map();
+      candidates.forEach((o) => {
+        const to = at(Shape.shapeSpot(o.e.slot, T[side].tac, bd, bw, true), false);
+        const len = Math.hypot(to.x - ballM.x, to.y - ballM.y);
+        map.set(o.i, Shape.passSafety(ballM, to, defs, len > 30));
+      });
+      return map;
+    }
+
     // Strength of the opponent line guarding zone x: average defending, scaled by how
     // many players are in it (formation balance) and by their tactics.
     const pressure = (oppSide, x) => {
@@ -361,7 +408,7 @@
         const open = clear && kind === 'shot' ? 1 : 0;
         const away = open * clamp((0.5 * eff(sh, 'pac') + 0.5 * eff(sh, 'dri') - 75) / 200, -0.04, 0.1);
         onTarget = clamp(0.17 + (a - 70) / 90 + mod.on - range + open * 0.04, 0.1, 0.65);
-        pGoal = clamp(0.17 + (a - gk) / 110 + mod.goal - range + menDown(oppSide) * 0.03 + open * 0.04 + away, 0.04, 0.55);
+        pGoal = clamp(0.185 + (a - gk) / 110 + mod.goal - range + menDown(oppSide) * 0.03 + open * 0.04 + away, 0.04, 0.55);
       }
       const spot = x ?? (kind === 'penalty' ? 89 : kind === 'header' ? 90 : 70);
       const xg = Math.round(clamp(onTarget * pGoal, 0.01, 0.95) * 100) / 100;
@@ -870,6 +917,10 @@
       const vision = clamp((eff(h, 'pas') - 62) / 25, 0.2, 1.4);
       // how far towards the free side a team-mate is, seen from the holder (0 = no further, 1+ = other half of the pitch)
       const awayOf = (y) => clamp(((h.slot.y - y) / 35) * Math.sign(crowd), 0, 1.6);
+      // Pitch control: everybody where the shape puts him for this ball (the playback uses the same
+      // shape), the nearest opponent closing the ball down. For each team-mate: how likely is it that
+      // he still has the ball when it gets to him, with nobody stepping across the line of it first?
+      const safety = passSafetyMap(candidates);
       const target = pickWeighted(rng, candidates, (o) => {
         const forward = o.e.slot.x - depth;
         const dist = Math.hypot(forward, o.e.slot.y - h.slot.y);
@@ -894,12 +945,12 @@
         // the far side is a long way off, but that is the point of a switch
         if (away >= 0.9) reach = Math.max(reach, Math.min(1, 0.45 * vision));
         const outlet = 1 + Math.abs(crowd) * vision * 1.2 * away;
-        // the free man is found more often than the marked one, and the better the passer sees the game,
-        // the more he plays to the one in space
-        const m = T[oppSide].lineup[nearestOpponent(oppSide, o.e.slot.x, o.e.slot.y, (e) => e.slot.role !== 'GK')].slot;
-        const gap = Math.hypot((100 - m.x - o.e.slot.x) * 1.05, (100 - m.y - o.e.slot.y) * 0.68);
-        const free = 1 + clamp((gap - 9) / 12, -0.45, 0.35) * vision;
-        return progress === 0 ? 1e-6 : Math.max(0.005, progress * reach * boxBias * outlet * free);
+        // the free man with a clear line is found far more often than the marked one, and the better
+        // the passer reads the game, the more surely he picks the safe option
+        // (in the final third a side has to take risks to create anything; through on goal nobody looks for safety)
+        const caution = onGoal ? 0 : depth >= 60 ? 0.45 : depth >= 48 ? 0.75 : 1;
+        const free = Math.pow(0.25 + safety.get(o.i).safe, (0.5 + 0.7 * vision) * caution);
+        return progress === 0 ? 1e-6 : Math.max(0.002, progress * reach * boxBias * outlet * free);
       });
 
       const t = target.e.slot;
@@ -937,6 +988,9 @@
       if (packed) p += switching ? 0.06 * Math.abs(crowd) : awayT <= 0.1 ? -0.05 * Math.abs(crowd) : 0;
       // a short pass to feet is safer than a long one
       if (!isGK) p += clamp((22 - Math.hypot(dx * 1.05, dy * 0.68)) / 250, -0.07, 0.05);
+      // and what the pitch looks like: a man in the lane or on the receiver's back makes it harder
+      const sf = safety.get(target.i);
+      if (!isGK && kind !== 'cross') p += (sf.safe - SAFE_MEAN) * SAFE_WEIGHT;
       const pSuccess = clamp(p, 0.35, 0.96);
 
       stats[side].passes++;
@@ -993,7 +1047,8 @@
         fromCross = kind === 'cross';
         maybeFoul(target.i, t);
       } else {
-        const by = AERIAL.has(kind) ? markerIdx : nearestOpponent(oppSide, t.x, t.y);
+        // on the ground it is the man pitch control says gets there first (the one in the lane)
+        const by = AERIAL.has(kind) || !sf.threat ? markerIdx : sf.threat.i;
         events.push({ type: 'intercept', kind, side, from: holder, to: target.i, by, minute: Math.floor(minute) });
         // a cross cleared behind -> corner
         if (kind === 'cross' && rng() < 0.3) { setPiece = { type: 'corner', side }; continue; }

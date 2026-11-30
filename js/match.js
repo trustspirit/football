@@ -54,8 +54,6 @@
     if (next.holder !== undefined && ['gkball', 'goalkick'].includes(next.type)) return key(next.side, next.holder);
     return null;
   };
-  const MENT_SHIFT = { defensive: -4, balanced: 0, attacking: 4 };
-  const PRESS_SHIFT = { low: -7, mid: 0, high: 6 };
 
   let teams = null;
   let result = null;
@@ -103,26 +101,9 @@
     const by = (ball.p.y / H) * 100;
     const bD = side === 'home' ? bx : 100 - bx;
     const bW = side === 'home' ? by : 100 - by;
-    const s = o.slot;
-    let d;
-    let w;
-    if (s.role === 'GK') {
-      d = 2.5 + clamp((bD - 25) * 0.07, 0, 6) + (tac.press === 'high' ? 2 : 0);
-      w = 50 + (bW - 50) * 0.3;
-    } else {
-      // the block follows the ball up the pitch (midfield most), and in the attacking third the
-      // side in possession pushes on: forwards into the box, midfield to its edge, full-backs overlap
-      const follow = bD < 50 ? 0.4 : { DEF: 0.55, MID: 0.65, FWD: 0.6 }[s.role] || 0.55;
-      d = 8 + s.x * 0.6 + (bD - 50) * follow + (inPoss ? 8 : -2);
-      if (inPoss) {
-        const a = clamp((bD - 55) / 25, 0, 1);
-        const fullback = s.role === 'DEF' && Math.abs(s.y - 50) >= 25;
-        d += a * (s.role === 'FWD' ? 10 : s.role === 'MID' ? 8 : fullback ? 14 : 4);
-      }
-      d += MENT_SHIFT[tac.mentality] || 0;
-      if (!inPoss) d += PRESS_SHIFT[tac.press] || 0;
-      if (!inPoss && s.role === 'DEF') d = Math.min(d, Math.max(bD - 6, 8)); // hold a line behind the ball
-      w = 50 + (s.y - 50) * (inPoss ? 1 : 0.78) + (bW - 50) * (inPoss ? 0.2 : 0.35);
+    // the same shape the engine reasons with (js/shape.js), plus each player's own small drift
+    let { d, w } = Shape.shapeSpot(o.slot, tac, bD, bW, inPoss);
+    if (o.slot.role !== 'GK') {
       d += o.offs.dx * (inPoss ? 1 : 0.4);
       w += o.offs.dy;
     }
@@ -142,7 +123,7 @@
 
   // Top speed from pace: 50 -> 5.8 m/s, 97 -> ~8.4 m/s; jogging is ~62 % of that.
   function setPace(o, player) {
-    o.sprint = 5.8 + (((player.pac ?? 75) - 50) / 50) * 2.8;
+    o.sprint = Shape.topSpeed(player.pac);
     o.jog = o.sprint * 0.62;
     o.phy = player.phy ?? 70;
     // with the ball at his feet nobody runs flat out: a good dribbler keeps more of his pace
@@ -662,7 +643,10 @@
   // (sideways, or checking towards the ball), the passer steps out of the way of a man in front of him.
   // Not for ever — after a moment the ball goes anyway (and is clipped if someone is still in the way).
   async function openLane(c, r, A, S, prof) {
-    const ok = (P) => laneGap(ball.p, P, S) >= 2.2 && roomAt(P, S) >= 2.5;
+    // pitch control on the real positions (js/shape.js): would he still have it when it gets there?
+    const defs = activeAgents().filter((o) => o.side !== S && !o.off).map((o) => ({ p: o.p, speed: o.sprint }));
+    const safety = (P) => Shape.passSafety(ball.p, P, defs, false).safe;
+    const ok = (P) => safety(P) >= 0.65 && laneGap(ball.p, P, S) >= 1.8;
     if (skipping || ok(A)) return A;
     const dir = dirOf(S);
     for (let t = 0; t < 1.5 && !skipping; t += 0.3) {
@@ -690,7 +674,7 @@
         let B = { x: r.p.x + px * k + (ux / L) * back, y: r.p.y + py * k + (uy / L) * back };
         if ((B.x * dir) > offsideLine(S) - 1) B.x = (offsideLine(S) - 1) * dir; // never into an offside position
         B = inPitch(B, 2);
-        const score = Math.min(laneGap(ball.p, B, S), 4) + 0.5 * Math.min(roomAt(B, S), 6) - 0.07 * dist(B, r.p);
+        const score = 4 * safety(B) + 0.5 * Math.min(laneGap(ball.p, B, S), 4) + 0.3 * Math.min(roomAt(B, S), 6) - 0.07 * dist(B, r.p);
         if (score > bestScore) { bestScore = score; best = B; }
       });
       r.ov = { t: best, spd: 'sprint' };

@@ -77,6 +77,7 @@ function createGame(seed) {
     Options: { get: (k) => k === 'stamina', set() {} },
     Photos: { html: () => '<span class="photo"></span>' },
     PLAYER_BY_ID: global.PLAYER_BY_ID,
+    Shape: require('../js/shape.js'),
     Sim,
   };
   new Function(...Object.keys(env), SRC)(...Object.values(env));
@@ -167,7 +168,7 @@ async function playMatch(n, speed) {
   return { finished: game.finished(), problems, errors: game.errors };
 }
 
-for (const [n, speed] of [[0, 4], [1, 2], [2, 4], [3, 4], [4, 1], [5, 4]]) {
+for (const [n, speed] of [[0, 4], [1, 2], [2, 4], [3, 4], [4, 1], [5, 4], [6, 4], [7, 4], [8, 4], [9, 4]]) {
   test(`playback ${n} (${speed}x) reaches full time with the ball always in sight`, async () => {
     const r = await playMatch(n, speed);
     assert.deepEqual(r.errors, [], 'no playback errors');
