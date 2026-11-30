@@ -50,7 +50,7 @@ function stubElement() {
     get className() { return [...cls].join(' '); },
     set innerHTML(v) { if (v === '') this.children.length = 0; },
     get innerHTML() { return ''; },
-    set outerHTML(v) { /* replaced in place */ },
+    set outerHTML(v) { this.replacedWith = v; /* replaced in place */ },
     append(...n) { this.children.push(...n); },
     prepend(...n) { this.children.unshift(...n); },
     querySelector() { return this.child || (this.child = stubElement()); },
@@ -63,7 +63,8 @@ function stubElement() {
 
 // A fresh copy of the match screen with its own clock, DOM and random stream.
 // options: extra Options values (e.g. { engine2: true } plays the match with Engine 2).
-function createGame(seed, options = {}) {
+// perfStep: performance.now() moves on this many ms with every call (a slow device: computation is costly).
+function createGame(seed, options = {}, perfStep = 0) {
   const clock = { now: 0, raf: [], timeouts: [] };
   const byId = {};
   const speedButtons = [1, 2, 4].map((s) => { const b = stubElement(); b.dataset.speed = String(s); return b; });
@@ -82,14 +83,14 @@ function createGame(seed, options = {}) {
     window: win,
     document: doc,
     Math: math,
-    performance: { now: () => clock.now },
+    performance: { now: () => (clock.perf = (clock.perf || 0) + perfStep) + clock.now },
     requestAnimationFrame: (cb) => { clock.raf.push(cb); return 0; },
     setTimeout: (cb, ms) => { clock.timeouts.push({ at: clock.now + (ms || 0), cb }); return 0; },
     clearTimeout: () => {},
     console: { error: (...a) => errors.push(a), log() {}, warn() {} },
     Sound: silent,
     Options: { get: (k) => (k in options ? options[k] : k === 'stamina'), set() {} },
-    Photos: { html: () => '<span class="photo"></span>' },
+    Photos: { html: (p) => `<span class="photo" data-id="${p && p.id}"></span>` },
     PLAYER_BY_ID: global.PLAYER_BY_ID,
     Shape: require('../js/shape.js'),
     Sim,
@@ -367,4 +368,68 @@ test('leaving or replaying mid-match stops the old engine', async () => {
   assert.equal(d.track, null);
   assert.ok(cur.match === null && cur.track === null);
   assert.deepEqual(game.errors, []);
+});
+
+test('engine 2: a sent-off player walks off and disappears, a substitute takes over his token', async () => {
+  // seed 3006 / teams 5: a second yellow in the first half and substitutions in the second
+  const game = createGame(3006, E2_OPT);
+  game.setSpeed(4);
+  game.Match.start(homeOf(5), awayOf(5));
+  const d = game.Match.debug();
+  const { agents } = d;
+  const seen = { red: null, leaving: false, hidden: false, subs: [] };
+  let checked = 0;
+  for (let f = 0; f < 6000 && !game.finished(); f++) {
+    const p = game.Match.debug().player;
+    const before = p ? p.announced : 0;
+    await game.frame();
+    if (!p || !p.match) continue;
+    for (let k = before; k < p.announced; k++) {
+      const ev = p.match.events[k];
+      if (ev.type === 'foul' && (ev.card === 'red' || ev.card === 'second-yellow') && !seen.red) seen.red = { o: agents[`${ev.side}-${ev.by}`], t: ev.t };
+      if (ev.type === 'sub') seen.subs.push({ o: agents[`${ev.side}-${ev.i}`], ev });
+    }
+    if (seen.red) {
+      const o = seen.red.o;
+      if (o.el.classList.contains('is-off-pitch') && !o.el.hidden) seen.leaving = true;
+      if (o.el.hidden) {
+        assert.ok(seen.leaving, 'he is seen walking off before he disappears');
+        seen.hidden = true;
+      }
+    }
+    // a substitute's token shows him from the moment the change is announced
+    for (; checked < seen.subs.length; checked++) {
+      const { o, ev } = seen.subs[checked];
+      const inP = global.PLAYER_BY_ID[ev.in];
+      const node = o.el.querySelector('em');
+      assert.equal(node.textContent, inP.short, 'the name on the token');
+      assert.match(o.el.querySelector('.photo').replacedWith, new RegExp(`data-id="${inP.id}"`), 'the photo on the token');
+      assert.equal(o.since, ev.minute + (ev.plus || 0));
+    }
+  }
+  assert.ok(game.finished());
+  assert.ok(seen.red, 'the match had a sending-off');
+  assert.ok(seen.leaving && seen.hidden, `sent-off token: leaving ${seen.leaving}, hidden ${seen.hidden}`);
+  assert.ok(!seen.red.o.el.hidden || seen.red.o.gone, 'a hidden token is out of play');
+  assert.ok(seen.subs.length >= 2, `substitutions seen: ${seen.subs.length}`);
+  assert.deepEqual(game.errors, []);
+});
+
+test('engine 2: playback and its clock hold while the engine is behind', async () => {
+  // a clock that jumps 20 ms with every look: the pump gets one 0.3 s step per frame, less than 4x plays
+  const game = createGame(80, E2_OPT, 20);
+  game.setSpeed(4);
+  game.Match.start(homeOf(1), awayOf(1));
+  let held = 0;
+  for (let i = 0; i < 200; i++) {
+    const p = game.Match.debug().player;
+    const t0 = p.t;
+    const s0 = game.Match.debug().simTime();
+    await game.frame();
+    // what was played is exactly what the banner/net clock moved on by
+    assert.ok(Math.abs((game.Match.debug().simTime() - s0) - (p.t - t0)) < 1e-9, `frame ${i}`);
+    assert.ok(p.t <= p.match.t);
+    if (p.t - t0 < 0.32) held++; // (4x wants 0.33 s a frame)
+  }
+  assert.ok(held > 100, `frames where playback was held back by computation: ${held}`);
 });

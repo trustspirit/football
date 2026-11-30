@@ -1719,9 +1719,12 @@
     const real = clamp((now - last) / 1000, 0, 0.1);
     last = now;
     const dt = real * speed * TIME_SCALE;
-    simT += dt; // drives simWait (banners, net, the final whistle's pause)
     e2.pump();
+    const before = e2.t;
     e2.play(dt);
+    // simWait (banners, net, the final whistle's pause) runs on the time actually played: if computation
+    // falls behind, playback holds and so do they. After the final whistle nothing is left to compute.
+    simT += e2.match.done && e2.t >= e2.match.t ? dt : e2.t - before;
     fireTimers();
     e2.due(announceSafe);
     if (!e2 || gen !== rafGen) return; // the match ended inside an announcement
@@ -1897,7 +1900,8 @@
       case 'penalty':
         banner('PENALTY!', ev.side);
         if (loud) Sound.whistle('short');
-        log(mm(ev), `페널티킥 선언 — 키커 ${name(ev.side, ev.holder)}`, ev.side, true);
+        // (Engine 2 sends this as the kick is taken: the award was the foul just before)
+        log(mm(ev), `페널티킥 — ${name(ev.side, ev.holder)}`, ev.side, true);
         return;
       case 'corner':
         log(mm(ev), `${teams[ev.side].name} 코너킥 — ${name(ev.side, ev.holder)}`, ev.side);
@@ -1923,7 +1927,7 @@
         o.el.querySelector('.photo').outerHTML = Photos.html(inP);
         o.el.querySelector('em').textContent = inP.short;
         setPace(o, inP);
-        o.since = live.minute;
+        o.since = ev.minute + (ev.plus || 0);
         o.off = false;
         if (loud) {
           o.el.classList.add('is-sub');
