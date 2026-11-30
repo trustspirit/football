@@ -936,6 +936,7 @@
       const out = { x: goalLineX(S) + dirOf(S) * 1.5, y: next.top ? rand(6, 22) : H - rand(6, 22) };
       d.ov = null;
       await kick(out, aerial ? { air: true, T: Math.max(0.55, dist(ball.p, out) / 20), peakAbs: 2.4, h0: ball.h, h1: 0.4 } : { air: false, arrive: 6, dec: 3 });
+      live.byline = out.y;
       ball.alpha = 0;
       if (Math.random() < 0.5) log(mm(ev), `${playerOf(D, ev.by).short} ${aerial ? '헤딩' : '태클'}으로 걷어냄 — 코너킥`, D);
       r.ov = null;
@@ -1054,7 +1055,7 @@
           if (taker !== gkK) gk.ov = { t: loose, spd: 'sprint' };
           await collect(taker, 3);
           gk.ov = null;
-        } else ball.alpha = 0;
+        } else { live.byline = loose.y; ball.alpha = 0; }
       } else await collect(gkK, 0.6);
     } else if (ev.woodwork) {
       // off the frame and back into the box, to whoever wins the second ball
@@ -1078,6 +1079,7 @@
         ? { x: lineX + dirOf(S) * 2, y: gy < 34 ? rand(12, 24) : rand(44, 56) }
         : { x: lineX + dirOf(S) * 3, y: gy };
       await kick(out, { ...opts, T: opts.T * 1.15, then: { mode: 'dead' } });
+      if (ev.deflected) live.byline = out.y; // (wide or over is a goal kick)
       ball.alpha = 0;
     }
     gk.ov = null;
@@ -1220,13 +1222,16 @@
   async function doCorner(ev) {
     const k = key(ev.side, ev.holder);
     const lineX = goalLineX(ev.side);
-    const spot = { x: lineX - dirOf(ev.side) * 0.5, y: ev.top ? 0.6 : H - 0.6 };
+    // taken from the side the ball went out on (the engine's coin toss only when nobody saw it go out)
+    const top = live.byline != null ? live.byline < H / 2 : ev.top;
+    live.byline = null;
+    const spot = { x: lineX - dirOf(ev.side) * 0.5, y: top ? 0.6 : H - 0.6 };
     Object.assign(ball, { p: { ...spot }, h: 0, mode: 'dead', holder: null, alpha: 1, dest: null });
     setupSetPiece({ type: 'corner', side: ev.side, crowd: true });
     const t = agents[k];
-    t.ov = { t: { x: spot.x - dirOf(ev.side) * 0.8, y: spot.y + (ev.top ? 0.8 : -0.8) }, spd: 'sprint' };
+    t.ov = { t: { x: spot.x - dirOf(ev.side) * 0.8, y: spot.y + (top ? 0.8 : -0.8) }, spd: 'sprint' };
     const gk = agents[gkKey(other(ev.side))];
-    gk.ov = { t: { x: lineX - dirOf(ev.side) * 1.5, y: 34 + (ev.top ? -1.5 : 1.5) }, spd: 4 };
+    gk.ov = { t: { x: lineX - dirOf(ev.side) * 1.5, y: 34 + (top ? -1.5 : 1.5) }, spd: 4 };
     log(mm(ev), `${teams[ev.side].name} 코너킥 — ${playerOf(ev.side, ev.holder).short}`, ev.side);
     await arrive(t, t.ov.t, 2.4);
     gk.ov = null;
@@ -1592,7 +1597,10 @@
     for (let n = 0; n < evs.length; n++) {
       if (id !== runId) return;
       try {
-        await step(evs[n], evs[n + 1]);
+        // the next piece of play (the fourth official's board is not one: it can sit in between)
+        let nx = n + 1;
+        while (evs[nx] && evs[nx].type === 'added') nx++;
+        await step(evs[n], evs[nx]);
       } catch (err) {
         // never leave the user stuck mid-match: jump to the final whistle
         console.error('playback error at event', n, evs[n], err);
@@ -1821,7 +1829,7 @@
     Sound.crowdStart();
     $('#added').hidden = true;
     Object.assign(live, {
-      score: { home: 0, away: 0 }, possession: 'home', celebrate: null, kickoff: true, setPiece: null, lastOut: null,
+      score: { home: 0, away: 0 }, possession: 'home', celebrate: null, kickoff: true, setPiece: null, lastOut: null, byline: null,
       cards: { home: { yellow: 0, red: 0 }, away: { yellow: 0, red: 0 } }, offside: null,
     });
     Object.assign(ball, { p: { x: W / 2, y: H / 2 }, h: 0, mode: 'dead', holder: null, fl: null, alpha: 1, dest: null });

@@ -122,6 +122,7 @@ const TACTICS = [
 const finite = (p) => Number.isFinite(p.x) && Number.isFinite(p.y);
 
 const offsideMargins = [];
+const corners = { n: 0, wrongSide: [] };
 
 // Plays one whole match and returns everything that looked wrong on the way.
 async function playMatch(n, speed) {
@@ -135,12 +136,22 @@ async function playMatch(n, speed) {
   const problems = [];
   let flags = 0;
   let frames = 0;
+  let outY = null; // where the ball last went out over a byline
+  let inCorner = false;
   const limit = (20 * 60 * 1000) / FRAME_MS; // 20 minutes of real time is far more than any match needs
   while (!game.finished() && frames < limit && problems.length < 5) {
     await game.frame();
     frames++;
     // every offside flag: how far beyond the last defender the runner was when the ball was played
     if (live.offside && live.offside.n > flags) { flags = live.offside.n; offsideMargins.push(live.offside.margin); }
+    // a corner is taken from the side of the goal the ball went out on
+    if ((ball.p.x < 0 || ball.p.x > 105) && finite(ball.p)) outY = ball.p.y;
+    const corner = live.setPiece && live.setPiece.type === 'corner';
+    if (corner && !inCorner && outY !== null) {
+      corners.n++;
+      if ((outY < 34) !== (ball.p.y < 34)) corners.wrongSide.push(`frame ${frames}: out at y ${outY.toFixed(1)}, corner at y ${ball.p.y.toFixed(1)}`);
+    }
+    inCorner = corner;
     if (!finite(ball.p) || !Number.isFinite(ball.h)) problems.push(`ball position is not a number (frame ${frames})`);
     Object.values(agents).forEach((o) => {
       if (!o.gone && !finite(o.p)) problems.push(`${o.key} position is not a number (frame ${frames})`);
@@ -167,6 +178,11 @@ test('offside is given against a player who really is beyond the last defender',
   const beyond = offsideMargins.filter((m) => m > 0).length;
   assert.ok(offsideMargins.length >= 5, `offside flags seen in the matches above: ${offsideMargins.length}`);
   assert.ok(beyond / offsideMargins.length >= 0.9, `${beyond} of ${offsideMargins.length} flagged runners were in an offside position`);
+});
+
+test('corners are taken on the side the ball went out', () => {
+  assert.ok(corners.n >= 10, `corners seen in the matches above: ${corners.n}`);
+  assert.deepEqual(corners.wrongSide, []);
 });
 
 test('skipping jumps straight to the result', async () => {
