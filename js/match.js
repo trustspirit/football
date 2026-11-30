@@ -644,36 +644,55 @@
   // A pass is not played into a defender who is standing in the way. The receiver shows for the
   // ball to one side of him (out of his cover), and if the man is right in front of the passer,
   // the passer first takes a touch to the side to open the angle.
-  async function openLane(c, r, A, S) {
-    if (skipping || laneGap(ball.p, A, S) >= 1.8) return A;
-    const ux = A.x - ball.p.x;
-    const uy = A.y - ball.p.y;
-    const L = Math.hypot(ux, uy) || 1;
-    const px = -uy / L;
-    const py = ux / L;
-    // a defender within a few meters, on the line of the pass: step away from him
-    let blocker = null;
-    activeAgents().forEach((o) => {
-      if (o.side === S || o.off || dist(o.p, ball.p) > 4.5) return;
-      const along = ((o.p.x - ball.p.x) * ux + (o.p.y - ball.p.y) * uy) / L;
-      const across = (o.p.x - ball.p.x) * px + (o.p.y - ball.p.y) * py;
-      if (along > 0 && Math.abs(across) < 1.6 && (!blocker || along < blocker.along)) blocker = { along, across };
-    });
-    if (blocker) {
-      const sgn = blocker.across > 0 ? -1 : 1;
-      c.ov = { t: inPitch({ x: c.p.x + px * sgn * 3, y: c.p.y + py * sgn * 3 }, 2), spd: c.jog * 1.2, acc: 14 };
-      await simWait(0.45);
-      c.ov = null;
+  // Room around a spot: distance to the nearest opponent (capped).
+  function roomAt(P, S) {
+    let m = 8;
+    activeAgents().forEach((o) => { if (o.side !== S && !o.off) m = Math.min(m, dist(o.p, P)); });
+    return m;
+  }
+  // The pass is played when there is a line to the receiver and he has a yard of space. Until then
+  // the two of them work for it: the receiver moves off his marker into the clearest pocket
+  // (sideways, or checking towards the ball), the passer steps out of the way of a man in front of him.
+  // Not for ever — after a moment the ball goes anyway (and is clipped if someone is still in the way).
+  async function openLane(c, r, A, S, prof) {
+    const ok = (P) => laneGap(ball.p, P, S) >= 2.2 && roomAt(P, S) >= 2.5;
+    if (skipping || ok(A)) return A;
+    const dir = dirOf(S);
+    for (let t = 0; t < 1.5 && !skipping; t += 0.3) {
+      const ux = A.x - ball.p.x;
+      const uy = A.y - ball.p.y;
+      const L = Math.hypot(ux, uy) || 1;
+      const px = -uy / L;
+      const py = ux / L;
+      // a defender a few meters away, right on the line of the pass: the passer shifts the ball past him
+      let blocker = null;
+      activeAgents().forEach((o) => {
+        if (o.side === S || o.off || dist(o.p, ball.p) > 4.5) return;
+        const along = ((o.p.x - ball.p.x) * ux + (o.p.y - ball.p.y) * uy) / L;
+        const across = (o.p.x - ball.p.x) * px + (o.p.y - ball.p.y) * py;
+        if (along > 0 && Math.abs(across) < 1.6 && (!blocker || along < blocker.along)) blocker = { along, across };
+      });
+      if (blocker) {
+        const sgn = blocker.across > 0 ? -1 : 1;
+        c.ov = { t: inPitch({ x: c.p.x + px * sgn * 3, y: c.p.y + py * sgn * 3 }, 2), spd: c.jog * 1.2, acc: 14 };
+      }
+      // the receiver's options: either side of his marker, or a few steps towards the ball
+      let best = r.p;
+      let bestScore = -Infinity;
+      [[0, 0], [-4, 0], [4, 0], [-7, 0], [7, 0], [0, -4], [-4, -3], [4, -3]].forEach(([k, back]) => {
+        let B = { x: r.p.x + px * k + (ux / L) * back, y: r.p.y + py * k + (uy / L) * back };
+        if ((B.x * dir) > offsideLine(S) - 1) B.x = (offsideLine(S) - 1) * dir; // never into an offside position
+        B = inPitch(B, 2);
+        const score = Math.min(laneGap(ball.p, B, S), 4) + 0.5 * Math.min(roomAt(B, S), 6) - 0.07 * dist(B, r.p);
+        if (score > bestScore) { bestScore = score; best = B; }
+      });
+      r.ov = { t: best, spd: 'sprint' };
+      await simWait(0.3);
+      A = meetingPoint(r, prof, S).A;
+      if (ok(A)) break;
     }
-    // the receiver comes off his marker's shoulder: the clearest of a few spots either side
-    let best = A;
-    let bestGap = laneGap(ball.p, A, S);
-    [-6, -3.5, 3.5, 6].forEach((k) => {
-      const B = inPitch({ x: A.x + px * k, y: A.y + py * k }, 2);
-      const g = laneGap(ball.p, B, S) - Math.abs(k) * 0.08; // prefer the smaller move
-      if (g > bestGap + 0.3) { best = B; bestGap = g; }
-    });
-    return best;
+    c.ov = null;
+    return A;
   }
 
   // Nobody throws a ball 40 m: the receiver comes towards the thrower first.
@@ -831,7 +850,7 @@
     if (setPiece || flank) await waitForRun(r, A, prof, header ? 3.4 : 2.4);
     // a pass along the ground looks for a clear line first
     if (!setPiece && !flank && !prof.air && ev.kind !== 'throw') {
-      A = await openLane(agents[fromK], r, A, S);
+      A = await openLane(agents[fromK], r, A, S, prof);
       r.ov = { t: A, spd: 'sprint' };
     }
     // nobody hits a 70 m cross: from very deep it is a long ball towards the box instead

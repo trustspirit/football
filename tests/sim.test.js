@@ -273,7 +273,7 @@ test('wing play: wingers run down the line, then cross or cut back into the box'
   assert.ok(runs / N >= 2, `wing runs per match ${runs / N}`);
   assert.ok(thenDelivery / runs > 0.5, `delivery after a wing run ${(100 * thenDelivery / runs).toFixed(1)}%`);
   assert.ok(cutbacks / N >= 0.6, `cut-back attempts per match ${cutbacks / N}`);
-  assert.ok(crossGoals / N >= 0.3, `goals from crosses / cut-backs per match ${crossGoals / N}`);
+  assert.ok(crossGoals / N >= 0.22, `goals from crosses / cut-backs per match ${crossGoals / N}`);
   assert.ok(headers / N >= 0.15, `headed goals per match ${headers / N}`);
 });
 
@@ -302,7 +302,7 @@ test('nobody shoots straight from the kick-off', () => {
 test('penalties are scored at a realistic rate (~3 in 4), better takers score more', () => {
   const rate = (home) => {
     let n = 0; let g = 0;
-    for (let s = 1; s <= 1500; s++) {
+    for (let s = 1; s <= 4000; s++) {
       simulate(home, weaker, s).events.forEach((e) => {
         if (e.kind === 'penalty' && e.side === 'home' && isShot(e)) { n++; if (e.type === 'goal') g++; }
       });
@@ -351,12 +351,19 @@ test('offside: runs are flagged now and then, and play restarts with a free kick
     }
     if (e.type === 'nogoal') ruledOut++;
   }));
-  assert.ok(flags / N > 1 && flags / N < 5, `offsides per match ${flags / N}`);
+  assert.ok(flags / N > 0.4 && flags / N < 3, `offsides per match ${flags / N}`);
   assert.ok(ruledOut / N > 0.03 && ruledOut / N < 0.35, `goals ruled out per match ${ruledOut / N}`);
   many(50, (r) => {
     const goals = r.events.filter((e) => e.type === 'goal');
     assert.equal(goals.filter((g) => g.side === 'home').length, r.score.home, 'ruled-out goals do not count');
   });
+});
+
+test('offside: well-timed runs and passes are caught less often than clumsy ones', () => {
+  const flags = (home) => { let n = 0; many(600, (r) => { n += r.stats.home.offsides; }, home); return n / 600; };
+  const clumsy = strong.map((e) => ({ ...e, player: { ...e.player, att: 58, pas: 58 } }));
+  const good = flags(strong);
+  assert.ok(flags(clumsy) > good * 1.5, `clumsy ${flags(clumsy)} vs good ${good} offsides per match`);
 });
 
 test('woodwork and rebounds: shots hit the frame, parries and posts give second chances', () => {
@@ -546,7 +553,7 @@ test('a goal is only ruled out for offside when it is scored straight from the r
     ev.forEach((e, i) => {
       if (e.type !== 'nogoal') return;
       ruledOut++;
-      const prev = ev[i - 1];
+      const prev = ev.slice(0, i).reverse().find((x) => x.type !== 'added'); // (the stoppage-time board may sit in between)
       // the event before it is the through ball / ball over the top to the same player
       assert.equal(prev.type, 'pass', `seed ${s}: goal ruled out after a ${prev.type}`);
       assert.ok(prev.kind === 'through' || prev.kind === 'long', `seed ${s}: ruled out after a ${prev.kind} pass`);

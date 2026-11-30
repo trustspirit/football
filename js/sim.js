@@ -30,7 +30,7 @@
   // Chance per touch of shooting inside the box / from its edge, and of a pass or dribble being fouled.
   const SHOOT_BOX = 0.23;
   const SHOOT_EDGE = 0.12;
-  const FOUL_P = 0.062;
+  const FOUL_P = 0.042; // about 8 fouls a match: a real match has more, but this one is over in a few minutes
   const AERIAL = new Set(['long', 'switch', 'cross', 'punt', 'corner', 'fkcross']);
 
   const PASS_MOD = {
@@ -444,7 +444,7 @@
       const r = rng();
       // the referee decides how many fouls are bookable; a booked player goes in more carefully
       const booked = T[oppSide].booked.has(by);
-      const yellowP = (0.12 + (t.x >= 70 ? 0.04 : 0)) * referee.strict * (booked ? 0.3 : 1);
+      const yellowP = (0.15 + (t.x >= 70 ? 0.05 : 0)) * referee.strict * (booked ? 0.3 : 1);
       const redP = 0.003 * referee.strict;
       if (r < redP) card = 'red';
       else if (r < redP + yellowP) card = booked ? 'second-yellow' : 'yellow';
@@ -459,7 +459,7 @@
 
       // forwards' slots sit at x ~70-76: treat fouls there as in/around the box
       const inBox = t.x >= 68 && Math.abs(t.y - 50) < 30;
-      if (inBox && rng() < 0.1) setPiece = { type: 'penalty', side };
+      if (inBox && rng() < 0.14) setPiece = { type: 'penalty', side };
       else {
         const x = inBox ? 68 : t.x;
         const central = Math.abs(t.y - 50) < 28;
@@ -860,7 +860,12 @@
         // the far side is a long way off, but that is the point of a switch
         if (away >= 0.9) reach = Math.max(reach, Math.min(1, 0.45 * vision));
         const outlet = 1 + Math.abs(crowd) * vision * 1.2 * away;
-        return progress === 0 ? 1e-6 : Math.max(0.005, progress * reach * boxBias * outlet);
+        // the free man is found more often than the marked one, and the better the passer sees the game,
+        // the more he plays to the one in space
+        const m = T[oppSide].lineup[nearestOpponent(oppSide, o.e.slot.x, o.e.slot.y, (e) => e.slot.role !== 'GK')].slot;
+        const gap = Math.hypot((100 - m.x - o.e.slot.x) * 1.05, (100 - m.y - o.e.slot.y) * 0.68);
+        const free = 1 + clamp((gap - 9) / 12, -0.45, 0.35) * vision;
+        return progress === 0 ? 1e-6 : Math.max(0.005, progress * reach * boxBias * outlet * free);
       });
 
       const t = target.e.slot;
@@ -912,7 +917,10 @@
       if (runner) {
         const oppTac = T[oppSide].tac;
         const line = (oppTac.mentality === 'attacking' ? 1.35 : oppTac.mentality === 'defensive' ? 0.75 : 1) * (oppTac.press === 'high' ? 1.3 : 1);
-        const pOff = (kind === 'through' ? 0.13 : 0.09) * line * clamp(1 - (eff(target.e, 'att') - 78) / 50, 0.65, 1.3);
+        // a good forward bends his run along the line and a good passer releases the ball in time:
+        // mostly it is the poorly timed run of a lesser pairing that gets caught
+        const timing = 0.6 * eff(target.e, 'att') + 0.4 * eff(h, 'pas');
+        const pOff = (kind === 'through' ? 0.085 : 0.055) * line * clamp(1 - (timing - 78) / 30, 0.45, 1.5);
         if (rng() < pOff) {
           stats[side].offsides++;
           events.push({ type: 'offside', side, from: holder, to: target.i, kind, minute: Math.floor(minute) });
