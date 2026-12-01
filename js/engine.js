@@ -38,6 +38,8 @@
   const DT = 0.1;
   const HALF_T = 6000; // ticks per half (600 s of sim time: 10 minutes, 45 on the clock)
   const PLAY_ON_T = Math.round((1.5 * HALF_T) / 45); // ticks: at most 1.5 clock minutes past the added time
+  // (or past a corner / attacking free kick taken after it)
+  const LATE_MAX_T = 4 * PLAY_ON_T; // ticks past the added time: a guard, nothing more is waited for after it
   const PREP = { throwin: 15, goalkick: 20, corner: 25 }; // ticks of set-up before the restart is taken
   const CELEB_T = 30; // ticks of celebration after a goal
   const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
@@ -79,7 +81,7 @@
       stats: { home: Sim.newStats(), away: Sim.newStats() }, score: { home: 0, away: 0 },
       n: 0, phase: SETUP, half: 1, done: false,
       k1N: -1, h1N: -1, k2N: -1, kN: -1, // kick-off / half-time ticks; kN = this half's kick-off
-      added: false, limitN: -1, lastAttack: null, blowPending: false, halfSet: 0, halfGoals: 0,
+      added: false, limitN: -1, lateN: -1, lastAttack: null, blowPending: false, halfSet: 0, halfGoals: 0,
       rs: { type: '', side: 'home', taker: -1, partner: -1, x: 0, y: 0, sx: 0, sy: 0, top: false, n0: 0, setN: -1, target: -1, forced: false },
       fl: { type: Play.NONE, from: -1, to: -1, side: 'home', kind: 'short', fk: false },
       sh: { on: false, shooter: -1, side: 'home', kind: 'shot', x: 0, aimY: 50, xg: 0, assist: null, gk: -1, n0: 0,
@@ -137,6 +139,7 @@
       get done() { return M.done; },
       get t() { return M.n / 10; },
       get world() { return M.world; }, // read-only, for tests and debugging
+      get restart() { return M.phase === SETUP ? M.rs : null; }, // the dead ball being set up (read-only, tests)
       events: M.events,
       track: M.track,
       advance(untilT) {
@@ -226,14 +229,15 @@
   }
 
   // Time is up: blow now, or let the attack in progress in the opposition half finish.
-  // A penalty awarded is always taken first, and the whistle goes once the kick is over.
+  // A penalty awarded is always taken first, and the whistle goes once the kick is over. A corner or a
+  // free kick in the attacking half is taken too, and the attack from it plays out (takeRestart).
   function whistle(M) {
     if (M.done) return;
-    if (M.phase === SETUP) { if (M.rs.type !== 'penalty') blow(M); return; }
+    if (M.phase === SETUP) { if (M.rs.type !== 'penalty' && !(attackingRestart(M) && M.n < M.limitN + LATE_MAX_T)) blow(M); return; }
     if (M.phase === CELEB) { M.blowPending = true; return; }
     if (M.penLate) { if (!M.sh.on) blow(M); return; }
     const w = M.world; const b = w.ball;
-    if (M.n >= M.limitN + PLAY_ON_T) { blow(M); return; }
+    if (M.n >= Math.max(M.limitN, M.lateN) + PLAY_ON_T) { blow(M); return; }
     if (M.sh.on) return; // a shot on its way
     if (M.lastAttack == null) {
       const att = w.poss === 'home' ? b.x > W / 2 : b.x < W / 2;
@@ -247,11 +251,17 @@
     if (lost || back) blow(M);
   }
 
+  // The restart being set up is a corner, or a free kick in the opposition half.
+  function attackingRestart(M) {
+    const R = M.rs;
+    return R.type === 'corner' || (R.type === 'freekick' && M.fk.d >= 50);
+  }
+
   function blow(M) {
     if (M.half === 1) {
       emit(M, { type: 'half', minute: 45 });
       M.half = 2; M.h1N = M.n; M.kN = -1;
-      M.added = false; M.limitN = -1; M.lastAttack = null; M.blowPending = false; M.halfSet = 0; M.halfGoals = 0;
+      M.added = false; M.limitN = -1; M.lateN = -1; M.lastAttack = null; M.blowPending = false; M.halfSet = 0; M.halfGoals = 0;
       M.penLate = false;
       Squad.halfTime(M);
       startRestart(M, 'kickoff', 'away', W / 2, GOAL_Y, false);
@@ -476,6 +486,8 @@
     M.phase = PLAY;
     b.live = true;
     w.poss = R.side;
+    // taken after time was up: the attack from it plays out, then the whistle (whistle())
+    if (M.limitN >= 0 && M.n >= M.limitN && attackingRestart(M)) { M.lateN = M.n; M.lastAttack = R.side; }
     switch (R.type) {
       case 'kickoff': {
         if (M.kN < 0) {

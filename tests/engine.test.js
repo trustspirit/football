@@ -371,6 +371,49 @@ test('the whistle waits for the attack in progress, never for one in its own hal
   assert.ok(onTime > 0, 'no half ended on time');
 });
 
+// Time up with a corner or a free kick in the attacking half given: it is taken, the attack that
+// follows plays out (under the 1.5 clock-minute play-on cap, counted from the kick), then the whistle.
+// Each half is ticked through from the added-time board; a half whose whistle goes while such a
+// restart is being set up is a failure.
+const LATE = lazy(() => pool(1, 201, (c, s) => {
+  const HALF_S = c.Engine.HALF_T / 10;
+  const PLAY_ON_S = (1.5 * HALF_S) / 45;
+  const m = c.Engine.create(c.strong, c.weaker, s);
+  const out = { late: 0, skipped: [], long: [] };
+  let limit = -1; let lastLate = -1; let prev = null;
+  const pending = () => {
+    const r = m.restart;
+    if (!r) return null;
+    const att = r.side === 'home' ? r.x > c.W / 2 : r.x < c.W / 2;
+    return r.type === 'corner' || (r.type === 'freekick' && att) ? `${r.type} for ${r.side} at x ${r.x.toFixed(1)}` : null;
+  };
+  while (!m.done) {
+    const evs = m.advance(limit < 0 ? m.t + 5 : m.t + 0.1);
+    for (const e of evs) {
+      if (e.type === 'added') limit = e.t + (e.extra * HALF_S) / 45;
+      if ((e.type === 'corner' || e.type === 'freekick') && limit >= 0 && e.t >= limit) { out.late++; lastLate = e.t; }
+      if (e.type === 'half' || e.type === 'end') {
+        const left = prev || (e.type === 'end' ? pending() : null);
+        if (left) out.skipped.push(`seed ${s}: ${e.type} at ${e.t} with a ${left} not taken`);
+        if (lastLate >= 0 && e.t > lastLate + PLAY_ON_S + 0.25) out.long.push(`seed ${s}: ${e.type} at ${e.t}, ${(e.t - lastLate).toFixed(1)} s after a late restart`);
+        limit = -1; lastLate = -1;
+      }
+    }
+    prev = limit >= 0 ? pending() : null;
+  }
+  return out;
+}));
+
+test('time up: a corner or a free kick in the attacking half is taken before the whistle', async () => {
+  const rows = await LATE();
+  const skipped = rows.flatMap((r) => r.skipped);
+  const long = rows.flatMap((r) => r.long);
+  const late = rows.reduce((a, r) => a + r.late, 0);
+  assert.deepEqual(skipped, [], `${skipped.length} restarts left untaken in 400 halves`);
+  assert.deepEqual(long, []);
+  assert.ok(late >= 5, `only ${late} corners / free kicks taken after time was up in 400 halves`);
+});
+
 // ---------- fouls, cards, set pieces, offside, sending-offs, substitutions ----------
 const pidOf = (side, i) => (side === 'home' ? i : 11 + i);
 // event x / y (0..100 in that side's frame) -> pitch meters
