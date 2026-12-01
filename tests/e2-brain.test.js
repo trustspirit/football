@@ -111,6 +111,23 @@ test('he shoots when clear in the box, not from 40 m', () => {
   assert.equal(share(far, 9, (o) => o.action === 'shoot'), 0);
 });
 
+test('from 24 m a good shooter with a clear sight of goal lets fly now and then; a poor one, or one with men in the way, does not', () => {
+  // 9 on the ball 24 m out in the middle, a team-mate (10) tightly marked in the box, a defender
+  // stepping up to him from the side (5 m, not in the way): no easy pass, no free run on goal
+  const mid = (sho, blockers) => {
+    const w = scene([[9, 81, 34], [10, 92, 18], [15, 92.6, 18.4], [12, 86, 24], [13, 84, 30], ...blockers]);
+    setStat(w, 9, { sho });
+    giveBall(w, 9);
+    return share(w, 9, (o) => o.action === 'shoot');
+  };
+  const good = mid(92, []);
+  const poor = mid(55, []);
+  const blocked = mid(92, [[13, 90, 34], [14, 96, 34.5]]);
+  assert.ok(good > 0.02 && good < 0.5, `sho 92, clear: shoots in ${good} of looks`);
+  assert.equal(poor, 0, `sho 55: ${poor}`);
+  assert.equal(blocked, 0, `two men in the way: ${blocked}`);
+});
+
 test('a forward waits on the line, then runs in behind when the passer looks up', () => {
   const w = scene([[2, 30, 34], [6, 45, 34], [9, 66, 34], [13, 72, 28], [14, 72, 40]]);
   setStat(w, 9, { att: 92 });

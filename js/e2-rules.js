@@ -32,6 +32,9 @@
   const GOAL_K = 0.9; // on target, the chance it goes in: GOAL_K x xG, plus shooter against keeper...
   const PEN_GOAL = 0.8; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
   const GK_W = 80; // ...(sho - keeper) / GK_W, plus placement and pace
+  // from distance the shooter's edge over the keeper counts for less: in full up to LONG_D0 m, down
+  // to LONG_MIN of it at LONG_D1 m (not for free kicks: a specialist's dead ball is his own art)
+  const LONG_D0 = 16.5; const LONG_D1 = 30; const LONG_MIN = 0.25;
   const FOUL_K = 0.135; // base chance a tackle is a foul
   const TACKLE = { won: false, foul: false }; // reused by tackle(): read it immediately
 
@@ -207,7 +210,8 @@
     if (rng() >= pOn) { out.woodwork = rng() < 0.07; return out; }
     if (rng() < 0.03) { out.woodwork = true; return out; } // post or bar: not on target
     out.onTarget = true;
-    const pGoal = clamp(q * GOAL_K + (sho - gk) / GK_W + (placement - 0.5) * 0.12 + (speed - 24) / 400, 0.03, 0.9);
+    const edge = shot.kind === 'freekick' ? 1 : clamp((LONG_D1 - dist) / (LONG_D1 - LONG_D0), LONG_MIN, 1);
+    const pGoal = clamp(q * GOAL_K + ((sho - gk) / GK_W) * edge + (placement - 0.5) * 0.12 + (speed - 24) / 400, 0.03, 0.9);
     if (rng() < pGoal) { out.goal = true; return out; }
     const pCatch = clamp(0.6 - 0.4 * placement - (speed - 20) / 60 + (gk - 70) / 200, 0.1, 0.85);
     if (rng() < pCatch) out.caught = true; else out.save = true;

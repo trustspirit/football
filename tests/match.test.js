@@ -424,9 +424,9 @@ test('leaving or replaying mid-match stops the old engine', async () => {
 });
 
 test('engine 2: a sent-off player walks off and disappears, a substitute takes over his token', async () => {
-  // seed 3035 / teams 5: a red card in the first half and substitutions in the second
-  // (3006 until the Task 11 calibration, then 3028 and 3033 until its fix rounds changed the matches)
-  const game = createGame(3035, E2_OPT);
+  // seed 3043 / teams 5: a red card in the first half and substitutions in the second
+  // (3006 until the Task 11 calibration, then 3028, 3033 and 3035 until later rounds changed the matches)
+  const game = createGame(3043, E2_OPT);
   game.setSpeed(4);
   game.Match.start(homeOf(5), awayOf(5));
   const d = game.Match.debug();

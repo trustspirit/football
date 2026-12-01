@@ -27,8 +27,8 @@
   const dirOf = (side) => (side === 'home' ? 1 : -1);
   const firstOf = (side) => (side === 'home' ? 0 : 11);
 
-  // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; see the task report) ----
-  const SHOOT_XG = 0.09; // shoot above this xG (lower for good finishers and attacking sides)
+  // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; SHOOT_XG and MID_* in the final fix round) ----
+  const SHOOT_XG = 0.14; // shoot above this xG (lower for good finishers and attacking sides)
   const SHOOT_MAX = 35; // m: never shoot from further out
   const DIRECTNESS = 1.5; // forward/through passes worth more, square/back passes less
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
@@ -65,6 +65,11 @@
   const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
   const CARRY_MAX = 25; // ...and from here he looks for anything but another carry
   const SHOOT_ALT_MAX = 22; // m: shooting only because no pass beats it is for inside this
+  // a strike from distance (MID_MIN..MID_MAX m, at most one man in the way): an option weighed with
+  // the passes, worth MID_V x xG / 0.04, scaled by shooting from MID_SHO0 (none) to +MID_SHO_W (full)
+  const MID_MIN = 16; const MID_MAX = 30;
+  const MID_V = 0.6; const MID_SHO0 = 75; const MID_SHO_W = 12;
+  const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
   const DRIB = [[1, 0], [0.8, 0.6], [0.8, -0.6], [0.25, 1], [0.25, -1], [-0.5, 0.85], [-0.5, -0.85]];
@@ -333,6 +338,9 @@
     // ---- shot ----
     const gx = goalX(side);
     const gdist = hypot(gx - bx, GOAL_Y - by);
+    const sho = eff(e, 'sho');
+    const shootK = (1 + (ment.shoot - 1) * MENT_K) * gsOf(world, side).shoot;
+    let mScore = 0; // a strike from distance, weighed with the passes below
     if (gdist <= SHOOT_MAX) {
       let blockers = 0;
       for (let i = 0; i < nOpp; i++) {
@@ -340,17 +348,11 @@
         if (inShotCone(bx, by, gx, OX[i], OY[i])) blockers++;
       }
       const xg = Rules.xg(bx, by, blockers);
-      const sho = eff(e, 'sho');
-      const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3)) / ((1 + (ment.shoot - 1) * MENT_K) * gsOf(world, side).shoot);
-      if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) {
-        const placement = clamp(0.35 + (sho - 70) / 100 + rng() * 0.4, 0, 1);
-        // into the side away from the keeper
-        let gkY = GOAL_Y;
-        for (let i = 0; i < nOpp; i++) if (world.entry[OP[i]].slot.role === 'GK') gkY = OY[i];
-        const sideY = gkY > by ? -1 : gkY < by ? 1 : rng() < 0.5 ? -1 : 1;
-        out = setOut(out, 'shoot', -1, gx, GOAL_Y + sideY * 3.2 * placement, 22 + (sho - 60) / 5, 0);
-        out.placement = placement;
-        return out;
+      const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3)) / shootK;
+      if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) return shoot(world, out, bx, by, gx, sho);
+      // (in front of goal: no more than 45 degrees off the line through the middle of it)
+      if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= 1 && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= Math.abs(gx - bx)) {
+        mScore = MID_V * (xg / 0.04) * clamp((sho - MID_SHO0) / MID_SHO_W, 0, 1.5) * shootK;
       }
     }
 
@@ -405,10 +407,16 @@
     const T = clamp(T0 - (eff(e, 'pas') - 60) / T1, 0.3, 2.2);
     let top = hScore > dScore ? hScore : dScore;
     if (bestScore > top) top = bestScore;
+    if (mScore > top) top = mScore;
     let sum = Math.exp((SOFT * (hScore - top)) / T);
     if (dScore > 0) sum += Math.exp((SOFT * (dScore - top)) / T);
+    if (mScore > 0) sum += Math.exp((SOFT * (mScore - top)) / T);
     for (let i = 0; i < m; i++) sum += Math.exp((SOFT * (CK[PICK[i]] - top)) / T);
     let r = rng() * sum;
+    if (mScore > 0) {
+      r -= Math.exp((SOFT * (mScore - top)) / T);
+      if (r <= 0) return shoot(world, out, bx, by, gx, sho);
+    }
     for (let i = 0; i < m; i++) {
       const c = PICK[i];
       r -= Math.exp((SOFT * (CK[c] - top)) / T);
@@ -429,6 +437,18 @@
       }
     }
     return setOut(out, 'hold', -1, world.px[p], world.py[p], 0, 0);
+  }
+
+  // A shot from (bx, by): into the side away from the keeper, placed and struck by his shooting.
+  function shoot(world, out, bx, by, gx, sho) {
+    const rng = world.rng;
+    const placement = clamp(0.35 + (sho - 70) / 100 + rng() * 0.4, 0, 1);
+    let gkY = GOAL_Y;
+    for (let i = 0; i < nOpp; i++) if (world.entry[OP[i]].slot.role === 'GK') gkY = OY[i];
+    const sideY = gkY > by ? -1 : gkY < by ? 1 : rng() < 0.5 ? -1 : 1;
+    out = setOut(out, 'shoot', -1, gx, GOAL_Y + sideY * 3.2 * placement, 22 + (sho - 60) / 5, 0);
+    out.placement = placement;
+    return out;
   }
 
   // Is (ox, oy) in the triangle from the ball to the posts (with half a meter either side)?

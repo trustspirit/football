@@ -77,9 +77,9 @@
 
   // The return pass of a one-two: `from` (B) plays it back to `to` (A) within 3 s of A's pass to him
   // (lp: the last completed pass, ax = where A stood playing it, ot = it was itself a return, so a
-  // ping-pong chain is not flagged again). A is now ahead of B, at least 3 m further on, and beyond a defender
+  // ping-pong chain is not flagged again). A is now ahead of B, at least 5 m further on, and beyond a defender
   // who was ahead of him then and is within 9 m of him across the pitch.
-  const ONETWO_GAIN = 3; // m A has progressed
+  const ONETWO_GAIN = 5; // m A has progressed (less, and it was a ball laid back and returned, not a wall pass)
   const ONETWO_LAT = 9; // m across, defender to A
   function oneTwo(world, lp, from, to, n) {
     if (lp.ot || lp.from !== to || lp.to !== from || n - lp.n > ONETWO_N || sideOf(from) !== lp.side) return false;

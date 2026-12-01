@@ -107,19 +107,27 @@ function screen(r, home, away, acc) {
     if (!SHOTS.has(e.type)) continue;
     const sp = pidOf(e.side, e.from);
     let f = Math.round(e.t * 10);
-    const fe = f; const f1 = f - 30; // (a shot is in the air for under 3 s)
+    const fe = f; const f1 = f - 60; // (a shot is in the air for under 3 s; a free kick wide may roll on for longer)
     while (f > f1 && f > 0 && Math.hypot(ballX(tr, f) - posX(tr, f, sp), ballY(tr, f) - posY(tr, f, sp)) > 1.6) f--;
+    // (a free kick: he may stand a little further off the ball before he strikes it)
+    if (f <= f1 || f <= 0) { f = fe; while (f > f1 && f > 0 && Math.hypot(ballX(tr, f) - posX(tr, f, sp), ballY(tr, f) - posY(tr, f, sp)) > 2.5) f--; }
     const gx = e.side === 'home' ? W : 0;
     // a pass or loose ball that drifted in (the engine credits its last toucher, xG 0.05): the goal
     // counts, but nobody chose to shoot from there
     if (e.drift) { acc.drift = (acc.drift || 0) + 1; continue; }
     // where it was struck (a penalty: from the spot)
     const at = f > f1 ? f : fe;
-    const d = e.kind === 'penalty' ? 11 : Math.hypot(gx - posX(tr, at, sp), H / 2 - posY(tr, at, sp));
+    const sx = posX(tr, at, sp); const sy = posY(tr, at, sp);
+    const d = e.kind === 'penalty' ? 11 : Math.hypot(gx - sx, H / 2 - sy);
     acc.shotN++;
     if (d > 40) acc.shot40++;
+    if (d > 35) acc.shot35++;
     if (d > 30) acc.shot30++;
     acc.shotDist += d;
+    // outside the penalty area (16.5 m out, 20.16 m either side of the middle of the goal)
+    const out = e.kind !== 'penalty' && (Math.abs(gx - sx) > 16.5 || Math.abs(sy - H / 2) > 20.16);
+    if (out) { acc.shotOut++; if (e.kind === 'freekick') acc.shotOutFk++; if (e.type === 'goal') acc.goalOut++; }
+    acc['dist' + Math.min(6, Math.floor(d / 6))]++;
   }
 }
 
@@ -188,7 +196,8 @@ if (!isMainThread) {
   const { mode, from, to, name, which } = workerData;
   if (mode === 'match') {
     const home = lineup('4-3-3', STRONG); const away = lineup('4-4-2', WEAKER);
-    const acc = { passN: 0, risky: 0, ignored: 0, carry30: 0, carry20: 0, carries: 0, shotN: 0, shot40: 0, shot30: 0, shotDist: 0, ms: 0, ticks: 0, live: 0 };
+    const acc = { passN: 0, risky: 0, ignored: 0, carry30: 0, carry20: 0, carries: 0, shotN: 0, shot40: 0, shot35: 0, shot30: 0, shotDist: 0, shotOut: 0, shotOutFk: 0, goalOut: 0,
+      dist0: 0, dist1: 0, dist2: 0, dist3: 0, dist4: 0, dist5: 0, dist6: 0, ms: 0, ticks: 0, live: 0 };
     for (let s = from; s < to; s++) {
       const t0 = process.hrtime.bigint();
       const m = Engine.create(home, away, s);
@@ -232,7 +241,7 @@ const merge = (parts) => {
   for (const m of parts) for (const [k, v] of Object.entries(m)) t[k] = (t[k] || 0) + v;
   return t;
 };
-const fmt = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : String(v));
+const fmt = (v, d = 2) => (typeof v === 'string' ? v : Number.isFinite(v) ? v.toFixed(d) : String(v));
 
 async function matches(N) {
   const a = merge(await spread(N, { mode: 'match' }));
@@ -251,6 +260,8 @@ async function matches(N) {
     ['penalty conversion %', (100 * (a.penGoals || 0)) / (a.penShots || 1), 70, 85],
     ['solo carries > 30 m', a.carry30 / N, 0, 1],
     ['shots from > 40 m %', (100 * a.shot40) / a.shotN, 0, 0],
+    ['shots from > 35 m %', (100 * a.shot35) / a.shotN, 0, 0],
+    ['shots from outside the box %', (100 * a.shotOut) / a.shotN, 18, 30],
     ['risky completed passes % (safety < 0.3)', (100 * a.risky) / a.passN, 0, 8],
     ['more open mate ignored %', (100 * a.ignored) / a.passN, 0, 8],
   ];
@@ -262,7 +273,9 @@ async function matches(N) {
   console.log('\ninfo:');
   const info = {
     'on target': pm('onTarget'), xG: pm('xg'), 'goals / xG': a.goals / a.xg, 'shot dist avg m': a.shotDist / a.shotN,
-    'shots > 30 m %': (100 * a.shot30) / a.shotN, 'carries > 20 m': a.carry20 / N, interceptions: pm('intercepts'),
+    'shots > 30 m %': (100 * a.shot30) / a.shotN,
+    'outside-box shots (open play) a match': (a.shotOut - a.shotOutFk) / N, 'outside-box goals a match': a.goalOut / N,
+    'shot dist % 0-6/6-12/12-18/18-24/24-30/30-36/36+ m': [0, 1, 2, 3, 4, 5, 6].map((k) => ((100 * a['dist' + k]) / a.shotN).toFixed(1)).join(' / '), 'carries > 20 m': a.carry20 / N, interceptions: pm('intercepts'),
     'throw-ins': pm('throwins'), 'free kicks': pm('freekicks'), 'fk shots (direct)': pm('fkShots'), 'fk goals': pm('fkGoals'),
     'dribbles (take-ons)': pm('dribbles'), 'dribbles won %': (100 * a.dribblesWon) / a.dribbles, woodwork: pm('woodwork'),
     'one-twos': pm('oneTwos'), 'one-twos won %': (100 * a.oneTwosWon) / a.oneTwos, switches: pm('switches'),

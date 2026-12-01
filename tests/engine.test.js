@@ -568,7 +568,7 @@ test('offside is judged at the moment of the pass', () => {
 });
 
 test('ten men keep playing', () => {
-  const r = Engine.simulate(strong, weaker, 24, null, { forceRed: { pid: 3, t: 300 } }); // (seed 21 now has an away red as well)
+  const r = Engine.simulate(strong, weaker, 25, null, { forceRed: { pid: 3, t: 300 } }); // (seed 21 had an away red as well, 24 a second home red after the final fix round)
   const tr = r.track;
   const red = r.events.find((e) => e.type === 'foul' && e.card === 'red');
   assert.ok(red && red.side === 'home' && red.by === 3, 'the red card');
@@ -1345,6 +1345,39 @@ const STREAM = lazy(() => pool(1, 41, (c, s) => {
 test('the event stream is consistent: the clock never runs back, the ball is played by whoever has it, stats match events', async () => {
   const rows = await STREAM();
   assert.deepEqual(rows.flat(), []);
+});
+
+// Where shots are struck from (the ball on the track, the last frame the shooter had it at his feet
+// before the event): about a fifth or more from outside the box, none from beyond 35 m.
+const SHOT_SPOTS = lazy(() => pool(1, 61, (c, s) => {
+  const r = c.Engine.simulate(c.strong, c.weaker, s);
+  const tr = r.track;
+  const o = { n: 0, out: 0, far: 0 };
+  for (const e of r.events) {
+    if (!['goal', 'save', 'miss'].includes(e.type) || e.drift) continue;
+    o.n++;
+    if (e.kind === 'penalty') continue;
+    const sp = e.side === 'home' ? e.from : 11 + e.from;
+    let f = Math.round(e.t * 10);
+    const f1 = f - 60; // (6 s: a free kick wide may roll on for a while before it is out)
+    const bx = (g) => tr.ball[g * 3] / 10; const by = (g) => tr.ball[g * 3 + 1] / 10;
+    const near = (g, m) => Math.hypot(bx(g) - tr.pos[g * 44 + 2 * sp] / 10, by(g) - tr.pos[g * 44 + 2 * sp + 1] / 10) <= m;
+    const fe = f;
+    while (f > f1 && f > 0 && !near(f, 1.6)) f--;
+    if (f <= f1 || f <= 0) { f = fe; while (f > f1 && f > 0 && !near(f, 2.5)) f--; } // (a free kick: he may stand further off)
+    const gx = e.side === 'home' ? c.W : 0;
+    const x = tr.pos[f * 44 + 2 * sp] / 10; const y = tr.pos[f * 44 + 2 * sp + 1] / 10;
+    if (Math.abs(gx - x) > 16.5 || Math.abs(y - c.H / 2) > 20.16) o.out++;
+    if (Math.hypot(gx - x, c.H / 2 - y) > 35.5) o.far++;
+  }
+  return o;
+}));
+
+test('shots: at least 15 % from outside the box, none from beyond 35 m', async () => {
+  const t = total(await SHOT_SPOTS());
+  assert.ok(t.n > 1000, `${t.n} shots`);
+  assert.ok(t.out / t.n >= 0.15, `${t.out} of ${t.n} shots from outside the box (${((100 * t.out) / t.n).toFixed(1)} %)`);
+  assert.equal(t.far, 0, `${t.far} shots from beyond 35 m`);
 });
 
 const SWEEP = lazy(() => pool(0, 48, (c, i) => {

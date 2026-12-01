@@ -306,7 +306,8 @@
         if (rng() < 0.4) { S.woodwork = true; y = post; } else y = post + (y < GOAL_Y ? -1 : 1) * (0.6 + rng() * 0.6);
       }
       const oi = opp === 'home' ? 0 : 1;
-      if (S.goal && S.reach && M.owed[oi] > 0) { S.goal = false; S.save = true; S.caught = rng() < 0.45; M.owed[oi]--; }
+      // (not from a penalty: the spot kick is its own draw, PEN_GOAL)
+      if (S.goal && S.reach && kind !== 'penalty' && M.owed[oi] > 0) { S.goal = false; S.save = true; S.caught = rng() < 0.45; M.owed[oi]--; }
     }
     // struck at a point 1.5 m beyond the line on its way through (gx, y), so an angled shot crosses
     // the line where the outcome needs it; tl: time until it gets to the line
