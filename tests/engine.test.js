@@ -1706,3 +1706,9 @@ test('shots are blocked by the men in the way, misses are often narrow, the wood
   assert.ok(wood / n <= 1.5, `woodwork ${(wood / n).toFixed(2)} a match`);
   assert.ok(narrow / n >= 1, `near misses ${(narrow / n).toFixed(2)} a match`);
 });
+
+test('good dribblers go at their man in the final third and out wide', () => {
+  let attempts = 0;
+  for (const s of SEEDS) attempts += play(s).stats.home.dribbles + play(s).stats.away.dribbles;
+  assert.ok(attempts / SEEDS.length >= 18, `take-ons ${(attempts / SEEDS.length).toFixed(1)} a match`);
+});

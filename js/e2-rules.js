@@ -151,10 +151,12 @@
   }
   // The duel of a take-on: TACKLE.won = the defender won it, TACKLE.foul = he fouled.
   function duel(world, defPid, attPid) {
-    return resolve(world, defPid, attPid, 1 - beatP(world, attPid, defPid));
+    return resolve(world, defPid, attPid, 1 - beatP(world, attPid, defPid), DUEL_FOUL);
   }
 
-  function resolve(world, defPid, attPid, pWin) {
+  // (in a take-on the defender stands his ground more than he lunges: DUEL_FOUL of the fouls)
+  const DUEL_FOUL = 0.65;
+  function resolve(world, defPid, attPid, pWin, foulK = 1) {
     const def = eff(world.entry[defPid], 'def');
     // approach angle: from behind (dot < 0 against the attacker's facing) is most dangerous
     const rx = world.px[defPid] - world.px[attPid];
@@ -163,7 +165,7 @@
     const dot = (rx * world.fx[attPid] + ry * world.fy[attPid]) / rl; // 1 in front .. -1 behind
     const angle = dot < -0.3 ? 2 : dot < 0.5 ? 1.2 : 0.65;
     const press = Sim.PRESS[pressOf(world, sideOf(defPid))].foul;
-    const pFoul = clamp(FOUL_K * angle * press * (0.7 + 0.3 * strictOf(world)) * (1.25 - def / 200), 0, 0.5);
+    const pFoul = clamp(FOUL_K * foulK * angle * press * (0.7 + 0.3 * strictOf(world)) * (1.25 - def / 200), 0, 0.5);
     const foul = world.rng() < pFoul;
     const won = !foul && world.rng() < pWin;
     TACKLE.won = won; TACKLE.foul = foul;

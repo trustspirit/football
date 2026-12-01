@@ -45,6 +45,10 @@
   const NOMINAL = 7;
   const TAKE_ON = 0.4; // taking a man on scores this share of a free run: the last resort
   const TAKE_POW = 0.3; // ...times his chance of beating the man to this power (a poor dribbler still tries now and then)
+  // in the 1v1 zone (final third, or wide past halfway: ZONE_WIDE m off centre) a man with dribbling
+  // over TAKE_DRI0 (full at + TAKE_DRI_W) tries it TRY_ZONE more often and rates it 1 + TAKE_ZONE x higher
+  const ZONE_WIDE = 18; const TAKE_DRI0 = 30; const TAKE_DRI_W = 45; const TRY_ZONE = 0.3; const TAKE_ZONE = 2.0;
+  const BEAT_ON = 8; const BEAT_SHOOT = 1.2; const DRIVE_GOAL = 0.3; // past his man: carries on BEAT_ON m more, shoots sooner
   const TRY0 = 0.45; const TRY_K = 200; // with a man close, he thinks of taking him on in TRY0 + (dri - 75) / TRY_K of looks
   const HOLD_FREE = 4; const HOLD_FADE = 4; // s on the ball before holding it loses its appeal, gone after another HOLD_FADE
   const GK_COME = 0.025; // s of extra reach per point of keeper physical over 75 when coming for a high ball
@@ -378,6 +382,8 @@
 
     // ---- pitch control and value ----
     const counter = counterOn(world, side);
+    let beaten = false; // he has taken a man on and beaten him on this carry
+    for (let q = 0; q < 22 && !beaten; q++) if (br.beat[q]) beaten = true;
     const caution = cautionAt(side, bx) - (counter ? CTR_CAUTION : 0);
     const judge = JUDGE * clamp((95 - eff(e, 'pas')) / 40, 0, 1.2);
     let bestScore = -1;
@@ -418,7 +424,8 @@
     const gx = goalX(side);
     const gdist = hypot(gx - bx, GOAL_Y - by);
     const sho = eff(e, 'sho');
-    const shootK = (1 + (ment.shoot - 1) * MENT_K) * gsOf(world, side).shoot * (counter ? CTR_SHOOT : 1); // (a counter is there to be finished)
+    // (a counter is there to be finished, and so is a man beaten in the final third)
+    const shootK = (1 + (ment.shoot - 1) * MENT_K) * gsOf(world, side).shoot * (counter ? CTR_SHOOT : 1) * (beaten && depth > (2 * W) / 3 ? BEAT_SHOOT : 1);
     if (gdist <= SHOOT_MAX) {
       let blockers = 0;
       for (let i = 0; i < nOpp; i++) {
@@ -448,8 +455,12 @@
     }
     // a long solo carry gets less and less tempting (none past CARRY_MAX): look for the pass
     const carried = hypot(world.px[p] - br.carryX, world.py[p] - br.carryY);
-    const tired = clamp(1 - (carried - CARRY_FREE) / (CARRY_MAX - CARRY_FREE), 0, 1);
-    const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp(TRY0 + (dri - 75) / TRY_K, 0.25, 0.8));
+    // (past his man, he keeps going for longer: BEAT_ON m)
+    const tired = clamp(1 - (carried - CARRY_FREE - (beaten ? BEAT_ON : 0)) / (CARRY_MAX - CARRY_FREE), 0, 1);
+    // (in the final third, or wide in the other half, a good dribbler goes at his man: 1v1 zone)
+    const oneVone = depth > W * 0.55 && (depth > (2 * W) / 3 || Math.abs(by - GOAL_Y) > ZONE_WIDE);
+    const flair = oneVone ? clamp((dri - TAKE_DRI0) / TAKE_DRI_W, 0, 1.4) : 0;
+    const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp(TRY0 + (dri - 75) / TRY_K + TRY_ZONE * flair, 0.25, 0.9));
     let bestRoom = -Infinity;
     if (tryIt) {
       for (let k = 0; k < DRIB.length; k++) {
@@ -464,7 +475,9 @@
           if (a < room) room = a;
           if (mid < room) room = mid;
         }
-        const sc = room * 1.3 + (x - bx) * dir * 0.55 + rng() * 1.2;
+        // (in the 1v1 zone, going past his man, he drives at goal, not just up the pitch)
+        const sc = room * 1.3 + (x - bx) * dir * 0.55 + rng() * 1.2
+          + (oneVone && closeOpp >= 0 ? DRIVE_GOAL * (hypot(goalX(side) - bx, GOAL_Y - by) - hypot(goalX(side) - x, GOAL_Y - y)) : 0);
         if (sc > bestRoom) { bestRoom = sc; dX = x; dY = y; dScore = room; }
       }
     }
@@ -475,7 +488,7 @@
         // taking a man on: his chance of getting past, weighed less heavily than a pass's safety (a
         // poor dribbler still tries now and then), and a last resort
         takeOn = OP[closeOpp];
-        dScore *= Math.pow(Rules.beatP(world, p, takeOn), TAKE_POW) * TAKE_ON;
+        dScore *= Math.pow(Rules.beatP(world, p, takeOn), TAKE_POW) * TAKE_ON * (1 + TAKE_ZONE * flair);
       } else dScore *= Math.pow(clamp(room / 8, 0.25, 1), caution) * (counter && (dX - bx) * dir > 3 ? CTR_DRIVE : 1); // (driving into space on the counter)
     }
     // hold: shield it and wait
