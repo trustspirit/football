@@ -24,8 +24,8 @@
   const BOX_Y1 = 54.16;
   const WALL_D = 9.15; // m from the ball
   const WALL_GAP = 0.65; // m between the men in the wall
-  const PREP_QUICK = 25; // ticks of set-up: a free kick taken quickly
-  const PREP_SET = 75; // ...one worked, crossed or struck at goal
+  const PREP_QUICK = 10; // ticks of set-up: a free kick taken quickly
+  const PREP_SET = 30; // ...one worked, crossed or struck at goal
   const PREP_PEN = 40; // ...a penalty
   const WAIT = 100; // ticks: the wall / box roles are given this long to get in place
   const PEN_WAIT = 150; // ticks: everyone out of the box for the penalty, at most
@@ -78,7 +78,8 @@
     } else if (set) F.plan = rng() < 0.78 ? 'cross' : 'short';
     else F.plan = 'short';
     F.prep = set ? PREP_SET : PREP_QUICK;
-    R.sx = clamp(x - dir * (set ? 1.2 : 0.6), 0.5, W - 0.5); R.sy = y;
+    // (close behind it: with the quick set-up back, he may arrive on the run, 0.8 m off his spot)
+    R.sx = clamp(x - dir * (set ? 0.8 : 0.5), 0.5, W - 0.5); R.sy = y;
     if (F.range) wall(M, side, F.plan === 'routine' ? 3 : 4);
     if (F.plan === 'routine') layOff(M, side);
     if (F.plan === 'cross') boxRoles(M, side, CROSS_D, CROSS_W);

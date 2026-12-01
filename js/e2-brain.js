@@ -27,9 +27,9 @@
   const firstOf = (side) => (side === 'home' ? 0 : 11);
 
   // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; see the task report) ----
-  const SHOOT_XG = 0.04; // shoot above this xG (lower for good finishers and attacking sides)
+  const SHOOT_XG = 0.09; // shoot above this xG (lower for good finishers and attacking sides)
   const SHOOT_MAX = 35; // m: never shoot from further out
-  const DIRECTNESS = 2.2; // forward/through passes worth more, square/back passes less
+  const DIRECTNESS = 1.5; // forward/through passes worth more, square/back passes less
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
   const SOFT = 8; // softmax sharpness on scores (divided by the vision temperature T)
   const T0 = 1.6; const T1 = 30; // vision temperature T = T0 - (pas - 60) / T1 (0.3..2.2): good passers pick the best
@@ -43,10 +43,12 @@
   // time to spare, a slow one is caught by a ball into space
   const NOMINAL = 7;
   const TAKE_ON = 0.4; // taking a man on scores this share of a free run: the last resort
-  const FREE_LOOK = 2; // with nobody near, he takes up to this many times as long to look up
+  const TAKE_POW = 0.3; // ...times his chance of beating the man to this power (a poor dribbler still tries now and then)
+  const TRY0 = 0.45; const TRY_K = 200; // with a man close, he thinks of taking him on in TRY0 + (dri - 75) / TRY_K of looks
   const HOLD_FREE = 4; const HOLD_FADE = 4; // s on the ball before holding it loses its appeal, gone after another HOLD_FADE
   const GK_COME = 0.025; // s of extra reach per point of keeper physical over 75 when coming for a high ball
-  const PRESS_DIST = { high: 3.4, mid: 5.2, low: 7 }; // stand-off of the man pressing
+  const PRESS_DIST = { high: 2.8, mid: 5.2, low: 7 }; // stand-off of the man pressing
+  const COVER = { high: 2, mid: 7, low: 7 }; // m: the second man stands this much behind the first (a high press: close behind)
   const PRESS_SPEED = { high: 0.85, mid: 0.76, low: 0.64 }; // share of top speed closing down
   // Shape moves the block by mentality and (out of possession) by the press; here the press and the
   // pass choice do much of that, so the block moves only part of the way (SHIFT_K, MSHIFT_K of it),
@@ -72,6 +74,7 @@
   const LAG = 0.8;
   const MISREAD = 0.4;
   const MISREAD_M = 3;
+  const JUDGE = 0.4; // safety misjudged by up to this much (pas 55; none at 95)
 
   // ---- scratch (shared by every call; nothing here survives a call) ----
   const OX = new Float64Array(11); const OY = new Float64Array(11); const OS = new Float64Array(11);
@@ -111,6 +114,7 @@
       runFor: new Int16Array(22), // the passer the run is for
       runAt: new Float64Array(22), // when that passer was due to play it
       reset: new Uint8Array(22), // 1 = a run came to nothing: get back and settle before the next
+      beat: new Uint8Array(22), // 1 = beaten by the current owner on this carry (e2-play)
       carryX: 0, carryY: 0, gotT: 0, // where and when the current owner got the ball
       owner: -2, // ball owner last seen by the brain
     };
@@ -128,17 +132,7 @@
   // On a new owner: he looks before he decides (0.3..0.6 s, quicker for better players).
   const lookBase = (e) => clamp(0.6 - (eff(e, 'att') + eff(e, 'pas') - 140) / 400, 0.3, 0.6);
   function onInterval(world, p) {
-    const e = world.entry[p];
-    const base = lookBase(e);
-    // with nobody near him he takes his time (up to FREE_LOOK times as long); pressed, he cannot
-    const lo = p < 11 ? 11 : 0;
-    let near = 99;
-    for (let q = lo; q < lo + 11; q++) {
-      if (!world.on[q]) continue;
-      const d = Math.hypot(world.px[q] - world.px[p], world.py[q] - world.py[p]);
-      if (d < near) near = d;
-    }
-    return base * (1 + (FREE_LOOK - 1) * clamp((near - 3) / 7, 0, 1));
+    return lookBase(world.entry[p]);
   }
   function sync(world) {
     const br = world.brain || init(world);
@@ -148,6 +142,7 @@
       if (o >= 0) {
         br.nextOn[o] = world.t + onInterval(world, o);
         br.carryX = world.px[o]; br.carryY = world.py[o]; br.gotT = world.t;
+        br.beat.fill(0);
       }
     }
   }
@@ -299,6 +294,7 @@
 
     // ---- pitch control and value ----
     const caution = cautionAt(side, bx);
+    const judge = JUDGE * clamp((95 - eff(e, 'pas')) / 40, 0, 1.2);
     let bestScore = -1;
     let bestChance = 0; // best pass, as the chance of a goal it sets up
     const ment = Sim.MENTALITY[tacOf(world, side).mentality] || Sim.MENTALITY.balanced;
@@ -320,6 +316,8 @@
         s *= Shape.first(tRecv, tBall + 0.3);
       }
       CS[c] = s; CA[c] = air;
+      // how safe he judges it: a poor passer misreads the lane (up to +-JUDGE at pas 55)
+      s = clamp(s + (rng() - 0.5) * 2 * judge, 0.01, 1);
       const v = valueAt(world, side, bx, by, x, y, CAH[c]);
       const sc = v * Math.pow(s, caution);
       CK[c] = sc;
@@ -355,24 +353,27 @@
       }
     }
 
-    // ---- dribble: the most open of seven ways on; a man within 2.5 m is taken on or not ----
+    // ---- dribble: the most open of seven ways on; a man within 2.5 m in front is taken on or not
+    // (one he has already beaten, or who is behind him, is no longer in the way) ----
     let dScore = -1; let dX = 0; let dY = 0; let takeOn = -1;
     const dri = eff(e, 'dri');
     let closeOpp = -1;
     let closeD = 2.5;
     for (let i = 0; i < nOpp; i++) {
+      if (br.beat[OP[i]] || (OX[i] - bx) * dir < -0.5) continue;
       const d = Math.hypot(OX[i] - bx, OY[i] - by);
       if (d < closeD) { closeD = d; closeOpp = i; }
     }
     // a long solo carry gets less and less tempting (none past CARRY_MAX): look for the pass
     const carried = Math.hypot(world.px[p] - br.carryX, world.py[p] - br.carryY);
     const tired = clamp(1 - (carried - CARRY_FREE) / (CARRY_MAX - CARRY_FREE), 0, 1);
-    const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp((dri - 45) / 50, 0.1, 0.85));
+    const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp(TRY0 + (dri - 75) / TRY_K, 0.25, 0.8));
+    let bestRoom = -Infinity;
     if (tryIt) {
-      let bestRoom = -Infinity;
       for (let k = 0; k < DRIB.length; k++) {
         const x = clamp(bx + dir * DRIB[k][0] * DRIB_LEN, 3, W - 3);
         const y = clamp(by + DRIB[k][1] * DRIB_LEN, 3, H - 3);
+        if (Math.hypot(x - bx, y - by) < 2) continue; // (into the corner flag: nowhere to go)
         let room = 12;
         for (let i = 0; i < nOpp; i++) {
           if (Math.hypot(OX[i] - bx, OY[i] - by) > 16) continue;
@@ -384,9 +385,16 @@
         const sc = room * 1.3 + (x - bx) * dir * 0.55 + rng() * 1.2;
         if (sc > bestRoom) { bestRoom = sc; dX = x; dY = y; dScore = room; }
       }
-      const keep = closeOpp >= 0 ? clamp(0.45 + (dri - eff(world.entry[OP[closeOpp]], 'def')) / 100, 0.2, 0.75) : clamp(dScore / 8, 0.25, 1);
-      dScore = valueAt(world, side, bx, by, dX, dY, 2) * 0.85 * tired * Math.pow(keep, caution);
-      if (closeOpp >= 0) { takeOn = OP[closeOpp]; dScore *= TAKE_ON; } // taking a man on is the last resort
+    }
+    if (bestRoom > -Infinity) {
+      const room = dScore;
+      dScore = valueAt(world, side, bx, by, dX, dY, 2) * 0.85 * tired;
+      if (closeOpp >= 0) {
+        // taking a man on: his chance of getting past, weighed less heavily than a pass's safety (a
+        // poor dribbler still tries now and then), and a last resort
+        takeOn = OP[closeOpp];
+        dScore *= Math.pow(Rules.beatP(world, p, takeOn), TAKE_POW) * TAKE_ON;
+      } else dScore *= Math.pow(clamp(room / 8, 0.25, 1), caution);
     }
     // hold: shield it and wait
     // (not for ever: after HOLD_FREE s on the ball he has to do something with it)
@@ -416,7 +424,6 @@
       if (r <= 0) {
         out = setOut(out, 'dribble', -1, dX, dY, World.topSpeed(world, p), 0);
         out.takeOn = takeOn;
-        br.nextOn[p] = world.t + lookBase(e); // (on the run he looks up as often as ever)
         return out;
       }
     }
@@ -583,7 +590,7 @@
       return;
     }
     if (rank === 1) {
-      const c = PRESS_DIST[pk] + 7;
+      const c = PRESS_DIST[pk] + COVER[pk];
       world.tx[p] = clamp(b.x + gx * c, 1, W - 1);
       world.ty[p] = clamp(b.y + gy * c + (GOAL_Y - b.y) * 0.1, 1, H - 1);
       world.want[p] = top * 0.8;

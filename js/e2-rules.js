@@ -29,7 +29,8 @@
   };
   // (Task 11 calibration)
   const BLOCK0 = 0.03; const BLOCK1 = 0.07; // a shot is blocked: BLOCK0 + BLOCK1 a defender in the shooting cone
-  const GOAL_K = 1.6; // on target, the chance it goes in: GOAL_K x xG, plus shooter against keeper...
+  const GOAL_K = 1.1; // on target, the chance it goes in: GOAL_K x xG, plus shooter against keeper...
+  const PEN_GOAL = 0.83; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
   const GK_W = 80; // ...(sho - keeper) / GK_W, plus placement and pace
   const FOUL_K = 0.135; // base chance a tackle is a foul
   const TACKLE = { won: false, foul: false }; // reused by tackle(): read it immediately
@@ -48,8 +49,12 @@
     if (x < -BALL_R || x > W + BALL_R) {
       const right = x > W / 2;
       const defender = right ? 'away' : 'home'; // whose goal line it is
-      if (y >= POST_LO + BALL_R && y <= POST_HI - BALL_R && b.h + BALL_R <= BAR) {
-        return { type: 'goal', side: right ? 'home' : 'away', x: right ? W : 0, y, top: y < 34 };
+      // where it crossed the line, not where this step left it: a hard shot from close in at an angle
+      // goes up to 3 m a tick, and would be judged wide of a post it went inside
+      const over = right ? x - (W + BALL_R) : -BALL_R - x;
+      const yl = Math.abs(b.vx) > 0.1 ? y - b.vy * (over / Math.abs(b.vx)) : y;
+      if (yl >= POST_LO + BALL_R && yl <= POST_HI - BALL_R && b.h + BALL_R <= BAR) {
+        return { type: 'goal', side: right ? 'home' : 'away', x: right ? W : 0, y: yl, top: yl < 34 };
       }
       if (lastSide === defender) {
         return { type: 'corner', side: other(defender), x: right ? W : 0, y: y < 34 ? 0 : H, top: y < 34 };
@@ -114,8 +119,25 @@
   // The defender goes for the ball at the attacker's feet. Returns a shared object: read it immediately.
   function tackle(world, defPid, attPid) {
     const d = world.entry[defPid]; const a = world.entry[attPid];
-    const def = eff(d, 'def');
-    const pWin = clamp(0.48 + (def - eff(a, 'dri')) / 90 + (eff(d, 'pac') - eff(a, 'pac')) / 250, 0.15, 0.85);
+    const pWin = clamp(0.48 + (eff(d, 'def') - eff(a, 'dri')) / 90 + (eff(d, 'pac') - eff(a, 'pac')) / 250, 0.15, 0.85);
+    return resolve(world, defPid, attPid, pWin);
+  }
+
+  // A take-on: the chance the man on the ball gets past the defender he runs at (dribbling against
+  // defending, and a little pace). One duel decides it, so it is softer than a run of tackles: a poor
+  // dribbler still beats one man in four, a fine one more than half.
+  const BEAT0 = 0.45; const BEAT_K = 110;
+  function beatP(world, attPid, defPid) {
+    const a = world.entry[attPid]; const d = world.entry[defPid];
+    return clamp(BEAT0 + (eff(a, 'dri') - eff(d, 'def')) / BEAT_K + (eff(a, 'pac') - eff(d, 'pac')) / 250, 0.15, 0.75);
+  }
+  // The duel of a take-on: TACKLE.won = the defender won it, TACKLE.foul = he fouled.
+  function duel(world, defPid, attPid) {
+    return resolve(world, defPid, attPid, 1 - beatP(world, attPid, defPid));
+  }
+
+  function resolve(world, defPid, attPid, pWin) {
+    const def = eff(world.entry[defPid], 'def');
     // approach angle: from behind (dot < 0 against the attacker's facing) is most dangerous
     const rx = world.px[defPid] - world.px[attPid];
     const ry = world.py[defPid] - world.py[attPid];
@@ -171,7 +193,7 @@
     if (shot.kind === 'penalty') {
       if (rng() >= clamp(0.93 + (sho - 80) / 250, 0.85, 0.97)) { out.woodwork = rng() < 0.25; return out; }
       out.onTarget = true;
-      if (rng() < clamp(0.8 + (sho - gk) / 140, 0.65, 0.93)) { out.goal = true; return out; }
+      if (rng() < clamp(PEN_GOAL + (sho - gk) / 140, 0.7, 0.95)) { out.goal = true; return out; }
       if (rng() < 0.4) out.caught = true; else out.save = true;
       return out;
     }
@@ -192,7 +214,7 @@
     return out;
   }
 
-  const api = { OFFSIDE_TOL, outOfPlay, offsideLine, isOffside, contest, tackle, card, xg, shotOutcome };
+  const api = { OFFSIDE_TOL, outOfPlay, offsideLine, isOffside, contest, tackle, beatP, duel, card, xg, shotOutcome };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Rules = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

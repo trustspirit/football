@@ -10,7 +10,7 @@
 // Every state change happens inside a whole tick, so advancing in any chunks gives the same match.
 // Phases: SETUP (dead ball: players walk to their places, the ball is fetched to the spot, then the
 // restart is taken), PLAY (open play), CELEB (3 s after a goal, then a kick-off). The clock runs
-// HALF_T / 10 s of sim time per half (510 s, 11.3 s a clock minute). Event player references are lineup indices 0..10.
+// HALF_T / 10 s of sim time per half (600 s, 13.3 s a clock minute). Event player references are lineup indices 0..10.
 // Open-play mechanics (kicks, shots, pick-ups, tackles) live in e2-play.js; fouls, cards, offside
 // and sending-offs in e2-referee.js; free kicks, penalties and box roles in e2-setpiece.js; stamina
 // and substitutions in e2-squad.js.
@@ -35,9 +35,9 @@
   const H = 68;
   const GOAL_Y = H / 2;
   const DT = 0.1;
-  const HALF_T = 5100; // ticks per half (510 s of sim time: 17 minutes, 45 on the clock)
+  const HALF_T = 6000; // ticks per half (600 s of sim time: 10 minutes, 45 on the clock)
   const PLAY_ON_T = Math.round((1.5 * HALF_T) / 45); // ticks: at most 1.5 clock minutes past the added time
-  const PREP = { throwin: 38, goalkick: 50, corner: 63 }; // ticks of set-up before the restart is taken
+  const PREP = { throwin: 15, goalkick: 20, corner: 25 }; // ticks of set-up before the restart is taken
   const CELEB_T = 30; // ticks of celebration after a goal
   const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
   const MIN_PER_TICK = 45 / HALF_T; // game minutes a tick (stamina)
@@ -106,6 +106,7 @@
       // offside positions when the ball was last played (e2-play markOffside)
       OFF: new Uint8Array(22), OFFX: new Float64Array(22), OFFY: new Float64Array(22), offN: 0, offFrom: -1, offKind: 'short',
       oneTime: -1, // he strikes a worked free kick first time
+      fumble: false, // the man the pass was for let it run under his foot (e2-play)
       penLate: false, // a penalty taken after time was up: blow once it is over
       booked: new Uint8Array(22), downN: new Uint8Array(22),
       ghost: new Uint8Array(22), ghostY: new Float64Array(22), // sent off, walking to the touchline
@@ -582,7 +583,9 @@
         S.aimY = round1(50 + ((yt - GOAL_Y) * 12) / 3.66); S.xg = 0.05;
         const lp = M.lp;
         S.assist = lp.to === p && lp.side === side && M.n - lp.n <= Play.ASSIST_T ? idxOf(lp.from) : null;
-        goal(M, Play.shotEvent(M, 'goal'));
+        const ev = Play.shotEvent(M, 'goal');
+        ev.drift = true; // (nobody struck it: not a shot from where he stood)
+        goal(M, ev);
         return;
       }
       type = 'corner';

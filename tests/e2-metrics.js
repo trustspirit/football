@@ -59,8 +59,7 @@ function screen(r, home, away, acc) {
     const air = ballH(tr, Math.min(k + 4, tr.n - 1)) > 0.5;
     const s = Shape.passSafetyXY(bx, by, ballX(tr, fe), ballY(tr, fe), DX, DY, DS, n, air);
     acc.passN++;
-    if (s < 0.3) { acc.risky++; if (process.env.E2_DBG) { const kk = 'riskyT:' + Math.min(5, Math.floor((fe - k) / 10)); acc[kk] = (acc[kk] || 0) + 1; } if (process.env.E2_DBG) acc['risky:' + e.kind + (air ? '/air' : '')] = (acc['risky:' + e.kind + (air ? '/air' : '')] || 0) + 1; }
-    if (process.env.E2_DBG) acc['pass:' + e.kind + (air ? '/air' : '')] = (acc['pass:' + e.kind + (air ? '/air' : '')] || 0) + 1;
+    if (s < 0.3) acc.risky++;
     // a more open team-mate: not further back than the receiver, 3 m more room, lane clear by 2.5 m
     const dir = e.side === 'home' ? 1 : -1;
     const open = (x, y) => { let m = 99; for (let i = 0; i < n; i++) m = Math.min(m, Math.hypot(DX[i] - x, DY[i] - y)); return m; };
@@ -113,12 +112,12 @@ function screen(r, home, away, acc) {
     const gx = e.side === 'home' ? W : 0;
     // a pass or loose ball that drifted in (the engine credits its last toucher, xG 0.05): the goal
     // counts, but nobody chose to shoot from there
-    if (e.type === 'goal' && e.xg === 0.05 && (f <= f1 || ballH(tr, Math.min(f + 5, tr.n - 1)) > 2)) { acc.drift = (acc.drift || 0) + 1; continue; }
+    if (e.drift) { acc.drift = (acc.drift || 0) + 1; continue; }
     // where it was struck (a penalty: from the spot)
     const at = f > f1 ? f : fe;
     const d = e.kind === 'penalty' ? 11 : Math.hypot(gx - posX(tr, at, sp), H / 2 - posY(tr, at, sp));
     acc.shotN++;
-    if (d > 40) { acc.shot40++; if (process.env.E2_DBG) console.error('shot > 40 m', d.toFixed(1), e.type, e.kind, 'seed', r.seed, 't', e.t); }
+    if (d > 40) acc.shot40++;
     if (d > 30) acc.shot30++;
     acc.shotDist += d;
   }
@@ -148,6 +147,8 @@ const clones = (over = {}, roles = null, idx = null) => global.FORMATIONS['4-3-3
   if ((!roles || roles.includes(slot.role)) && (idx == null || idx === i)) Object.assign(player, over);
   return { player, slot };
 });
+// a keeper's claims: crosses and corners he takes (the baseline's definition; a ball rolled to him is not one)
+const CLAIM_KINDS = new Set(['cross', 'corner', 'fkcross']);
 const PRESS_SET = new Set(['corner', 'fkcross', 'throw', 'cross', 'cutback']);
 // name -> [good setup, poor setup, measure(result, acc), value(acc, n), lowerIsBetter]
 const SKILLS = {
@@ -166,7 +167,7 @@ const SKILLS = {
       if (e.type === 'pass' || e.type === 'intercept') a.all = (a.all || 0) + 1;
     }), (a) => a.ok / a.all],
   physical_gk_claims_per_match: [() => [clones({ phy: 95 }, ['GK']), clones()], () => [clones({ phy: 55 }, ['GK']), clones()],
-    (r, a) => { a.n = (a.n || 0) + r.events.filter((e) => e.type === 'intercept' && e.side === 'away' && e.by === 0).length; }, (a, n) => a.n / n],
+    (r, a) => { a.n = (a.n || 0) + r.events.filter((e) => e.type === 'intercept' && e.side === 'away' && e.by === 0 && CLAIM_KINDS.has(e.kind)).length; }, (a, n) => a.n / n],
   freekick_goals_per_match: [() => [clones({ fk: 60 }).map((e, i) => (i === 7 ? { ...e, player: { ...e.player, fk: 99 } } : e)), clones()],
     () => [clones({ fk: 60 }), clones()],
     (r, a) => { a.g = (a.g || 0) + r.events.filter((e) => e.type === 'goal' && e.side === 'home' && e.kind === 'freekick').length; }, (a, n) => (a.g || 0) / n],
@@ -187,10 +188,13 @@ if (!isMainThread) {
   const { mode, from, to, name, which } = workerData;
   if (mode === 'match') {
     const home = lineup('4-3-3', STRONG); const away = lineup('4-4-2', WEAKER);
-    const acc = { passN: 0, risky: 0, ignored: 0, carry30: 0, carry20: 0, carries: 0, shotN: 0, shot40: 0, shot30: 0, shotDist: 0, ms: 0 };
+    const acc = { passN: 0, risky: 0, ignored: 0, carry30: 0, carry20: 0, carries: 0, shotN: 0, shot40: 0, shot30: 0, shotDist: 0, ms: 0, ticks: 0, live: 0 };
     for (let s = from; s < to; s++) {
       const t0 = process.hrtime.bigint();
-      const r = Engine.simulate(home, away, s);
+      const m = Engine.create(home, away, s);
+      // tick by tick, to time the ball in play (spec 5.3: about 20 min of play, dead time kept short)
+      while (!m.done) { m.advance(m.t + 0.1); acc.ticks++; if (m.world.ball.live) acc.live++; }
+      const r = m.result();
       acc.ms += Number(process.hrtime.bigint() - t0) / 1e6;
       addStats(acc, r);
       screen(r, home, away, acc);
@@ -236,7 +240,7 @@ async function matches(N) {
   const rows = [
     ['goals', pm('goals'), 2.4, 3.1],
     ['shots', pm('shots'), 20, 28],
-    ['passes (attempted)', pm('passes'), 180, 260],
+    ['passes (attempted)', pm('passes'), 180, 340],
     ['completion %', (100 * a.completed) / a.passes, 76, 87],
     ['fouls', pm('fouls'), 6, 11],
     ['yellows', pm('yellows'), 1.0, 1.8],
@@ -263,11 +267,10 @@ async function matches(N) {
     'dribbles (take-ons)': pm('dribbles'), 'dribbles won %': (100 * a.dribblesWon) / a.dribbles, woodwork: pm('woodwork'),
     'one-twos': pm('oneTwos'), 'one-twos won %': (100 * a.oneTwosWon) / a.oneTwos, switches: pm('switches'),
     crosses: pm('crosses'), cutbacks: pm('cutbacks'), 'through balls': pm('throughs'), 'header goals': pm('headGoals'),
-    'drifted-in goals': (a.drift || 0) / N, 'ms per match (worker)': a.ms / N,
+    'drifted-in goals': (a.drift || 0) / N, 'ball in play, sim min': a.live / 600 / N, 'dead ball %': (100 * (a.ticks - a.live)) / a.ticks,
+    'ms per match (worker)': a.ms / N,
   };
   for (const [k, v] of Object.entries(info)) console.log(`      ${k.padEnd(42)} ${fmt(v).padStart(8)}`);
-  if (process.env.E2_DBG) for (const k of Object.keys(a).filter((x) => x.startsWith('riskyT:')).sort()) console.log(`      ${k} ${fmt(pm(k))}`);
-  if (process.env.E2_DBG) for (const k of Object.keys(a).filter((x) => x.startsWith('pass:')).sort()) console.log(`      ${k.padEnd(30)} ${fmt(pm(k))} risky ${fmt(pm('risky:' + k.slice(5)))}`);
 }
 
 async function skills(N, only) {
@@ -282,6 +285,12 @@ async function skills(N, only) {
     const bar = name === 'freekick_goals_per_match' ? 1 : Math.min(base[name].ratio * 0.9, 2.0);
     const ok = name === 'freekick_goals_per_match' ? g > p && g > 0 : ratio >= bar;
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name.padEnd(32)} good ${fmt(g, 3).padStart(8)} poor ${fmt(p, 3).padStart(8)} ratio ${fmt(ratio).padStart(6)}  bar ${fmt(bar)}  (baseline ${base[name].ratio})`);
+    if (name === 'dribbling_win_rate') {
+      // take-on attempts a match: poor dribblers still try, just less (I3)
+      const ga = merge(await spread(n, { mode: 'skill', name, which: 'good' })).d / n;
+      const pa = merge(await spread(n, { mode: 'skill', name, which: 'poor' })).d / n;
+      console.log(`      take-on attempts a match: good ${fmt(ga)} poor ${fmt(pa)} ratio ${fmt(ga / pa)}`);
+    }
   }
   if (only && !only.includes('referee')) return;
   const all = (await spread(N * 2, { mode: 'referee' })).flat();

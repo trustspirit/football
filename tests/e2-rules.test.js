@@ -51,6 +51,19 @@ test('a goal needs the whole ball between the posts and under the bar', () => {
   assert.deepEqual([Rules.outOfPlay(w).type, Rules.outOfPlay(w).side], ['goal', 'away']);
 });
 
+test('a hard shot at an angle is judged where it crossed the line, not where the step left it', () => {
+  const w = mk();
+  // from (101.6, 27.9) at 29 m/s: in at y 37.1 inside the post (37.66), 0.6 m past the line at y 38.9
+  setBall(w, 105.7, 38.9, 0, 9);
+  Object.assign(w.ball, { vx: 10.8, vy: 27 });
+  const g = Rules.outOfPlay(w);
+  assert.equal(g.type, 'goal'); assert.ok(g.y < 37.66 && g.y > 36.5, `crossed at ${g.y}`);
+  // the same step with the ball going across the line wide of the post is still wide
+  setBall(w, 105.7, 40.5, 0, 9);
+  Object.assign(w.ball, { vx: 10.8, vy: 27 });
+  assert.equal(Rules.outOfPlay(w).type, 'goalkick');
+});
+
 test('offside: beyond the second-last defender in the opposition half at the moment of the pass', () => {
   const w = mk();
   for (let p = 0; p < 22; p++) World.place(w, p, p < 11 ? 30 : 60, 10 + (p % 11) * 4);

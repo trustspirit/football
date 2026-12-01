@@ -118,7 +118,7 @@
         st.shots++; st.xg += ev.xg;
         if (ev.woodwork) st.woodwork++;
         break;
-      case 'dribble': st.dribbles++; if (ev.ok) st.dribblesWon++; break;
+      case 'dribble': if (ev.takeOn) { st.dribbles++; if (ev.ok) st.dribblesWon++; } break; // take-ons (not every tackle lost)
       case 'corner': st.corners++; break;
       case 'throwin': st.throwins++; break;
       case 'foul': // side = the side that fouled

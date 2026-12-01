@@ -26,11 +26,15 @@
   const GK_AIR = 0.8; const GKA_K = 0.04; // a keeper holds a high ball he gets to: GK_AIR + (phy - 75) x GKA_K
   // a pass meant for someone else: a defender gets to it before the man it was for by the pace
   // between them (PACE_K a point), from AIR_CUT in the air
-  const PACE_K = 0.035; const AIR_CUT = 0.85;
+  const PACE_K = 0.05; const AIR_CUT = 0.85;
   const AIR_TOUCH = 1; // m: a ball higher than this is won in the air
   const TACKLE_R = 1.7; // m from the defender to the ball
   const TACKLE_GAP = 12; // ticks between two tackles by the same man
+  const DUEL_R = 2; // m from the defender to the ball: a take-on is decided
+  const BEATEN_T = 20; // ticks a beaten man cannot tackle
   const ENGAGE = { high: 6, mid: 4.5, low: 3.5 }; // m: the nearest man steps in to win it
+  const PRESS_PICK = { high: 0.1, mid: 0, low: -0.05 }; // on the chance of cutting out a pass that reaches him
+  const ENGAGE_T = 3; const ENGAGE_V = 4; // s on the ball before the reach grows by ENGAGE_V m a second
   const ASSIST_T = 100; // ticks: the last pass counts as the assist within 10 s
   const NS = 16; // samples (0.2 s apart) when working out where a player meets a loose ball
   const CHASE_EVERY = 3; // ticks between choosing who goes for a loose ball
@@ -45,12 +49,19 @@
   const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
   const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
   const PARRY_OUT = 0.6; // a parry wide of the middle: this often round the post
-  const PASS_ERR = 0.006; // aiming error, per m and per point of passing under 95
+  // first touch: below CTRL_P passing, a pass runs under the receiver's foot CTRL_K more often a
+  // point (for a ball arriving at 10 m/s; a quicker one more), but he keeps CTRL_MIN of them at least
+  const CTRL_P = 85; const CTRL_K = 0.006; const CTRL_MIN = 0.6;
+  // closed down, he gets less on it: the error grows by up to PRESS_ERR with a man within PRESS_R m
+  const PRESS_ERR = 1.5; const PRESS_R = 5;
+  const PASS_ERR = 0.0008; // aiming error, per m and per point of passing under 95 (pas 72, 20 m: ~1.5 m off)...
+  const PASS_ERR2 = 2.5e-5; // ...and per point squared (pas 55, 20 m: ~2.5 m off)
   const PASS_LIFE = 80; // ticks: a pass nobody has got to in 8 s is just a loose ball
   const DIVE_T = 0.4; // s before the ball reaches him that the keeper dives
   const DIVE_STEP = 0.7; // m per tick in a dive (7 m/s)
   const DIVE_RANGE = 2.5; // m a dive covers at most
   const HANDS = 1.2; // m: a keeper's save reach from his body
+  const SHOOT_MAX = 35; // m: as the brain, nobody strikes it first time from further out
   const PEN_XG = 0.76; // a penalty's xG (the usual figure)
   const NONE = 0; const PASS = 1; const LOOSE = 2; // M.fl.type: nothing / a pass / a loose kick
   const clamp = Sim.clamp;
@@ -188,14 +199,25 @@
     markOffside(M, p, kind, noOffside || restart === 'throw' || restart === 'corner');
     const len = Math.hypot(tx - b.x, ty - b.y);
     const sk = skill != null ? skill : eff(w.entry[p], 'pas');
-    const sig = len * (0.02 + Math.max(0, 95 - sk) * PASS_ERR) + (loft > 0 ? 0.5 : 0.15);
+    const dk = Math.max(0, 95 - sk);
+    // closed down, he gets less on it (not at a restart)
+    let near = 9;
+    if (!restart) {
+      const olo = firstOf(other(side));
+      for (let q = olo; q < olo + 11; q++) {
+        if (!w.on[q]) continue;
+        const d = Math.hypot(w.px[q] - w.px[p], w.py[q] - w.py[p]);
+        if (d < near) near = d;
+      }
+    }
+    const sig = (len * (0.02 + dk * PASS_ERR + dk * dk * PASS_ERR2) + (loft > 0 ? 0.5 : 0.15)) * (1 + PRESS_ERR * clamp((PRESS_R - near) / 3.5, 0, 1));
     const u = w.rng() || 1e-9; const v = w.rng();
     const r = Math.min(2.5, Math.sqrt(-2 * Math.log(u))) * sig;
     KOPT.speed = speed; KOPT.loft = loft;
     World.kick(w, p, tx + r * Math.cos(2 * Math.PI * v), ty + r * Math.sin(2 * Math.PI * v), KOPT);
     const fl = M.fl;
     fl.type = PASS; fl.from = p; fl.to = to; fl.side = side; fl.kind = kind; fl.fk = false;
-    M.kickN = M.n; M.toAtt = -1; M.roll.fill(0); M.rcvP = -1;
+    M.kickN = M.n; M.toAtt = -1; M.roll.fill(0); M.rcvP = -1; M.fumble = false;
     M.stats[side].passes++;
     M.passY = KICK.y0; M.passFrom = w.px[p]; M.swS = restart ? 0 : Label.crowd(w, side, KICK.y0);
     w.poss = side;
@@ -504,17 +526,21 @@
       if (!pAir) {
         if (fl.type === PASS && p !== fl.to) {
           if (sideOf(p) !== fl.side) {
-            pr = gkBox ? 1 : clamp(0.55 + (eff(w.entry[p], 'def') - 70) / 100 - Math.max(0, speed - 8) * 0.04, 0.15, 0.95);
+            // (a pressing side jumps on passes, a deep one waits: PRESS_PICK)
+            pr = gkBox ? 1 : clamp(0.55 + (eff(w.entry[p], 'def') - 70) / 100 - Math.max(0, speed - 8) * 0.04 + (PRESS_PICK[w.tac[sideOf(p)].press] || 0), 0.15, 0.95);
             // (a keeper gathers a ball along the ground in his box: one he lets through rolls into his net)
             // the man it was meant for is coming for it too: a quicker defender gets there first
             if (!gkBox && w.on[fl.to]) pr = clamp(pr + (eff(w.entry[p], 'pac') - eff(w.entry[fl.to], 'pac')) * PACE_K, 0.05, 0.95);
             // a ball played past him from close by: no time to react, only a lucky block
             if (!gkBox && M.n - M.kickN <= BLOCK_T) pr *= BLOCK_K;
           } else pr = 0.8;
+        } else if (fl.type === PASS && p === fl.to && sideOf(p) === fl.side) {
+          // the man it was meant for: a poor first touch lets a quick ball run under his foot
+          pr = clamp(1 - Math.max(0, CTRL_P - eff(w.entry[p], 'pas')) * CTRL_K * (speed / 10), CTRL_MIN, 1);
         } else if (fl.type !== PASS && speed > 12) pr = 0.7;
       }
       // one try per ball and player: a man who missed it does not get another go next tick
-      if (pr < 1 && rng() >= pr) { M.roll[p] = 2; continue; }
+      if (pr < 1 && rng() >= pr) { M.roll[p] = 2; if (fl.type === PASS && p === fl.to) M.fumble = true; continue; }
       M.roll[p] = 1;
       if (!pAir) air = false;
       CAND.push(p);
@@ -555,6 +581,7 @@
       } else {
         const ev = { type: 'intercept', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(p) };
         if (!isRestart(fl.kind) && Label.oneTwo(w, M.lp, fl.from, fl.to, M.n)) ev.onetwo = true; // the return was cut out
+        if (M.fumble) ev.miscontrol = true; // (it ran under the foot of the man it was for)
         M.emit(ev);
       }
     }
@@ -571,7 +598,8 @@
     w.tx[p] = w.px[p]; w.ty[p] = w.py[p];
     w.poss = side;
     M.toAtt = -1;
-    if (ot === p && !air) { firstTime(M, p); return; }
+    // (only from where a shot is on: a free kick laid back out of range he just plays on)
+    if (ot === p && !air && Math.hypot((side === 'home' ? W : 0) - b.x, GOAL_Y - b.y) <= SHOOT_MAX) { firstTime(M, p); return; }
     if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < CROSS_OUT) {
       // stretching to cut out a ball across his box: he turns it behind
       const dir = dirOf(side); const gx = side === 'home' ? 0 : W;
@@ -610,15 +638,24 @@
     const w = M.world; const b = w.ball; const o = b.owner;
     const side = sideOf(o); const dir = dirOf(side);
     if (w.entry[o].slot.role === 'GK' && inOwnBox(w, o)) return; // in his hands
+    // A take-on: one duel with the man he runs at, once he is close enough to go for it (none if he
+    // never gets there). Each defender is beaten at most once a carry (w.brain.beat).
     if (M.toAtt === o) {
       const d = M.toDef;
-      if (!w.on[d] || M.n - M.toN > 30) M.toAtt = -1;
-      else if ((w.px[d] - w.px[o]) * dir < -0.5) {
-        const ev = { type: 'dribble', side, from: idxOf(o), by: idxOf(d), ok: true };
-        if (Label.wing(w, o)) ev.wing = true;
-        M.emit(ev);
+      if (!w.on[d] || M.n - M.toN > 30 || w.brain.beat[d]) M.toAtt = -1;
+      else if (Math.hypot(w.px[d] - b.x, w.py[d] - b.y) < DUEL_R) {
         M.toAtt = -1;
-      }
+        M.nextTk[d] = M.n + TACKLE_GAP;
+        const r = Rules.duel(w, d, o);
+        if (r.foul && M.onFoul(d, o)) return;
+        if (r.won) {
+          M.emit({ type: 'dribble', side, from: idxOf(o), by: idxOf(d), ok: false, takeOn: true });
+          M.nextTk[o] = M.n + 8;
+          gain(M, d, false);
+          return;
+        }
+        beaten(M, o, d, side);
+      } else if ((w.px[d] - w.px[o]) * dir < -0.5) M.toAtt = -1; // past him without a duel: no take-on
     }
     const olo = firstOf(other(side));
     let best = -1; let bd = TACKLE_R;
@@ -633,10 +670,24 @@
     const r = Rules.tackle(w, best, o);
     const won = r.won; const foul = r.foul;
     if (foul && M.onFoul(best, o)) return; // given: play stops (e2-referee)
-    if (!won) return; // he rode it (a take-on is credited once he is past)
-    M.emit({ type: 'dribble', side, from: idxOf(o), by: idxOf(best), ok: false });
+    if (!won) return; // he rode it
+    // (a tackle while he is taking a man on ends the take-on too)
+    const ev = { type: 'dribble', side, from: idxOf(o), by: idxOf(best), ok: false };
+    if (M.toAtt === o) { ev.takeOn = true; M.toAtt = -1; }
+    M.emit(ev);
     M.nextTk[o] = M.n + 8;
     gain(M, best, false);
+  }
+
+  // o got past d: credited once, and d is wrong-footed (no tackle for BEATEN_T, and he has to turn).
+  function beaten(M, o, d, side) {
+    const w = M.world;
+    w.brain.beat[d] = 1;
+    M.nextTk[d] = M.n + BEATEN_T;
+    w.vx[d] *= 0.3; w.vy[d] *= 0.3;
+    const ev = { type: 'dribble', side, from: idxOf(o), by: idxOf(d), ok: true, takeOn: true };
+    if (Label.wing(w, o)) ev.wing = true;
+    M.emit(ev);
   }
 
   // The nearest opponent steps in to win the ball (closer the higher his side presses).
@@ -647,6 +698,9 @@
     let reach = ENGAGE[press] != null ? ENGAGE[press] : ENGAGE.mid;
     // near his own goal even a deep-lying side closes the man down
     if ((opp === 'home' ? b.x : W - b.x) < W / 3) reach = Math.max(reach, ENGAGE.mid);
+    // and nobody is left alone on it for long: after ENGAGE_T s someone goes, from further and further
+    const held = w.t - w.brain.gotT;
+    if (w.brain.owner === o && held > ENGAGE_T) reach = Math.max(reach, (held - ENGAGE_T) * ENGAGE_V);
     let best = -1; let bd = reach;
     for (let q = olo; q < olo + 11; q++) {
       if (!w.on[q]) continue;

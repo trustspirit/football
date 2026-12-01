@@ -64,8 +64,7 @@ test('he passes to the free man, not into the man standing in the lane', () => {
   const sharp = share(freeManScene(85), 6, (o) => o.action === 'pass' && o.to === 7);
   const plain = share(freeManScene(55), 6, (o) => o.action === 'pass' && o.to === 7);
   assert.ok(sharp > 0.8, `pas 85: free man ${sharp}`);
-  // (since the Task 11 calibration, SOFT 8, both find the free man every time here)
-  assert.ok(plain > 0.5 && plain <= sharp, `pas 55: free man ${plain} (85: ${sharp})`);
+  assert.ok(plain > 0.5 && plain < sharp, `pas 55: free man ${plain} (85: ${sharp})`);
 });
 
 // Two options: B (7) free well forward, C (5) less far on with a man near him. The best single
@@ -82,7 +81,7 @@ test('a better passer picks the best option more often', () => {
   const best = (o) => o.action === 'pass' && o.to === 7 && o.tx < 69;
   const good = share(choiceScene(90), 6, best);
   const poor = share(choiceScene(55), 6, best);
-  assert.ok(good - poor > 0.1, `pas 90: ${good}, pas 55: ${poor}`);
+  assert.ok(good - poor > 0.15, `pas 90: ${good}, pas 55: ${poor}`);
 });
 
 // Same picture shifted up the pitch: a safe square ball to 5, or a riskier one forward to 9 who has a man close.
@@ -94,10 +93,12 @@ function riskScene(ox) {
 }
 
 test('in the final third he takes more risk than in his own half', () => {
+  // of the times he passes (with nobody near him he often carries it on instead), how often forward to 9
   const risky = (o) => o.action === 'pass' && o.to === 9;
-  const own = share(riskScene(22), 6, risky);
-  const fin = share(riskScene(72), 6, risky);
-  assert.ok(fin > own + 0.1, `final third ${fin} vs own half ${own}`);
+  const passes = (o) => o.action === 'pass';
+  const own = share(riskScene(22), 6, risky) / share(riskScene(22), 6, passes);
+  const fin = share(riskScene(72), 6, risky) / share(riskScene(72), 6, passes);
+  assert.ok(fin > own + 0.1, `final third ${fin.toFixed(2)} vs own half ${own.toFixed(2)} of his passes`);
 });
 
 test('he shoots when clear in the box, not from 40 m', () => {
@@ -137,7 +138,7 @@ test('a forward waits on the line, then runs in behind when the passer looks up'
 });
 
 test('the nearest defender presses at the distance his tactic asks for', () => {
-  for (const [press, want] of [['high', 3.4], ['mid', 5.2], ['low', 7]]) {
+  for (const [press, want] of [['high', 2.8], ['mid', 5.2], ['low', 7]]) {
     const w = scene([[20, 50, 34], [6, 35, 40]], { home: { press } });
     giveBall(w, 20);
     for (let i = 0; i < 30; i++) { Brain.offBall(w, 6); World.stepPlayers(w, DT); }
@@ -232,8 +233,7 @@ test('decisions come round on time, staggered for players off the ball', () => {
   giveBall(w, 6);
   assert.equal(Brain.dueOnBall(w, 6), false, 'just got it: looks first');
   let t = 0;
-  // (with nobody near him he takes up to twice as long to look up: at most 1.2 s)
-  while (!Brain.dueOnBall(w, 6)) { World.stepPlayers(w, DT); t += DT; assert.ok(t < 1.25, 'decides within 1.2 s'); }
+  while (!Brain.dueOnBall(w, 6)) { World.stepPlayers(w, DT); t += DT; assert.ok(t < 1, 'decides within a second'); }
   const out = {};
   assert.equal(Brain.onBall(w, 6, out), out, 'fills the caller\'s object');
   assert.equal(Brain.dueOnBall(w, 6), false);
