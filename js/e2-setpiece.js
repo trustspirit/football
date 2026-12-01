@@ -186,7 +186,8 @@
     }
     return last >= 0 ? last : Play.pickMate(M, M.rs.taker, 3, 40);
   }
-  const centreBack = (e) => e.slot.role === 'DEF' && Math.abs(e.slot.y - 50) < 20;
+  // (full-backs and wing-backs stand 36 off the middle of the slot grid; a back three's outer men 25)
+  const centreBack = (e) => e.slot.role === 'DEF' && Math.abs(e.slot.y - 50) < 30;
   const boxWeight = (w, p) => Math.pow(eff(w.entry[p], 'phy') / 70, 3) * (centreBack(w.entry[p]) ? 1.5 : 1);
 
   // During the set-up: true when the set piece places p (the engine handles the taker and the box

@@ -250,12 +250,17 @@
     // a cross into a man closing him down (CROSS_BLK_R m, in front of the ball): blocked, often
     // behind for a corner
     if (kind === 'cross' && !restart && near < CROSS_BLK_R) {
+      // (the nearest man in front of the ball)
       const olo = firstOf(other(side));
-      for (let q = olo; q < olo + 11; q++) {
-        if (!w.on[q] || w.entry[q].slot.role === 'GK') continue;
-        const qx = w.px[q] - b.x; const qy = w.py[q] - b.y;
-        const qd = hypot(qx, qy);
-        if (qd >= CROSS_BLK_R || (qx * (tx - b.x) + qy * (ty - b.y)) <= 0) continue;
+      let q = -1; let bd = CROSS_BLK_R;
+      for (let r = olo; r < olo + 11; r++) {
+        if (!w.on[r] || w.entry[r].slot.role === 'GK') continue;
+        const rx = w.px[r] - b.x; const ry = w.py[r] - b.y;
+        const rd = hypot(rx, ry);
+        if (rd < bd && (rx * (tx - b.x) + ry * (ty - b.y)) > 0) { bd = rd; q = r; }
+      }
+      if (q >= 0) {
+        const qd = bd;
         if (w.rng() < CROSS_BLK * (1 - qd / CROSS_BLK_R)) {
           M.emit({ type: 'intercept', kind, side, from: idxOf(p), to: idxOf(to), by: idxOf(q), blocked: true });
           const dir = dirOf(side); const gx = side === 'home' ? W : 0;
@@ -263,7 +268,6 @@
           kickLoose(M, q, gx + dir * 3, clamp(b.y + (b.y < GOAL_Y ? -3 : 3) * w.rng(), 0.5, H - 0.5), 8 + w.rng() * 6, w.rng() < 0.5 ? 0.6 : 0);
           return;
         }
-        break;
       }
     }
     const sig = (len * Math.pow(len / LEN_REF, LEN_POW) * (0.02 + dk * PASS_ERR + dk * dk * PASS_ERR2) + (loft > 0 ? 0.5 : 0.15)) * (1 + PRESS_ERR * clamp((PRESS_R - near) / PRESS_RAMP, 0, 1));
