@@ -103,6 +103,9 @@
 
   // ---- scratch (shared; nothing survives a call) ----
   const OX = new Float64Array(11); const OY = new Float64Array(11); const OS = new Float64Array(11);
+  // men in the way of a shot (doShot): who, how far along it, how far off its line, block chance, weight
+  const BLK_Q = new Int8Array(11); const BLK_U = new Float64Array(11); const BLK_D = new Float64Array(11);
+  const BLK_W = new Float64Array(11); const BLK_P = new Float64Array(11);
   const CAND = [];
   const KICK = { x0: 0, y0: 0, tx: 0, ty: 0, loft: 0, restart: null };
   const KOPT = { speed: 0, loft: 0 };
@@ -301,13 +304,24 @@
     const olo = firstOf(opp);
     // the men in the way: each covers the share of the shooting cone his body (and a lunge, BLK_BODY
     // m) spans where he stands, and throws himself in front of it BLK_K of the time
-    let blockers = 0; let open = 1;
+    // (each is kept, in order along the shot, with the weight he gets if it is blocked: his chance of
+    // getting to it, past the men before him, and how near the line of the shot he stands)
+    let blockers = 0; let open = 1; let wsum = 0;
+    const lx = gx - bx; const ly = aimY - by; const ll = hypot(lx, ly) || 1;
     for (let q = olo; q < olo + 11; q++) {
       if (!w.on[q] || w.entry[q].slot.role === 'GK' || !inShotCone(bx, by, gx, w.px[q], w.py[q])) continue;
-      blockers++;
       const u = (w.px[q] - bx) / (gx - bx);
       const cov = clamp(BLK_BODY / ((POST_HI - POST_LO + 1) * u + 1), 0, 1);
+      BLK_Q[blockers] = q; BLK_U[blockers] = u; BLK_W[blockers] = BLK_K * cov;
+      BLK_D[blockers] = ((w.px[q] - bx) * ly - (w.py[q] - by) * lx) / ll; // (signed: which side of the line)
+      blockers++;
       open *= 1 - BLK_K * cov;
+    }
+    for (let i = 0; i < blockers; i++) {
+      let before = 1;
+      for (let j = 0; j < blockers; j++) if (BLK_U[j] < BLK_U[i]) before *= 1 - BLK_W[j];
+      BLK_P[i] = BLK_W[i] * before / (1 + Math.abs(BLK_D[i]));
+      wsum += BLK_P[i];
     }
     const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers, kind === 'header');
     SHOT.x = bx; SHOT.y = by; SHOT.speed = speed; SHOT.placement = placement;
@@ -326,15 +340,21 @@
       S.bar = rng() < 0.35;
       y = S.bar ? clamp(y, POST_LO + 1, POST_HI - 1) : y < GOAL_Y ? POST_LO : POST_HI;
     } else {
-      if (res.deflected) {
-        let dd = 12;
-        for (let q = olo; q < olo + 11; q++) {
-          if (!w.on[q] || w.entry[q].slot.role === 'GK') continue;
-          const d = hypot(w.px[q] - bx, w.py[q] - by);
-          if (d < dd) { dd = d; defl = q; }
+      // blocked: by one of the men in the cone, drawn by his weight; off him, away from his side of the line
+      let off = 0;
+      if (res.deflected && wsum > 0) {
+        let r = rng() * wsum;
+        for (let i = 0; i < blockers && defl < 0; i++) {
+          r -= BLK_P[i];
+          if (r <= 0 || i === blockers - 1) { defl = BLK_Q[i]; off = BLK_D[i]; }
         }
       }
-      if (defl >= 0) { S.deflected = true; y = rng() < 0.5 ? POST_LO - 1 - rng() * 6 : POST_HI + 1 + rng() * 6; }
+      if (defl >= 0) {
+        S.deflected = true; S.blockBy = idxOf(defl);
+        // (a man on the higher-y side of the line sends it to the lower post, and the other way round)
+        const toLo = off === 0 ? rng() < 0.5 : (off > 0) !== (dir > 0);
+        y = toLo ? POST_LO - 1 - rng() * 6 : POST_HI + 1 + rng() * 6;
+      }
       else if (rng() < 0.35) { S.over = true; y = POST_LO + 1 + rng() * 5.3; }
       else { const off = MISS_MIN + Math.pow(rng(), MISS_POW) * MISS_SPAN; y = rng() < 0.5 ? POST_LO - off : POST_HI + off; } // (most misses are narrow)
     }

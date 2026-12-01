@@ -1697,7 +1697,7 @@ test('shots are blocked by the men in the way, misses are often narrow, the wood
     for (const e of play(s).events) {
       if (!['goal', 'save', 'miss'].includes(e.type) || e.kind === 'penalty') continue;
       shots++;
-      if (e.deflected) blocked++;
+      if (e.deflected) { blocked++; assert.ok(Number.isInteger(e.by), 'a blocked shot names the man who blocked it'); }
       if (e.woodwork) wood++;
       if (e.type === 'miss' && !e.over && !e.woodwork && !e.deflected && Math.abs(e.aimY - 50) <= 15.3) narrow++;
     }

@@ -90,7 +90,7 @@
       rs: { type: '', side: 'home', taker: -1, partner: -1, x: 0, y: 0, sx: 0, sy: 0, top: false, n0: 0, setN: -1, target: -1, forced: false },
       fl: { type: Play.NONE, from: -1, to: -1, side: 'home', kind: 'short', fk: false },
       sh: { on: false, shooter: -1, side: 'home', kind: 'shot', x: 0, aimY: 50, xg: 0, assist: null, gk: -1, n0: 0,
-        rebound: false, goal: false, save: false, caught: false, woodwork: false, deflected: false, over: false, bar: false, reach: true, dive: false },
+        rebound: false, goal: false, save: false, caught: false, woodwork: false, deflected: false, blockBy: -1, over: false, bar: false, reach: true, dive: false },
       owed: new Int16Array(2), // goals the pitch added over the draw, owed back per keeper (home, away)
       roll: new Uint8Array(22), // this ball: 0 not tried yet, 1 gets a touch, 2 missed it
       pbx: W / 2, pby: H / 2, pbh: 0, // ball before this tick's step
@@ -645,7 +645,7 @@
       if (type === 'goal' && side === S.side) { goal(M, Play.shotEvent(M, 'goal')); return; }
       const ev = Play.shotEvent(M, 'miss');
       if (S.over) ev.over = true;
-      if (S.deflected) ev.deflected = true;
+      if (S.deflected) { ev.deflected = true; ev.by = S.blockBy; } // (by: the man who blocked it)
       emit(M, ev);
     } else if (type === 'goal') {
       // in without a shot: a ball from the scoring side that drifts in counts for its last toucher;
