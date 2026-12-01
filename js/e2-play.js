@@ -36,8 +36,21 @@
   const ENGAGE = { high: 6, mid: 4.5, low: 3.5 }; // m: the nearest man steps in to win it
   const PRESS_PICK = { high: 0.1, mid: 0, low: -0.05 }; // on the chance of cutting out a pass that reaches him
   const ENGAGE_T = 3; const ENGAGE_V = 4; // s on the ball before the reach grows by ENGAGE_V m a second
+  // closing down (engage): jockeying inside JOCKEY_ZONE m, committing to a tackle within reach
+  const JOCKEY_ZONE = 9;
+  const JOCKEY = { high: 2, mid: 2.6, low: 3.2 }; // m off the man while jockeying
+  const APPROACH = { high: 0.6, mid: 0.4, low: 0.3 }; // m/s of closing a meter still to go
+  const PRESS_V = { high: 0.85, mid: 0.76, low: 0.64 }; // share of top speed at most (as the brain)
+  const COMMIT = { high: 0.5, mid: 0.27, low: 0.15 }; // commitments a second within reach
+  const COMMIT_VULN = 3; const COMMIT_LONG = 0.5; const COMMIT_BOX = 2.2; const COMMIT_N = 6;
+  const SHUFFLE = 0.4; const SHUFFLE_R = 1.5; // jockeying within JOCKEY + SHUFFLE_R m: at most SHUFFLE of top speed
+  const JOCKEY_NEAR = 1.6; const NEAR_GOAL = 30; // m off the man within NEAR_GOAL m of his own goal line
+  const JOCKEY_MATCH = 0.8; // he gives ground a little slower than the man comes at him
+  const JOCKEY_EASE = 0.7; // s (World ease) for the jockeying man's steps
+  const TACKLE_NEAR = 1.2; // m: closer than this to the ball, a man not committed tackles too
   const ASSIST_T = 100; // ticks: the last pass counts as the assist within 10 s
   const NS = 16; // samples (0.2 s apart) when working out where a player meets a loose ball
+  const CHASE_LOSE = 1; const CHASE_SECOND = 0.7; // s later than the other side's man: he follows it up at this share of top speed
   const CHASE_EVERY = 3; // ticks between choosing who goes for a loose ball
   const REACT = 0.15; // s before a player starts moving to a new point
   const ACC = World.ACC; // m/s^2, as World.stepPlayers
@@ -89,6 +102,7 @@
   const KOPT = { speed: 0, loft: 0 };
   const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null, blockers: 0 };
   const IP = { x: 0, y: 0, ok: false };
+  const XY2 = { x: 0, y: 0 };
   const SEG = { x: 0, y: 0, t: 0 };
   const RCH = { kx: 0, yk: 0, yc: 0, sgn: 1, r: 0 };
   const REAIM = [0.9, 0.5, 0];
@@ -114,8 +128,11 @@
       // who goes for it is looked at again every CHASE_EVERY ticks (and on every new kick)
       if (M.n - M.chN >= CHASE_EVERY || M.chN <= M.kickN || M.chType !== M.fl.type) {
         const recv = M.fl.type === PASS && w.on[M.fl.to] ? M.fl.to : -1;
+        M.chHT = 0; M.chAT = 0;
         M.chH = recv >= 0 && M.fl.side === 'home' ? recv : bestChaser(M, 'home');
+        if (M.chH !== recv) M.chHT = M.chT;
         M.chA = recv >= 0 && M.fl.side === 'away' ? recv : bestChaser(M, 'away');
+        if (M.chA !== recv) M.chAT = M.chT;
         M.chN = M.n; M.chType = M.fl.type;
       }
       chH = M.chH; chA = M.chA;
@@ -124,7 +141,12 @@
       if (!w.on[p] || p === b.owner) continue;
       if (p === chH || p === chA) {
         if (M.fl.type === PASS && p === M.fl.to) receiverTarget(M, p);
-        else { interceptPoint(w, p, 0); steerTo(M, p, IP.x, IP.y, World.topSpeed(w, p)); }
+        else {
+          // flat out if he can win it; a clear second to it only keeps after it
+          const mine = p === chH ? M.chHT : M.chAT; const theirs = p === chH ? M.chAT : M.chHT;
+          const second = mine > theirs + CHASE_LOSE;
+          interceptPoint(w, p, 0); steerTo(M, p, IP.x, IP.y, World.topSpeed(w, p) * (second ? CHASE_SECOND : 1));
+        }
         continue;
       }
       Brain.offBall(w, p);
@@ -169,7 +191,7 @@
       case 'clear': kickLoose(M, o, out.tx, out.ty, out.speed, out.loft); break;
       case 'shoot': doShot(M, o, out.ty, out.speed, out.placement, null); break;
       case 'dribble':
-        w.tx[o] = out.tx; w.ty[o] = out.ty; w.want[o] = World.topSpeed(w, o);
+        w.tx[o] = out.tx; w.ty[o] = out.ty; w.want[o] = out.speed; w.ease[o] = 0;
         if (out.takeOn >= 0) { M.toAtt = o; M.toDef = out.takeOn; M.toN = M.n; }
         break;
       default: w.tx[o] = w.px[o]; w.ty[o] = w.py[o]; break;
@@ -463,8 +485,9 @@
           // parried: back out, or round the post for a corner
           const out = Math.abs(b.y - GOAL_Y) > 1.5 && rng() < PARRY_OUT;
           const sy = b.y < GOAL_Y ? -1 : 1;
+          // (it drops off his hands: back into the six-yard area or the edge of the box, not far beyond)
           if (out) { b.vx = dir * (2 + rng() * 2); b.vy = sy * (5 + rng() * 4); }
-          else { b.vx = -dir * (3 + rng() * 5); b.vy = sy * (3 + rng() * 7); }
+          else { b.vx = -dir * (3 + rng() * 3); b.vy = sy * (2 + rng() * 4); }
           b.h = Math.max(b.h, 0.3); b.vh = 2 + rng() * 2;
           b.last = k; b.owner = -1;
           M.fl.type = LOOSE; M.fl.side = sideOf(k); M.fl.from = k; M.kickN = M.n; M.roll.fill(0);
@@ -627,7 +650,11 @@
       // a defender heads it away; close to his own line it may go behind
       const gx = side === 'home' ? 0 : W;
       if (depth < 10 && w.rng() < 0.2) kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
-      else kickLoose(M, p, b.x + dir * 22, b.y + (w.rng() - 0.5) * 20, 16, 0.6);
+      else {
+        // headed away towards a team-mate's area (a second ball to fight for, not into empty grass)
+        Brain.clearTo(w, side, b.x + dir * 22, b.y + (w.rng() - 0.5) * 20, XY2);
+        kickLoose(M, p, XY2.x, XY2.y, 16, 0.9);
+      }
     }
   }
 
@@ -670,6 +697,8 @@
       if (!w.on[q] || M.n < M.nextTk[q]) continue;
       if (w.entry[q].slot.role === 'GK' && !inOwnBox(w, q)) continue;
       const d = hypot(w.px[q] - b.x, w.py[q] - b.y);
+      // (one jockeying him stays off unless the ball comes to him)
+      if (d >= TACKLE_NEAR && !(M.cmQ === q && M.cmO === o && M.n < M.cmN)) continue;
       if (d < bd) { bd = d; best = q; }
     }
     if (best < 0) return;
@@ -697,27 +726,77 @@
     M.emit(ev);
   }
 
-  // The nearest opponent steps in to win the ball (closer the higher his side presses).
+  // The nearest opponent closes the man on the ball down. Far off, the brain has him close at speed;
+  // within JOCKEY_ZONE m he slows and jockeys: goal side, JOCKEY m off the man, matching his pace and
+  // closing only by APPROACH m/s a meter still to go. Within reach (closer the higher his side
+  // presses) he commits and steps in to win it: at COMMIT a second, COMMIT_VULN times that when the
+  // man has just taken it or has his back to goal, COMMIT_LONG more a second he has been on it past
+  // ENGAGE_T, COMMIT_BOX times in the box (a chance on), at once when he is taking him on or
+  // has been left on it for long; a commitment lasts COMMIT_N ticks.
   function engage(M) {
     const w = M.world; const b = w.ball; const o = b.owner;
     const opp = other(sideOf(o)); const olo = firstOf(opp);
     const press = w.tac[opp].press;
-    let reach = ENGAGE[press] != null ? ENGAGE[press] : ENGAGE.mid;
+    const pk = ENGAGE[press] != null ? press : 'mid';
+    let reach = ENGAGE[pk];
     // near his own goal even a deep-lying side closes the man down
     if ((opp === 'home' ? b.x : W - b.x) < W / 3) reach = Math.max(reach, ENGAGE.mid);
     // and nobody is left alone on it for long: after ENGAGE_T s someone goes, from further and further
     const held = w.t - w.brain.gotT;
     if (w.brain.owner === o && held > ENGAGE_T) reach = Math.max(reach, (held - ENGAGE_T) * ENGAGE_V);
-    let best = -1; let bd = reach;
+    // the block's presser (Brain.block); the keeper in his box if he is nearer; the man taken on
+    let best = w.brain.presser[Brain.block(w, opp)];
+    let bd = best >= 0 ? hypot(w.px[best] - b.x, w.py[best] - b.y) : Infinity;
     for (let q = olo; q < olo + 11; q++) {
-      if (!w.on[q]) continue;
-      if (w.entry[q].slot.role === 'GK' && !inOwnBox(w, q)) continue;
+      if (!w.on[q] || w.entry[q].slot.role !== 'GK' || !inOwnBox(w, q)) continue;
       const d = hypot(w.px[q] - b.x, w.py[q] - b.y);
-      if (d < bd || (q === M.toDef && M.toAtt === o)) { if (d < bd) bd = d; best = q; }
+      if (d < bd && d < reach) { best = q; bd = d; }
     }
+    if (M.toAtt === o && w.on[M.toDef]) { best = M.toDef; bd = hypot(w.px[best] - b.x, w.py[best] - b.y); }
     if (best < 0) return;
-    steerTo(M, best, b.x + w.vx[o] * 0.3, b.y + w.vy[o] * 0.3, World.topSpeed(w, best) * 0.95);
+    const top = World.topSpeed(w, best);
+    const gk = w.entry[best].slot.role === 'GK';
+    let commit = M.cmQ === best && M.cmO === o && M.n < M.cmN;
+    if (!commit && (bd < reach || q0(M, o, best))) {
+      const att = dirOf(sideOf(o));
+      const vuln = w.t - w.brain.gotT < 0.4 || w.fx[o] * att < -0.3;
+      const long = w.brain.owner === o && held > ENGAGE_T ? held - ENGAGE_T : 0;
+      // (left on it for long: the man from further off goes straight in, the one on him more and more likely)
+      const now = gk || q0(M, o, best) || (long > 0 && bd > JOCKEY_ZONE)
+        || w.rng() < COMMIT[pk] * (vuln ? COMMIT_VULN : 1) * (1 + long * COMMIT_LONG) * (danger(w, o) ? COMMIT_BOX : 1) * 0.1;
+      if (now) { M.cmQ = best; M.cmO = o; M.cmN = M.n + COMMIT_N; commit = true; }
+    }
+    if (commit) { steerTo(M, best, b.x + w.vx[o] * 0.3, b.y + w.vy[o] * 0.3, top * 0.95); return; }
+    // (further off, the brain has him closing down)
+    const dc = hypot(w.px[best] - w.px[o], w.py[best] - w.py[o]);
+    if (dc > JOCKEY_ZONE) return;
+    // goal side of the man, JOCKEY m off, where he is about to be
+    const ownGx = opp === 'home' ? 0 : W;
+    const lx = w.px[o] + w.vx[o] * 0.3; const ly = w.py[o] + w.vy[o] * 0.3;
+    let ux = ownGx - lx; let uy = GOAL_Y - ly;
+    const ul = hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+    const vo = hypot(w.vx[o], w.vy[o]);
+    // (near his own goal he stands tighter)
+    const jd = (opp === 'home' ? lx : W - lx) < NEAR_GOAL ? JOCKEY_NEAR : JOCKEY[pk];
+    const close = dc - jd;
+    // (on him, he gives ground no quicker than SHUFFLE of his top speed: a man who runs at him has to beat him)
+    const cap = dc < jd + SHUFFLE_R ? top * SHUFFLE : top * PRESS_V[pk];
+    const want = clamp(vo * JOCKEY_MATCH + (close > 0 ? close * APPROACH[pk] : 0), 0, cap);
+    steerTo(M, best, lx + ux * jd, ly + uy * jd, want);
+    w.ease[best] = JOCKEY_EASE; // (shuffling with him, not lunging at each step he takes)
+    // a man jockeyed close is kept honest: close control, unless he is taking him on
+    if (dc < Brain.CONTROL_R && !q0(M, o, best)) {
+      const ctl = Brain.controlSpeed(w, o);
+      if (w.want[o] > ctl) w.want[o] = ctl;
+    }
   }
+  // the man on the ball is in the penalty area he attacks: a chance on, the defender has to go in
+  function danger(w, o) {
+    const x = o < 11 ? W - w.px[o] : w.px[o];
+    return x < 16.5 && w.py[o] > 13.84 && w.py[o] < 54.16;
+  }
+  // a take-on: the man he runs at goes to meet him
+  const q0 = (M, o, d) => M.toAtt === o && M.toDef === d;
 
   // ---------- helpers ----------
   // How high a keeper takes a ball in his box: his physique (jump, presence) decides.
@@ -729,7 +808,7 @@
     const w = M.world;
     w.tx[p] = clamp(x, 0.5, W - 0.5);
     w.ty[p] = clamp(y, 0.5, H - 0.5);
-    w.want[p] = want;
+    w.want[p] = want; w.ease[p] = 0;
     M.OV[p] = 1;
   }
 
@@ -964,6 +1043,7 @@
       }
       if (t < bt) { bt = t; best = p; }
     }
+    M.chT = bt;
     return best;
   }
 

@@ -31,8 +31,8 @@ const kickAll = () => { for (const get of LAZY) get().catch(() => {}); };
 const HALF_S = Engine.HALF_T / 10; // s of sim time per half
 
 const frameOf = (t) => Math.round(t * 10);
-const ballAt = (tr, f) => ({ x: tr.ball[f * 3] / 10, y: tr.ball[f * 3 + 1] / 10, h: tr.ball[f * 3 + 2] / 10 });
-const posAt = (tr, f, p) => ({ x: tr.pos[f * 44 + 2 * p] / 10, y: tr.pos[f * 44 + 2 * p + 1] / 10 });
+const ballAt = (tr, f) => ({ x: tr.ball[f * 3] / Track.SCALE, y: tr.ball[f * 3 + 1] / Track.SCALE, h: tr.ball[f * 3 + 2] / Track.SCALE });
+const posAt = (tr, f, p) => ({ x: tr.pos[f * 44 + 2 * p] / Track.SCALE, y: tr.pos[f * 44 + 2 * p + 1] / Track.SCALE });
 const ownerAt = (tr, f) => {
   for (let p = 0; p < 22; p++) if (tr.flags[f * 22 + p] & Track.HAS_BALL) return p;
   return -1;
@@ -123,9 +123,10 @@ test('time only moves forward and every event has a time', () => {
     }
     assert.ok(r.track.n >= frameOf(t), 'track covers the events');
   }
-  const m = Engine.create(strong, weaker, 4);
+  const m = Engine.create(strong, weaker, 1); // (a first half with 14 s or more of added time)
   m.advance(Infinity);
   const k1 = m.events[0].t;
+  assert.ok(m.events.find((e) => e.type === 'half').t > k1 + HALF_S + 14, 'the first half runs 14 s into added time');
   assert.deepEqual(m.minuteAt(k1 + HALF_S / 2), { minute: 22, plus: 0 });
   assert.deepEqual(m.minuteAt(k1 + HALF_S), { minute: 45, plus: 0 });
   assert.deepEqual(m.minuteAt(k1 + HALF_S + 14), { minute: 45, plus: 1 });
@@ -537,9 +538,11 @@ test('offside is judged at the moment of the pass', () => {
       if (e.type !== 'offside') return;
       n++;
       const fp = pidOf(e.side, e.from); const rp = pidOf(e.side, e.to);
-      // the pass: the last frame the passer had the ball, or the restart he took
+      // the pass: the last frame the passer had the ball or went up for it (a header), or the
+      // restart he took
       let f = frameOf(e.t);
-      while (f > 0 && !(tr.flags[f * 22 + fp] & Track.HAS_BALL)) f--;
+      while (f > 0 && !(tr.flags[f * 22 + fp] & (Track.HAS_BALL | Track.JUMP))) f--;
+      if (!(tr.flags[f * 22 + fp] & Track.HAS_BALL)) while (f > 0 && (tr.flags[(f - 1) * 22 + fp] & Track.JUMP)) f--; // (the jump's first frame)
       const rs = r.events.slice(0, i).reverse().find((x) => RESTARTS.includes(x.type));
       if (rs && rs.side === e.side && rs.holder === e.from && frameOf(rs.t) > f) f = frameOf(rs.t);
       assert.ok(frameOf(e.t) - f < 120, `seed ${s}: no pass found for the offside at ${e.t}`);
@@ -888,7 +891,7 @@ const svw = lazy(() => pool(1, SVW_N + 1, (c, s) => {
       const fp = pid(e.side, e.from); const rp = pid(e.side, e.to);
       let f = Math.round(e.t * 10);
       while (f > 0 && !(tr.flags[f * 22 + fp] & c.Track.HAS_BALL)) f--;
-      const x = (g) => tr.pos[g * 44 + 2 * rp] / 10;
+      const x = (g) => tr.pos[g * 44 + 2 * rp] / c.Track.SCALE;
       const fwd = (x(f) - x(Math.max(0, f - 10))) * (e.side === 'home' ? 1 : -1);
       if (fwd > 1) o.fromRuns++;
     }
@@ -1082,7 +1085,7 @@ function skillJob(c, s) {
     case 'wins': {
       // balls the away side loses in open play, and how many of them in its own half (the home side's attacking half)
       const won = ev.filter((e) => e.type === 'intercept' && e.side === 'away' && !SET.includes(e.kind));
-      return [won.length, won.filter((e) => r.track.ball[Math.round(e.t * 10) * 3] / 10 > c.W / 2).length];
+      return [won.length, won.filter((e) => r.track.ball[Math.round(e.t * 10) * 3] / c.Track.SCALE > c.W / 2).length];
     }
     case 'kinds': {
       const n = (k) => count((e) => (e.type === 'pass' || e.type === 'intercept') && e.side === 'home' && k.includes(e.kind));
@@ -1300,7 +1303,7 @@ const STREAM = lazy(() => pool(1, 41, (c, s) => {
   // frame since the previous event
   const near = (p, f0, f1) => {
     for (let g = Math.max(0, f0); g <= f1; g++) {
-      if (Math.hypot(tr.pos[g * 44 + 2 * p] / 10 - tr.ball[g * 3] / 10, tr.pos[g * 44 + 2 * p + 1] / 10 - tr.ball[g * 3 + 1] / 10) <= 2) return true;
+      if (Math.hypot(tr.pos[g * 44 + 2 * p] / c.Track.SCALE - tr.ball[g * 3] / c.Track.SCALE, tr.pos[g * 44 + 2 * p + 1] / c.Track.SCALE - tr.ball[g * 3 + 1] / c.Track.SCALE) <= 2) return true;
     }
     return false;
   };
@@ -1360,13 +1363,13 @@ const SHOT_SPOTS = lazy(() => pool(1, 61, (c, s) => {
     const sp = e.side === 'home' ? e.from : 11 + e.from;
     let f = Math.round(e.t * 10);
     const f1 = f - 60; // (6 s: a free kick wide may roll on for a while before it is out)
-    const bx = (g) => tr.ball[g * 3] / 10; const by = (g) => tr.ball[g * 3 + 1] / 10;
-    const near = (g, m) => Math.hypot(bx(g) - tr.pos[g * 44 + 2 * sp] / 10, by(g) - tr.pos[g * 44 + 2 * sp + 1] / 10) <= m;
+    const bx = (g) => tr.ball[g * 3] / c.Track.SCALE; const by = (g) => tr.ball[g * 3 + 1] / c.Track.SCALE;
+    const near = (g, m) => Math.hypot(bx(g) - tr.pos[g * 44 + 2 * sp] / c.Track.SCALE, by(g) - tr.pos[g * 44 + 2 * sp + 1] / c.Track.SCALE) <= m;
     const fe = f;
     while (f > f1 && f > 0 && !near(f, 1.6)) f--;
     if (f <= f1 || f <= 0) { f = fe; while (f > f1 && f > 0 && !near(f, 2.5)) f--; } // (a free kick: he may stand further off)
     const gx = e.side === 'home' ? c.W : 0;
-    const x = tr.pos[f * 44 + 2 * sp] / 10; const y = tr.pos[f * 44 + 2 * sp + 1] / 10;
+    const x = tr.pos[f * 44 + 2 * sp] / c.Track.SCALE; const y = tr.pos[f * 44 + 2 * sp + 1] / c.Track.SCALE;
     if (Math.abs(gx - x) > 16.5 || Math.abs(y - c.H / 2) > 20.16) o.out++;
     if (Math.hypot(gx - x, c.H / 2 - y) > 35.5) o.far++;
   }
@@ -1407,4 +1410,105 @@ test('every formation and tactic pairing finishes with sane numbers', async () =
   }
   const avg = rows.reduce((t, m) => t + m.goals, 0) / rows.length;
   assert.ok(avg > 1.5 && avg < 4.5, `${avg.toFixed(2)} goals a match over the sweep`);
+});
+
+// ---------- movement, read off the track (seeds 1..6, the cached matches) ----------
+// Measured as the controller's scripts do: speeds frame to frame, the defending side's shape while
+// the other side has the ball, the attacking side's depth with the ball in the final third.
+const MOVE = (() => {
+  let m = null;
+  return () => {
+    if (m) return m;
+    const SC = Track.SCALE; const OFF = Track.OFF;
+    const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(p * (s.length - 1))]; };
+    const bands = [0, 0, 0, 0]; let ticks = 0;
+    const jockey = []; const len = []; const sd = []; const backD = []; const fbD = []; const inF = []; const behind = [];
+    let lonely = 0;
+    for (const s of SEEDS) {
+      const tr = play(s).track; const n = tr.n; const P = tr.pos;
+      for (let p = 0; p < 22; p++) {
+        for (let i = 1; i < n; i++) {
+          const a = P[(i - 1) * 44 + 2 * p]; const b = P[i * 44 + 2 * p];
+          if (a === OFF || b === OFF) continue;
+          const v = Math.hypot(b - a, P[i * 44 + 2 * p + 1] - P[(i - 1) * 44 + 2 * p + 1]) / SC / 0.1;
+          ticks++; bands[v < 2 ? 0 : v < 4 ? 1 : v <= 5.5 ? 2 : 3]++;
+        }
+      }
+      let run = 0;
+      for (let i = 1; i < n; i++) {
+        const h = ownerAt(tr, i);
+        const bx = tr.ball[i * 3] / SC; const by = tr.ball[i * 3 + 1] / SC; const bh = tr.ball[i * 3 + 2] / SC;
+        // a lonely ball: loose on the ground in the pitch, nobody within 6 m, for 1.5 s or more
+        let nd = Infinity;
+        for (let p = 0; p < 22; p++) { const x = P[i * 44 + 2 * p]; if (x !== OFF) nd = Math.min(nd, Math.hypot(x / SC - bx, P[i * 44 + 2 * p + 1] / SC - by)); }
+        if (h < 0 && bx > 0 && bx < W && by > 0 && by < H && bh < 0.5 && nd > 6) run++;
+        else { if (run >= 15) lonely++; run = 0; }
+        if (h < 0) continue;
+        const hx = P[i * 44 + 2 * h] / SC; const hy = P[i * 44 + 2 * h + 1] / SC;
+        // the nearest defender 1.5-4 m from the man on the ball
+        const lo = h < 11 ? 11 : 0; let best = -1; let bd = Infinity;
+        for (let k = lo; k < lo + 11; k++) { const x = P[i * 44 + 2 * k]; if (x === OFF) continue; const d = Math.hypot(x / SC - hx, P[i * 44 + 2 * k + 1] / SC - hy); if (d < bd) { bd = d; best = k; } }
+        if (best >= 0 && bd >= 1.5 && bd < 4 && P[(i - 1) * 44 + 2 * best] !== OFF) {
+          jockey.push(Math.hypot(P[i * 44 + 2 * best] - P[(i - 1) * 44 + 2 * best], P[i * 44 + 2 * best + 1] - P[(i - 1) * 44 + 2 * best + 1]) / SC / 0.1);
+        }
+        if (i % 5) continue;
+        for (const side of [0, 1]) {
+          const lu = side ? weaker : strong; const sl = side * 11; const attacking = h >= sl && h < sl + 11;
+          const depth = (x) => (side ? W - x : x);
+          const xs = []; const back = []; const fb = []; let nF = 0; let nB = 0;
+          for (let k = 1; k < 11; k++) {
+            const x = P[i * 44 + 2 * (sl + k)]; if (x === OFF) continue;
+            const X = x / SC; xs.push(X);
+            if (lu[k].slot.role === 'DEF') { back.push(X); if (lu[k].slot.y < 20 || lu[k].slot.y > 48) fb.push(depth(X)); }
+            if (depth(X) > 70) nF++;
+            if (depth(X) < depth(bx)) nB++;
+          }
+          if (!attacking) {
+            len.push(Math.max(...xs) - Math.min(...xs));
+            if (back.length >= 3) { const mu = back.reduce((t, v) => t + v, 0) / back.length; sd.push(Math.sqrt(back.reduce((t, v) => t + (v - mu) ** 2, 0) / back.length)); }
+          } else if (depth(bx) > 70) {
+            backD.push(Math.min(...back.map(depth))); if (fb.length) fbD.push(fb.reduce((t, v) => t + v, 0) / fb.length);
+            inF.push(nF); behind.push(nB);
+          }
+        }
+      }
+    }
+    m = {
+      slow: bands[0] / ticks, mid: (bands[1] + bands[2]) / ticks, fast: bands[3] / ticks, jockey: q(jockey, 0.5),
+      len: q(len, 0.5), len90: q(len, 0.9), sd: q(sd, 0.5), sd90: q(sd, 0.9),
+      back: q(backD, 0.5), fb: q(fbD, 0.5), inF: q(inF, 0.5), behindMin: q(behind, 0.05), lonely: lonely / SEEDS.length,
+    };
+    return m;
+  };
+})();
+
+test('movement: players jog most of the time, walking and sprinting are the exceptions', () => {
+  const m = MOVE();
+  assert.ok(m.fast <= 0.15, `above 5.5 m/s ${(100 * m.fast).toFixed(1)} %`);
+  assert.ok(m.slow <= 0.32, `below 2 m/s ${(100 * m.slow).toFixed(1)} %`);
+  assert.ok(m.mid >= 0.5, `2-5.5 m/s ${(100 * m.mid).toFixed(1)} %`);
+});
+
+test('the nearest defender jockeys the man on the ball: median 2.5 m/s or less at 1.5-4 m', () => {
+  const m = MOVE();
+  assert.ok(m.jockey <= 2.5, `median ${m.jockey.toFixed(2)} m/s`);
+});
+
+test('out of possession the block stays compact and the back line flat', () => {
+  const m = MOVE();
+  assert.ok(m.len <= 36 && m.len90 <= 44, `length median ${m.len.toFixed(1)} m, p90 ${m.len90.toFixed(1)} m`);
+  assert.ok(m.sd <= 2.5 && m.sd90 <= 7, `back line x sd median ${m.sd.toFixed(1)} m, p90 ${m.sd90.toFixed(1)} m`);
+});
+
+test('in possession the side pushes up with the ball, and keeps men behind it', () => {
+  const m = MOVE();
+  assert.ok(m.back >= 45, `back line ${m.back.toFixed(1)} m with the ball in the final third`);
+  assert.ok(m.fb >= 58, `full-backs ${m.fb.toFixed(1)} m`);
+  assert.ok(m.inF >= 5, `${m.inF} outfielders in the final third`);
+  assert.ok(m.behindMin >= 2, `${m.behindMin} outfielders behind the ball (5th percentile)`);
+});
+
+test('a loose ball is not left lying with nobody near it', () => {
+  const m = MOVE();
+  assert.ok(m.lonely <= 6, `${m.lonely.toFixed(1)} lonely balls a match`);
 });

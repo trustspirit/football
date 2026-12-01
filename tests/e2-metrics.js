@@ -24,11 +24,11 @@ const RESTART_KINDS = new Set(['throw', 'corner', 'fkcross']);
 const SHOTS = new Set(['goal', 'save', 'miss']);
 
 // ---------- track helpers ----------
-const ballX = (tr, f) => tr.ball[f * 3] / 10;
-const ballY = (tr, f) => tr.ball[f * 3 + 1] / 10;
-const ballH = (tr, f) => tr.ball[f * 3 + 2] / 10;
-const posX = (tr, f, p) => tr.pos[f * 44 + 2 * p] / 10;
-const posY = (tr, f, p) => tr.pos[f * 44 + 2 * p + 1] / 10;
+const ballX = (tr, f) => tr.ball[f * 3] / Track.SCALE;
+const ballY = (tr, f) => tr.ball[f * 3 + 1] / Track.SCALE;
+const ballH = (tr, f) => tr.ball[f * 3 + 2] / Track.SCALE;
+const posX = (tr, f, p) => tr.pos[f * 44 + 2 * p] / Track.SCALE;
+const posY = (tr, f, p) => tr.pos[f * 44 + 2 * p + 1] / Track.SCALE;
 const isOn = (tr, f, p) => tr.pos[f * 44 + 2 * p] !== Track.OFF && !(tr.flags[f * 22 + p] & Track.LEAVING);
 const has = (tr, f, p) => (tr.flags[f * 22 + p] & Track.HAS_BALL) !== 0;
 const pidOf = (side, i) => (side === 'home' ? i : 11 + i);

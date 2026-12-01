@@ -45,6 +45,9 @@
   const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
   const MIN_PER_TICK = 45 / HALF_T; // game minutes a tick (stamina)
   const FETCH = 2.5; // m per tick the ball is brought back to a dead-ball spot
+  const HAND_R = 6; // m: a ball out of play is put on the spot once the taker is this close to it
+  const SETUP_V = 0.7; const SETUP_FAR = 25; const TAKER_V = 0.8; // shares of top speed taking up positions for a kick-off, the taker going to the ball
+  const MIND_D = 2.5; // m to the side of the ball the man standing over a free kick waits
   const SETUP = 0; const PLAY = 1; const CELEB = 2;
   const clamp = Sim.clamp;
   const eff = Sim.eff;
@@ -90,13 +93,14 @@
       roll: new Uint8Array(22), // this ball: 0 not tried yet, 1 gets a touch, 2 missed it
       pbx: W / 2, pby: H / 2, pbh: 0, // ball before this tick's step
       rcvP: -1, rcvX: 0, rcvY: 0, // the receiver's meeting point
-      chH: -1, chA: -1, chN: -1, chType: 0, // who goes for the loose ball, chosen at tick chN
+      chH: -1, chA: -1, chN: -1, chType: 0, chHT: 0, chAT: 0, chT: 0, // who goes for the loose ball, chosen at tick chN
       dkx: 0, dky: 0, dtx: 0, dty: 0, // keeper's dive: take-off this tick, target
       lp: { side: '', from: -1, to: -1, n: -1, ax: 0, ot: false }, // last completed pass (ax: where the passer stood)
       passY: 0, passFrom: 0, swS: 0, // the pass in flight: where it was played from, the flank it was drawn to
       rbN: -1, rbSide: '', // the last save / woodwork: tick, side that shot
       cel: { side: 'home', scorer: -1, n0: 0 },
       kickN: -1, toAtt: -1, toDef: -1, toN: 0, // take-on in progress
+      cmQ: -1, cmO: -1, cmN: 0, // the man committed to winning it (e2-play engage), on whom, until when
       out: { action: 'hold', to: -1, tx: 0, ty: 0, speed: 0, loft: 0, placement: 0, takeOn: -1 },
       OV: new Uint8Array(22), OVP: new Uint8Array(22), // engine steers this player (this tick / last tick)
       KX: new Float64Array(22), KY: new Float64Array(22), // kick-off spots
@@ -390,7 +394,7 @@
       const side = sideOf(p); const dir = dirOf(side);
       let x; let y;
       if (p === R.taker) { x = R.sx; y = R.sy; }
-      else if (p === R.partner) { x = W / 2 - dir * 1.5; y = GOAL_Y + 6; }
+      else if (p === R.partner) { x = W / 2 - dir * 1.5; y = GOAL_Y + 4; }
       else {
         Shape.shapeSpot(w.entry[p].slot, w.tac[side], 50, 50, side === kickSide, SPOT);
         x = World.pitchX(side, SPOT.d); y = World.pitchY(side, SPOT.w);
@@ -445,7 +449,9 @@
         for (let q = olo; q < olo + 11; q++) {
           if (w.on[q] && Math.abs(w.px[q] - w.px[p]) < 2.2 && Math.abs(w.py[q] - w.py[p]) < 2.2) { side = p < 11 ? 3 : -3; break; }
         }
-        Play.steerTo(M, p, M.KX[p], M.KY[p] + side, World.topSpeed(w, p));
+        // (strolling back after a goal; from far off, at half time, he hurries)
+        const far = hypot(M.KX[p] - w.px[p], M.KY[p] - w.py[p]) > SETUP_FAR;
+        Play.steerTo(M, p, M.KX[p], M.KY[p] + side, World.topSpeed(w, p) * (far ? 1 : SETUP_V));
       }
       const set = hypot(b.x - R.x, b.y - R.y) < 0.05 && linedUp(M);
       if (set) { if (R.setN < 0) R.setN = M.n; } else if (!R.forced) R.setN = -1;
@@ -460,17 +466,28 @@
     }
     const dir = dirOf(R.side);
     const sp = R.type === 'freekick' || R.type === 'penalty';
+    // a free kick whose taker is still on his way: the nearest team-mate stands over the ball
+    let minder = -1;
+    if (R.type === 'freekick' && hypot(w.px[R.taker] - R.x, w.py[R.taker] - R.y) > HAND_R) {
+      let md = Infinity; const lo = firstOf(R.side);
+      for (let q = lo; q < lo + 11; q++) {
+        if (!w.on[q] || q === R.taker || M.downN[q] || busy(M, q) || w.entry[q].slot.role === 'GK' || Squad.leaving(M, q)) continue;
+        const d = hypot(w.px[q] - R.x, w.py[q] - R.y);
+        if (d < md) { md = d; minder = q; }
+      }
+    }
     for (let p = 0; p < 22; p++) {
       if (!w.on[p]) continue;
       if (Squad.leaving(M, p)) { Squad.walkOff(M, p); continue; }
+      if (p === minder) { Play.steerTo(M, p, R.x, R.y + (R.y < GOAL_Y ? MIND_D : -MIND_D), World.topSpeed(w, p) * 0.7); continue; }
       if (M.downN[p]) { Play.steerTo(M, p, w.px[p], w.py[p], 0); continue; } // fouled: down for a moment
-      if (p === R.taker) { Play.steerTo(M, p, R.sx, R.sy, World.topSpeed(w, p)); continue; }
+      if (p === R.taker) { Play.steerTo(M, p, R.sx, R.sy, World.topSpeed(w, p) * TAKER_V); continue; }
       // corner / crossed free kick: the men in the box and their markers (goal side)
       if (M.BOX[p] >= 0) { Play.steerTo(M, p, M.BX[M.BOX[p]], M.BY[M.BOX[p]], World.topSpeed(w, p) * 0.85); continue; }
       // (a marker takes up his man's box spot goal side: following the man himself, he would shove
       // him back out of the box)
       const a = M.MARK[p];
-      if (a >= 0) { const k = M.BOX[a]; Play.steerTo(M, p, M.BX[k] + dir * Setpiece.MARK_D, M.BY[k], World.topSpeed(w, p)); continue; }
+      if (a >= 0) { const k = M.BOX[a]; Play.steerTo(M, p, M.BX[k] + dir * Setpiece.MARK_D, M.BY[k], World.topSpeed(w, p) * 0.85); continue; }
       if (sp && Setpiece.place(M, p)) continue;
       Brain.offBall(w, p);
       if (R.type === 'freekick') Setpiece.keepAway(M, p);
@@ -552,7 +569,8 @@
         Play.steerTo(M, p, (C.side === 'home' ? W : 0) - dir * 4, w.py[s] < GOAL_Y ? 4 : H - 4, World.topSpeed(w, p) * 0.8);
       } else if (sideOf(p) === C.side && w.entry[p].slot.role !== 'GK') {
         Play.steerTo(M, p, w.px[s], w.py[s], World.topSpeed(w, p) * 0.9);
-      } else Play.steerTo(M, p, M.KX[p], M.KY[p], World.topSpeed(w, p) * 0.7);
+      } else if (p === M.rs.taker) Play.steerTo(M, p, M.rs.sx, M.rs.sy, World.topSpeed(w, p)); // (straight to the ball)
+      else Play.steerTo(M, p, M.KX[p], M.KY[p], World.topSpeed(w, p) * 0.7);
     }
     if (M.n - C.n0 >= CELEB_T) {
       if (M.blowPending) { M.phase = SETUP; blow(M); return; }
@@ -567,7 +585,19 @@
     if (M.phase === CELEB) {
       if (M.n - M.cel.n0 < 10) return;
       tx = W / 2; ty = GOAL_Y;
-    } else { tx = M.rs.x; ty = M.rs.y; }
+    } else if (M.rs.type === 'kickoff' && M.rs.taker >= 0 && M.world.on[M.rs.taker]
+      && hypot(M.world.px[M.rs.taker] - M.rs.x, M.world.py[M.rs.taker] - M.rs.y) > HAND_R) {
+      // the man kicking off brings it to the spot with him
+      const tk = M.rs.taker; const w = M.world;
+      tx = w.px[tk] + w.fx[tk] * 0.6; ty = w.py[tk] + w.fy[tk] * 0.6;
+    } else {
+      tx = M.rs.x; ty = M.rs.y;
+      // a ball gone out stays with the ball boy until the taker is nearly there (it is not left
+      // lying on the pitch with nobody near it)
+      const tk = M.rs.taker;
+      const out = b.x < 0 || b.x > W || b.y < 0 || b.y > H;
+      if (out && M.rs.type !== 'kickoff' && tk >= 0 && M.world.on[tk] && hypot(M.world.px[tk] - tx, M.world.py[tk] - ty) > HAND_R) return;
+    }
     const dx = tx - b.x; const dy = ty - b.y;
     const d = hypot(dx, dy);
     if (d <= FETCH) { b.x = tx; b.y = ty; } else { b.x += (dx / d) * FETCH; b.y += (dy / d) * FETCH; }

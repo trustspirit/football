@@ -41,6 +41,9 @@
       vx: new Float64Array(22), vy: new Float64Array(22),
       tx: new Float64Array(22), ty: new Float64Array(22),
       want: new Float64Array(22),
+      // pacing (s): > 0 = no hurry, he aims to get there in about this long (speed <= distance / ease),
+      // so he eases into his spot at a walk; 0 = as fast as want allows (a run with a purpose)
+      ease: new Float64Array(22),
       sx: new Float64Array(22), sy: new Float64Array(22), // shove this tick (scratch)
       fx: new Float64Array(22), fy: new Float64Array(22), // facing (unit vector)
       on: new Uint8Array(22),
@@ -75,7 +78,7 @@
 
   function place(world, p, x, y) {
     world.px[p] = x; world.py[p] = y;
-    world.tx[p] = x; world.ty[p] = y;
+    world.tx[p] = x; world.ty[p] = y; world.ease[p] = 0;
     world.vx[p] = 0; world.vy[p] = 0;
     if (world.ball.owner === p) syncBall(world);
   }
@@ -102,7 +105,7 @@
   }
 
   function stepPlayers(world, dt) {
-    const { px, py, vx, vy, tx, ty, want, on, fx, fy, sx, sy, group } = world;
+    const { px, py, vx, vy, tx, ty, want, ease, on, fx, fy, sx, sy, group } = world;
     const owner = world.ball.owner;
     for (let p = 0; p < 22; p++) {
       if (!on[p]) continue;
@@ -115,6 +118,7 @@
       // braking-aware: never faster than he can still stop from (80 % of his acceleration)
       let sp = Math.sqrt(2 * BRAKE * acc * d);
       if (sp > cap) sp = cap;
+      if (ease[p] > 0 && sp > d / ease[p]) sp = d / ease[p];
       if (sp > d / dt) sp = d / dt;
       if (d < 0.05) sp = 0;
       let dvx = (d > 0 ? (dx / d) * sp : 0) - vx[p];

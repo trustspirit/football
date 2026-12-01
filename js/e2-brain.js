@@ -28,7 +28,7 @@
   const firstOf = (side) => (side === 'home' ? 0 : 11);
 
   // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; SHOOT_XG and MID_* in the final fix round) ----
-  const SHOOT_XG = 0.14; // shoot above this xG (lower for good finishers and attacking sides)
+  const SHOOT_XG = 0.19; // shoot above this xG (lower for good finishers and attacking sides)
   const SHOOT_MAX = 35; // m: never shoot from further out
   const DIRECTNESS = 1.5; // forward/through passes worth more, square/back passes less
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
@@ -49,7 +49,19 @@
   const HOLD_FREE = 4; const HOLD_FADE = 4; // s on the ball before holding it loses its appeal, gone after another HOLD_FADE
   const GK_COME = 0.025; // s of extra reach per point of keeper physical over 75 when coming for a high ball
   const PRESS_DIST = { high: 2.8, mid: 5.2, low: 7 }; // stand-off of the man pressing
-  const COVER = { high: 2, mid: 7, low: 7 }; // m: the second man stands this much behind the first (a high press: close behind)
+  const COVER = { high: 4, mid: 9, low: 9 }; // m: the second man stands this much behind the first (a high press: close behind)
+  const COVER_FAR = 8;
+  // Out of possession the rest hold a zonal block: midfield and attack close up on the back line to
+  // COMPACT of their distance from it, the block slides BLOCK_Y of the way across to the ball, a man
+  // steps at most ZONE_PULL m out of his zone towards an opponent within ZONE_R m of it, and runs
+  // back into it from more than ZONE_RUN m off (otherwise he shuffles, easing in over ZONE_EASE s).
+  // A defender presses or covers only with the ball within DEF_STEP m in front of the line. The
+  // block is at most BLOCK_LEN m long: the line steps up behind a high front.
+  const COMPACT = 0.8; const BLOCK_Y = 0.1; const ZONE_PULL = 4; const ZONE_R = 10;
+  const ZONE_RUN = 8; const ZONE_EASE = 0.25; const DEF_STEP = 4; const ZONE_CLEAR = 16; const DANGER = 35;
+  const BLOCK_LEN = 40; const LINE_BALL = 6; const LINE_MEET = 99; const PRESS_SWAP = 1;
+  const BACK_RUN = 6; // m: further than this in front of his zone, he runs back into the block
+  const LINE_RUN = 3; // m: a defender further than this from his place in the line runs to it
   const PRESS_SPEED = { high: 0.85, mid: 0.76, low: 0.64 }; // share of top speed closing down
   // Shape moves the block by mentality and (out of possession) by the press; here the press and the
   // pass choice do much of that, so the block moves only part of the way (SHIFT_K, MSHIFT_K of it),
@@ -77,10 +89,22 @@
   // Offside: the passer sees a man sprinting in behind where he was LAG s ago (the eye lags a fast
   // runner), and in MISREAD of his decisions (less for good passers) does not see one running in
   // behind up to MISREAD_M m past the line; a man drifting back from offside he always sees.
-  const LAG = 0.8;
+  const LAG = 1.1;
   const MISREAD = 0.4;
   const MISREAD_M = 3;
   const JUDGE = 0.4; // safety misjudged by up to this much (pas 55; none at 95)
+  // Movement intensity: off the ball a man walks or jogs into his spot (JOG of his top speed, easing
+  // in over EASE s: speed <= distance / EASE) and runs only with a purpose: a run in behind, a box
+  // run, a counter (COUNTER_T s after his side won it, RUN of top speed to a spot COUNTER_D m or more
+  // ahead), getting up with the play (PUSH_RUN m or more behind his spot), a recovery when the ball
+  // is behind him in his own third (RECOVER of top speed; a defender caught upfield of the ball goes
+  // flat out), or when he is FAR m or more out of position (RUN).
+  const JOG = 0.5; const JOG_MAX = 3.8; const RUN = 0.68; const RECOVER = 0.85; const EASE = 0.25;
+  const FAR = 20; const COUNTER_T = 4; const COUNTER_D = 12;
+  const jogOf = (top) => (top * JOG < JOG_MAX ? top * JOG : JOG_MAX); // m/s
+  // on the ball with a man within CONTROL_R m (and not taking him on): close control at CONTROL of
+  // his top speed, CONTROL_FINAL in the final third (he drives at the box)
+  const CONTROL_R = 5; const CONTROL = 0.4; const CONTROL_FINAL = 0.5;
 
   // ---- scratch (shared by every call; nothing here survives a call) ----
   const OX = new Float64Array(11); const OY = new Float64Array(11); const OS = new Float64Array(11);
@@ -120,8 +144,13 @@
       runFor: new Int16Array(22), // the passer the run is for
       runAt: new Float64Array(22), // when that passer was due to play it
       reset: new Uint8Array(22), // 1 = a run came to nothing: get back and settle before the next
+      nearT: new Float64Array(22), // when the man on the ball last made him look again (offBall)
       beat: new Uint8Array(22), // 1 = beaten by the current owner on this carry (e2-play)
       carryX: 0, carryY: 0, gotT: 0, // where and when the current owner got the ball
+      possSide: '', possT: 0, // the side last seen in possession and since when
+      // the defending block of each side (0 home, 1 away), worked out once a tick (block()):
+      // its back line (m from its own goal line), the presser and the cover man
+      blkT: new Float64Array([-1, -1]), lineD: new Float64Array(2), presser: new Int8Array([-1, -1]), cover: new Int8Array([-1, -1]),
       owner: -2, // ball owner last seen by the brain
     };
     for (let p = 0; p < 22; p++) {
@@ -143,6 +172,7 @@
   function sync(world) {
     const br = world.brain || init(world);
     const o = world.ball.owner;
+    if (o >= 0 && sideOf(o) !== br.possSide) { br.possSide = sideOf(o); br.possT = world.t; }
     if (o !== br.owner) {
       br.owner = o;
       if (o >= 0) {
@@ -158,13 +188,19 @@
     return world.ball.owner === p && world.t >= world.brain.nextOn[p] - 1e-9;
   }
 
-  // Base position (Shape.shapeSpot with the real ball) in pitch meters, into out {x, y}.
+  // Base position (Shape.shapeSpot with the ball LEAD s on) in pitch meters, into out {x, y}.
+  const LEAD = 0.8;
+  const ADJUST_AT = 1.5; const ADJUST = 2.5; // m
+  const OFF_T0 = 0.5; const OFF_T1 = 0.5;
+  const NEAR_T = 0.3; const ZONE_NEAR = 11; // s, m // s between off-ball decisions: OFF_T0 + up to OFF_T1
   function homeSpot(world, p, out, inPoss) {
     const side = sideOf(p);
     const b = world.ball;
     const ip = inPoss == null ? possOf(world) === side : inPoss;
     const tac = tacOf(world, side);
-    Shape.shapeSpot(world.entry[p].slot, tac, World.frameD(side, b.x), World.frameW(side, b.y), ip, SPOT);
+    // (where the ball is going: the shape shifts as a pass is played, not after it arrives)
+    const bx = clamp(b.x + b.vx * LEAD, 0, W); const by = clamp(b.y + b.vy * LEAD, 0, H);
+    Shape.shapeSpot(world.entry[p].slot, tac, World.frameD(side, bx), World.frameW(side, by), ip, SPOT);
     // (out of possession, Shape moves the block by the press: here the presser and the stand-off do
     // much of that, so the block moves only part of the way)
     if (!ip && world.entry[p].slot.role !== 'GK') SPOT.d -= (PRESS_SHIFT[tac.press] || 0) * (1 - SHIFT_K);
@@ -246,9 +282,8 @@
 
     // clear: under pressure in his own box
     if (depth < BOX_X && by > BOX_Y0 && by < BOX_Y1 && press < 4) {
-      const tx = clamp(World.pitchX(side, 40 + rng() * 15), 2, W - 2);
-      const ty = by < GOAL_Y ? 6 + rng() * 14 : H - 6 - rng() * 14;
-      return setOut(out, 'clear', -1, tx, ty, 28, 1);
+      clearTo(world, side, clamp(World.pitchX(side, 40 + rng() * 15), 2, W - 2), by < GOAL_Y ? 6 + rng() * 14 : H - 6 - rng() * 14, XY);
+      return setOut(out, 'clear', -1, XY.x, XY.y, 28, CLEAR_LOFT);
     }
 
     // ---- pass candidates: each team-mate's feet and the space in front of him ----
@@ -431,12 +466,39 @@
     if (dScore > 0) {
       r -= Math.exp((SOFT * (dScore - top)) / T);
       if (r <= 0) {
-        out = setOut(out, 'dribble', -1, dX, dY, World.topSpeed(world, p), 0);
+        // (pressed and not taking the man on: close control, the ball kept near; in space: at pace)
+        const ds = takeOn < 0 && press < CONTROL_R ? controlSpeed(world, p) : World.topSpeed(world, p);
+        out = setOut(out, 'dribble', -1, dX, dY, ds, 0);
         out.takeOn = takeOn;
         return out;
       }
     }
     return setOut(out, 'hold', -1, world.px[p], world.py[p], 0, 0);
+  }
+
+  // A clearance or headed clearance meant for (tx, ty) goes towards the team-mate nearest that spot
+  // (within CLEAR_R m of it, outfield), up to CLEAR_ERR m off him: a second ball, not empty grass.
+  // Into out {x, y}.
+  const CLEAR_R = 40; const CLEAR_ERR = 4;
+  const CLEAR_LOFT = 1.4; // high, so it comes down near him rather than skidding on
+  function clearTo(world, side, tx, ty, out) {
+    const lo = firstOf(side);
+    let best = -1; let bd = CLEAR_R;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!world.on[q] || world.entry[q].slot.role === 'GK' || q === world.ball.last) continue;
+      const d = hypot(world.px[q] - tx, world.py[q] - ty);
+      if (d < bd) { bd = d; best = q; }
+    }
+    const rng = world.rng;
+    if (best >= 0) { tx = world.px[best] + (rng() - 0.5) * 2 * CLEAR_ERR; ty = world.py[best] + (rng() - 0.5) * 2 * CLEAR_ERR; }
+    out.x = clamp(tx, 2, W - 2); out.y = clamp(ty, 2, H - 2);
+    return out;
+  }
+
+  // m/s: the man on the ball closely pressed keeps it near him
+  function controlSpeed(world, p) {
+    const depth = p < 11 ? world.ball.x : W - world.ball.x;
+    return World.topSpeed(world, p) * (depth > (2 * W) / 3 ? CONTROL_FINAL : CONTROL);
   }
 
   // A shot from (bx, by): into the side away from the keeper, placed and struck by his shooting.
@@ -470,7 +532,7 @@
     const b = world.ball;
     if (b.owner === p) return;
     if (world.entry[p].slot.role === 'GK') { keeper(world, p); return; }
-    // react to the ball changing hands within a moment, otherwise every 0.5..1 s
+    // react to the ball changing hands within a moment, otherwise every OFF_T0..OFF_T0 + OFF_T1 s
     if (br.seen[p] !== b.owner) {
       br.seen[p] = b.owner;
       const react = world.t + 0.1 + world.rng() * 0.25;
@@ -478,11 +540,66 @@
     }
     // a runner whose pass did not come turns back at once
     if (br.run[p] && b.owner === br.runFor[p] && world.t > br.runAt[p] + RUN_STALE) br.nextOff[p] = world.t;
+    // a defender the man on the ball comes near looks again at once (no more than every NEAR_T s)
+    if (world.t < br.nextOff[p] - 1e-9 && b.owner >= 0 && sideOf(b.owner) !== sideOf(p) && world.t - br.nearT[p] >= NEAR_T
+      && hypot(world.px[p] - b.x, world.py[p] - b.y) < ZONE_NEAR) { br.nearT[p] = world.t; br.nextOff[p] = world.t; }
     if (world.t < br.nextOff[p] - 1e-9) return;
-    br.nextOff[p] = world.t + 0.5 + world.rng() * 0.5;
+    br.nextOff[p] = world.t + OFF_T0 + world.rng() * OFF_T1;
     const side = sideOf(p);
-    if (possOf(world) === side) attack(world, p, side);
+    const ip = possOf(world) === side;
+    if (ip) attack(world, p, side);
     else defend(world, p, side);
+    // already in his spot with the ball in play: he does not stand still but keeps adjusting, a
+    // step or two (ADJUST m) across or up and down; a defender in the line only across, and with the
+    // ball never upfield (a man on the offside line would step past it)
+    if (b.live && world.ease[p] > 0 && hypot(world.tx[p] - world.px[p], world.ty[p] - world.py[p]) < ADJUST_AT) {
+      const a = world.rng() * 2 * Math.PI;
+      const line = !ip && world.entry[p].slot.role === 'DEF';
+      let sx = Math.cos(a) * ADJUST;
+      if (ip && sx * dirOf(side) > 0) sx = -sx;
+      if (!line) world.tx[p] = clamp(world.tx[p] + sx, 1, W - 1);
+      world.ty[p] = clamp(world.ty[p] + Math.sin(a) * ADJUST, 1, H - 1);
+    }
+  }
+
+  // In possession the block advances with the ball (by mentality, PUSH_MAX): the centre-backs and the
+  // holding midfielder stay as rest defence (REST_GAP, HOLD_GAP m behind the ball), full-backs push
+  // on to FB_GAP behind it, midfielders arrive at
+  // the edge of the box. Moves XY (his base spot) forward only; ballD = the ball's depth (m from
+  // his own goal line).
+  const PUSH_MAX = { defensive: 0.85, balanced: 1, attacking: 1.12 }; // x the depth limits below
+  const REST_GAP = 26; const REST_MAX = 53;
+  const FB_GAP = 10; const FB_MAX = 72;
+  const HOLD_GAP = 18; const HOLD_MAX = 60;
+  const MID_GAP = 8; const MID_EDGE = 78;
+  const PUSH_RUN = 14; // m: a man this far behind his advancing spot runs up to it
+  function pushUp(world, p, side, ballD) {
+    const e = world.entry[p];
+    const role = e.slot.role;
+    if (role !== 'DEF' && role !== 'MID') return;
+    const ownGx = side === 'home' ? 0 : W;
+    const dir = dirOf(side);
+    const k = PUSH_MAX[tacOf(world, side).mentality] || 1;
+    let d = (XY.x - ownGx) * dir;
+    let lim;
+    if (role === 'DEF') {
+      if (Math.abs(e.slot.y - 50) >= 25) lim = Math.min(ballD - FB_GAP, FB_MAX * k);
+      else lim = Math.min(ballD - REST_GAP, REST_MAX * k); // (the centre-backs as a pair)
+    } else lim = holder(world, side) === p ? Math.min(ballD - HOLD_GAP, HOLD_MAX * k) : Math.min(ballD - MID_GAP, MID_EDGE);
+    if (lim > d) d = lim;
+    XY.x = clamp(ownGx + dir * d, 1, W - 1);
+  }
+  // the holding midfielder: the deepest midfield slot, the most central of those
+  function holder(world, side) {
+    const lo = firstOf(side);
+    let best = -1; let bk = Infinity;
+    for (let q = lo; q < lo + 11; q++) {
+      const sl = world.entry[q].slot;
+      if (!world.on[q] || sl.role !== 'MID') continue;
+      const key = sl.x * 100 + Math.abs(sl.y - 50);
+      if (key < bk) { bk = key; best = q; }
+    }
+    return best;
   }
 
   function attack(world, p, side) {
@@ -493,8 +610,9 @@
     const role = e.slot.role;
     const top = World.topSpeed(world, p);
     homeSpot(world, p, XY, true);
+    pushUp(world, p, side, side === 'home' ? b.x : W - b.x);
     let tx = XY.x; let ty = XY.y;
-    let want = top * 0.7;
+    let want = jogOf(top); let ease = EASE;
     const line = Rules.offsideLine(world, side);
     const owner = b.owner;
     const mateOwns = owner >= 0 && sideOf(owner) === side;
@@ -529,14 +647,18 @@
     if (br.run[p]) {
       tx = clamp(line + dir * 12, 6, W - 6);
       ty = clamp(ty + (GOAL_Y - ty) * 0.3, 4, H - 4);
-      want = top;
+      want = top; ease = 0;
     } else {
       // box runs: ball wide in the final third, the striker and one midfielder attack the box
       if (depth > (2 * W) / 3 && wideBall && (role === 'FWD' || role === 'MID') && boxRunner(world, p, side, role)) {
         const gx = goalX(side);
         if (role === 'FWD') { tx = gx - dir * 6; ty = GOAL_Y + (b.y > GOAL_Y ? 3 : -3); } // near post
         else { tx = gx - dir * 12; ty = GOAL_Y; } // penalty spot area
-        want = top * 0.9;
+        want = top * 0.9; ease = 0;
+      } else if (depth > CROSS_D && wideBall && role === 'FWD' && p !== b.owner && farPost(world, p, side)) {
+        // the forward furthest from the ball attacks the far post
+        tx = goalX(side) - dir * 7; ty = GOAL_Y + (b.y > GOAL_Y ? -5 : 5);
+        want = top * RUN; ease = 0;
       } else if (Math.abs(e.slot.y - 50) >= 25 && (e.slot.y - 50) * (side === 'home' ? 1 : -1) * (b.y - GOAL_Y) < 0) {
         // far side: wide for the switch
         ty = ty < GOAL_Y ? 4 : H - 4;
@@ -547,10 +669,31 @@
       }
       // nobody but a runner goes beyond the line
       if ((tx - (line - dir)) * dir > 0) tx = line - dir;
+      if (ease > 0) {
+        // a counter: just won it and his spot is well ahead, he gets up the pitch; far out of
+        // position, he runs; otherwise he jogs into it
+        const ahead = (tx - world.px[p]) * dir;
+        if (world.t - br.possT < COUNTER_T && ahead > COUNTER_D) { want = top * RUN; ease = 0; }
+        else if (ahead > PUSH_RUN) { want = top * RUN; ease = 0; } // getting up with the play
+        else if (hypot(tx - world.px[p], ty - world.py[p]) > FAR) { want = top * RUN; ease = 0; }
+      }
     }
     world.tx[p] = clamp(tx, 1, W - 1);
     world.ty[p] = clamp(ty, 1, H - 1);
-    world.want[p] = want;
+    world.want[p] = want; world.ease[p] = ease;
+  }
+
+  // The far-post man: of the forwards not on the ball, the one furthest across from it.
+  const CROSS_D = 82; // m from his own goal line: the ball wide and this far up, crossing position
+  function farPost(world, p, side) {
+    const lo = firstOf(side);
+    let best = -1; let bd = -1;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!world.on[q] || q === world.ball.owner || world.entry[q].slot.role !== 'FWD') continue;
+      const d = Math.abs(world.py[q] - world.ball.y);
+      if (d > bd) { bd = d; best = q; }
+    }
+    return best === p;
   }
 
   // The FWD nearest the goal, or the most advanced MID, gets the box run.
@@ -584,21 +727,63 @@
     }
   }
 
+  // The defending block of `side` (worked out once a tick, kept in world.brain): the back line (the
+  // defenders' base spots, stepping up together so the block is no longer than BLOCK_LEN behind its
+  // furthest man up, never closer than LINE_BALL m behind the ball), and the two men who go to the
+  // ball: the presser and the cover, the nearest to it. Midfield and attack do that; a defender only
+  // with the ball within DEF_STEP m in front of his line. The presser keeps the job unless another
+  // is PRESS_SWAP m nearer. Returns the side's index into the brain's block arrays.
+  function block(world, side) {
+    const br = world.brain;
+    const k = side === 'home' ? 0 : 1;
+    if (br.blkT[k] === world.t) return k;
+    br.blkT[k] = world.t;
+    const b = world.ball;
+    const lo = firstOf(side);
+    const ownGx = side === 'home' ? 0 : W;
+    const dir = dirOf(side);
+    let lineD = (defLine(world, side) - ownGx) * dir;
+    let front = 0; let dSum = 0; let dN = 0;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!world.on[q] || world.entry[q].slot.role === 'GK') continue;
+      const d = (world.px[q] - ownGx) * dir;
+      if (d > front) front = d;
+      if (world.entry[q].slot.role === 'DEF') { dSum += d; dN++; }
+    }
+    const ballD = (b.x - ownGx) * dir;
+    // (and the line forms where the defenders are, LINE_MEET m behind their mean, then drops together)
+    const meet = dN ? dSum / dN - LINE_MEET : 0;
+    const squeeze = Math.min(Math.max(front - BLOCK_LEN, meet), ballD - LINE_BALL);
+    if (squeeze > lineD) lineD = squeeze;
+    br.lineD[k] = lineD;
+    const defIn = ballD < lineD + DEF_STEP || ballD < DANGER; // (near our goal a defender goes too)
+    let p1 = -1; let d1 = Infinity; let p2 = -1; let d2 = Infinity;
+    const old = br.presser[k];
+    for (let q = lo; q < lo + 11; q++) {
+      if (!world.on[q]) continue;
+      const rq = world.entry[q].slot.role;
+      if (rq === 'GK' || (rq === 'DEF' && !defIn)) continue;
+      let d = hypot(world.px[q] - b.x, world.py[q] - b.y);
+      if (q === old) d -= PRESS_SWAP;
+      if (d < d1) { p2 = p1; d2 = d1; p1 = q; d1 = d; } else if (d < d2) { p2 = q; d2 = d; }
+    }
+    br.presser[k] = p1; br.cover[k] = p2;
+    return k;
+  }
+
   function defend(world, p, side) {
     const b = world.ball;
     const tac = tacOf(world, side);
     const top = World.topSpeed(world, p);
     const role = world.entry[p].slot.role;
     const ownGx = side === 'home' ? 0 : W;
-    const lo = firstOf(side);
-    // rank by distance to the ball (outfield only)
-    const dMe = hypot(world.px[p] - b.x, world.py[p] - b.y);
-    let rank = 0;
-    for (let q = lo; q < lo + 11; q++) {
-      if (q === p || !world.on[q] || world.entry[q].slot.role === 'GK') continue;
-      const d = hypot(world.px[q] - b.x, world.py[q] - b.y);
-      if (d < dMe || (d === dMe && q < p)) rank++;
-    }
+    const dir = dirOf(side);
+    const br = world.brain;
+    const k = block(world, side);
+    const lineD = br.lineD[k];
+    const depthOf = (x) => (x - ownGx) * dir; // m from our goal line
+    const line = ownGx + dir * lineD; // pitch x of the back line
+    const rank = p === br.presser[k] ? 0 : p === br.cover[k] ? 1 : 99;
     // unit vector from the ball to the middle of our goal
     let gx = ownGx - b.x; let gy = GOAL_Y - b.y;
     const gl = hypot(gx, gy) || 1;
@@ -607,24 +792,36 @@
     if (rank === 0) {
       world.tx[p] = clamp(b.x + gx * PRESS_DIST[pk], 1, W - 1);
       world.ty[p] = clamp(b.y + gy * PRESS_DIST[pk], 1, H - 1);
-      world.want[p] = top * PRESS_SPEED[pk];
+      world.want[p] = top * PRESS_SPEED[pk]; world.ease[p] = 0; // (close to the man, e2-play jockeys him)
       return;
     }
     if (rank === 1) {
+      // the second man covers behind the first, at a jog unless he is well out of place
       const c = PRESS_DIST[pk] + COVER[pk];
-      world.tx[p] = clamp(b.x + gx * c, 1, W - 1);
-      world.ty[p] = clamp(b.y + gy * c + (GOAL_Y - b.y) * 0.1, 1, H - 1);
-      world.want[p] = top * 0.8;
+      const cx = clamp(b.x + gx * c, 1, W - 1); const cy = clamp(b.y + gy * c + (GOAL_Y - b.y) * 0.1, 1, H - 1);
+      world.tx[p] = cx; world.ty[p] = cy;
+      const far = hypot(cx - world.px[p], cy - world.py[p]) > COVER_FAR;
+      world.want[p] = far ? top * RUN : jogOf(top); world.ease[p] = far ? 0 : EASE;
       return;
     }
+    // ---- everyone else holds his zone in the block ----
     homeSpot(world, p, XY, false);
     let tx = XY.x; let ty = XY.y;
-    // mark the nearest opponent to his spot (not the man on the ball), goal side and ball side
+    // the lines close up on the back line (COMPACT of the distance), the block slides across to the
+    // ball side and narrows (BLOCK_Y of the way to the ball)
+    if (role === 'DEF') tx = line;
+    else tx = line + (tx - line) * COMPACT;
+    ty += (b.y - ty) * BLOCK_Y;
+    const zx = tx; const zy = ty;
+    // with the ball within DANGER m of our goal everyone marks tight and nobody stands off it
+    const danger = depthOf(b.x) < DANGER;
+    // an opponent in his zone (ZONE_R m of it): goal side of him, but no more than ZONE_PULL m out
+    // of the zone; a defender keeps the line's x unless the man is through (beyond the line)
     const olo = side === 'home' ? 11 : 0;
-    let mk = -1; let md = 15;
+    let mk = -1; let md = ZONE_R;
     for (let q = olo; q < olo + 11; q++) {
       if (!world.on[q] || q === b.owner || world.entry[q].slot.role === 'GK') continue;
-      const d = hypot(world.px[q] - tx, world.py[q] - ty);
+      const d = hypot(world.px[q] - zx, world.py[q] - zy);
       if (d < md) { md = d; mk = q; }
     }
     if (mk >= 0) {
@@ -635,12 +832,39 @@
       const vl = hypot(vx, vy) || 1;
       ux = (ux / ul) * 0.7 + (vx / vl) * 0.3; uy = (uy / ul) * 0.7 + (vy / vl) * 0.3;
       const k = (1.5 + vl / 15) / (hypot(ux, uy) || 1);
-      tx = ox + ux * k; ty = oy + uy * k;
+      const mx = ox + ux * k; const my = oy + uy * k;
+      const through = role === 'DEF' && depthOf(ox) < lineD - 1;
+      if (through || (danger && role !== 'DEF')) { tx = mx; ty = my; } // tracking a runner in behind; marking near goal
+      else {
+        let ddx = role === 'DEF' ? 0 : mx - zx; let ddy = my - zy;
+        const dl = hypot(ddx, ddy);
+        if (dl > ZONE_PULL && !danger) { ddx *= ZONE_PULL / dl; ddy *= ZONE_PULL / dl; }
+        tx = zx + ddx; ty = zy + ddy;
+      }
     }
-    if (role === 'DEF') tx = defLine(world, side); // the back line holds one x
+    // (the ball is the presser's and the cover's: the rest of midfield and attack keep ZONE_CLEAR m
+    // off it; the back line holds)
+    if (!danger && role !== 'DEF') {
+      const ex = tx - b.x; const ey = ty - b.y;
+      const el = hypot(ex, ey);
+      if (el < ZONE_CLEAR) {
+        if (el > 1e-6) { tx = b.x + (ex / el) * ZONE_CLEAR; ty = b.y + (ey / el) * ZONE_CLEAR; }
+        else tx = b.x - dir * ZONE_CLEAR;
+      }
+    }
     world.tx[p] = clamp(tx, 1, W - 1);
     world.ty[p] = clamp(ty, 1, H - 1);
-    world.want[p] = top * 0.8;
+    // recovery: the ball behind him (nearer his goal) in his own third, he sprints back; out of his
+    // zone by more than ZONE_RUN m he runs; otherwise he shuffles across with the play
+    const behind = (world.px[p] - b.x) * dir > 3 && depthOf(b.x) < W / 3;
+    const away = hypot(world.tx[p] - world.px[p], world.ty[p] - world.py[p]);
+    // (getting back goal side into the block, or a defender rejoining the line, is urgent)
+    const back = depthOf(world.tx[p]) < depthOf(world.px[p]) - 4;
+    if (role === 'DEF' && away > LINE_RUN && (world.px[p] - b.x) * dir > 0) { world.want[p] = top; world.ease[p] = 0; } // caught upfield: flat out
+    else if ((behind && away > 4) || (role === 'DEF' && away > LINE_RUN)) { world.want[p] = top * RECOVER; world.ease[p] = 0; }
+    else if (away > (role === 'DEF' ? LINE_RUN : back ? BACK_RUN : ZONE_RUN)
+      || (!danger && role !== 'DEF' && away > 1 && hypot(world.px[p] - b.x, world.py[p] - b.y) < ZONE_CLEAR)) { world.want[p] = top * RUN; world.ease[p] = 0; } // (out of the presser's way at once)
+    else { world.want[p] = jogOf(top); world.ease[p] = ZONE_EASE; }
   }
 
   // Shared x of the back line: the mean of the defenders' base spots.
@@ -672,7 +896,7 @@
         const kx = ld > 0.5 ? lx : gx + dir * 0.5;
         const reach = 0.3 + hypot(kx - world.px[p], ly - world.py[p]) / top;
         if (reach < tl + 0.4 + (eff(world.entry[p], 'phy') - 75) * GK_COME) { // a commanding keeper comes for more
-          world.tx[p] = kx; world.ty[p] = ly; world.want[p] = top;
+          world.tx[p] = kx; world.ty[p] = ly; world.want[p] = top; world.ease[p] = 0;
           return;
         }
       }
@@ -694,10 +918,10 @@
     world.ty[p] = ty;
     // quick across when he is out of position, then settles
     const far = hypot(tx - world.px[p], ty - world.py[p]);
-    world.want[p] = far > 1 ? top : top * 0.8;
+    world.want[p] = far > 1 ? top : top * 0.8; world.ease[p] = 0;
   }
 
-  const api = { SHOOT_XG, DIRECTNESS, init, onBall, dueOnBall, offBall, keeper, homeSpot };
+  const api = { SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Brain = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

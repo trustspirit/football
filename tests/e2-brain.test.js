@@ -259,9 +259,16 @@ test('decisions come round on time, staggered for players off the ball', () => {
 test('mirrored for the away side: the forward holds the line, the keeper guards the far goal', () => {
   const w = scene([[16, 60, 34], [6, 57.8, 34], [20, 45, 30], [2, 33, 28], [3, 33, 40]]); // carrier closed down: no run yet
   giveBall(w, 16);
-  for (let i = 0; i < 40; i++) { Brain.offBall(w, 20); World.stepPlayers(w, DT); }
+  // (he jogs across, then keeps shuffling on the spot: he gets there and never steps past the line)
   const line = Rules.offsideLine(w, 'away');
-  assert.ok(Math.abs(w.px[20] - (line + 1)) < 0.3, `away forward at ${w.px[20].toFixed(2)}, line ${line}`);
+  let reached = false; let past = Infinity;
+  for (let i = 0; i < 80; i++) {
+    Brain.offBall(w, 20); World.stepPlayers(w, DT);
+    if (Math.abs(w.px[20] - (line + 1)) < 0.3) reached = true;
+    past = Math.min(past, w.px[20]);
+  }
+  assert.ok(reached, `away forward never on line + 1 (at ${w.px[20].toFixed(2)}, line ${line})`);
+  assert.ok(past >= line, `away forward stepped offside: ${past.toFixed(2)}, line ${line}`);
   Brain.keeper(w, 11);
   const off = 105 - w.tx[11];
   assert.ok(off >= 1 && off <= 6, `away keeper ${off.toFixed(2)} m off his line`);

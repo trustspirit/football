@@ -28,6 +28,25 @@ test('positions survive the round trip to within 5 cm', () => {
   assert.ok(Math.abs(out.ref[1] - 20.04) <= 0.05);
 });
 
+test('positions are stored to the centimeter: a slow walker never shows as standing still', () => {
+  assert.equal(Track.SCALE, 100);
+  const w = mk(); const tr = Track.create(); const out = mkOut(); const f = new Uint8Array(22);
+  w.px[3] = 47.123; w.py[3] = 12.987;
+  Track.push(tr, w, f, 0, 0);
+  Track.sample(tr, 0, out);
+  assert.ok(Math.abs(out.pos[6] - 47.123) <= 0.005);
+  assert.ok(Math.abs(out.pos[7] - 12.987) <= 0.005);
+  // 0.5 m/s for 2 s: every 0.1 s frame shows the 5 cm step
+  for (let i = 0; i < 20; i++) { w.px[3] += 0.05; Track.push(tr, w, f, 0, 0); }
+  for (let i = 1; i < tr.n; i++) {
+    const step = (tr.pos[i * 44 + 6] - tr.pos[(i - 1) * 44 + 6]) / Track.SCALE;
+    assert.ok(Math.abs(step - 0.05) <= 0.011, `frame ${i}: step ${step}`);
+  }
+  // far off the pitch it clamps instead of wrapping into OFF
+  w.ball.x = 400; w.ball.y = -400; Track.push(tr, w, f, 0, 0);
+  assert.ok(tr.ball[(tr.n - 1) * 3] > 0 && tr.ball[(tr.n - 1) * 3 + 1] !== Track.OFF);
+});
+
 test('sampling between frames interpolates', () => {
   const w = mk(); const tr = Track.create(); const out = mkOut();
   const f = new Uint8Array(22);
@@ -82,7 +101,7 @@ test('a player walking off (LEAVING) is still written; once off he is OFF', () =
   Track.push(tr, w, f, 0, 0);
   f[3] = 0;
   Track.push(tr, w, f, 0, 0);
-  assert.deepEqual([tr.pos[6], tr.pos[7]], [400, -10]);
+  assert.deepEqual([tr.pos[6], tr.pos[7]], [40 * Track.SCALE, -1 * Track.SCALE]);
   assert.equal(tr.flags[3] & Track.LEAVING, Track.LEAVING);
   assert.deepEqual([tr.pos[44 + 6], tr.pos[44 + 7]], [Track.OFF, Track.OFF]);
   // (never interpolated into OFF)
