@@ -341,7 +341,8 @@ test('the whistle waits for the attack in progress, never for one in its own hal
     assert.equal(boards.length, 2);
     for (let h = 0; h < 2; h++) {
       const board = boards[h];
-      assert.ok(board.extra >= 1 && board.extra <= 4, `extra ${board.extra}`);
+      // (at most 4 minutes in the first half; 5 in the second, with time wasted by a side ahead)
+      assert.ok(board.extra >= 1 && board.extra <= (h === 0 ? 4 : 5), `extra ${board.extra}`);
       assert.equal(board.minute, h === 0 ? 45 : 90);
       const limit = board.t + (board.extra * HALF_S) / 45;
       const wt = whistles[h].t;

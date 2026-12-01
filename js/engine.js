@@ -238,9 +238,10 @@
     if (M.kN < 0 || M.done) return;
     if (M.half === 2 && M.n % 10 === 0) gameState(M);
     if (!M.added && M.n - M.kN >= HALF_T) {
-      // stoppage: a minute, plus more for a stop-start half (restarts and goals)
-      // (and time wasted at restarts, WASTE_T: the referee adds it on, up to a fifth minute)
-      const extra = clamp(1 + Math.floor(M.halfSet / 12 + M.halfGoals * 0.5 + M.halfWaste / 300), 1, M.halfWaste > 0 ? 5 : 4);
+      // stoppage: a minute, plus more for a stop-start half (restarts and goals) and the clock
+      // minutes really wasted at restarts (halfWaste ticks); at most 4 in the first half, 5 in the second
+      const wasted = (M.halfWaste * 45) / HALF_T;
+      const extra = clamp(1 + Math.floor(M.halfSet / 12 + M.halfGoals * 0.5 + wasted), 1, M.half === 1 ? 4 : 5);
       M.added = true;
       M.limitN = M.kN + HALF_T + Math.ceil((extra * HALF_T) / 45); // the board's minutes in full
       emit(M, { type: 'added', minute: M.half === 1 ? 45 : 90, extra });
@@ -512,10 +513,11 @@
     }
     // (a side sitting on a lead late on takes its time: up to WASTE_T ticks more)
     const waste = R.type !== 'penalty' && w.gs ? Math.round(w.gs[R.side].waste * WASTE_T) : 0;
-    const ready = M.n - R.n0 >= (sp ? M.fk.prep : PREP[R.type]) + waste && hypot(b.x - R.x, b.y - R.y) < 0.05
-      && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) < 0.8
+    const set = hypot(b.x - R.x, b.y - R.y) < 0.05 && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) < 0.8
       && !Squad.pending(M) && (!sp || Setpiece.ready(M));
-    if (ready) { M.halfWaste += waste; takeRestart(M); return; }
+    const held = M.n - R.n0 - (sp ? M.fk.prep : PREP[R.type]); // ticks past the set-up time
+    if (set && held >= waste) { takeRestart(M); return; }
+    if (set && held >= 0) M.halfWaste++; // (all set, only the time-wasting holds it: that is time the referee adds on)
     // guard: a taker who cannot get to the ball (hemmed in on the line) is put there after SETUP_MAX
     // ticks (in practice he is there in a few seconds)
     if (M.n - R.n0 > SETUP_MAX && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) >= 0.8) World.place(w, R.taker, R.sx, R.sy);
