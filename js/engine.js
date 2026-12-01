@@ -107,7 +107,7 @@
       OV: new Uint8Array(22), OVP: new Uint8Array(22), // engine steers this player (this tick / last tick)
       KX: new Float64Array(22), KY: new Float64Array(22), // kick-off spots
       BOX: new Int8Array(22), MARK: new Int8Array(22), // corner: box spot of an attacker / man marked
-      BX: new Float64Array(4), BY: new Float64Array(4),
+      BX: new Float64Array(5), BY: new Float64Array(5),
       nextTk: new Int32Array(22), diveN: new Uint8Array(22), diveL: new Uint8Array(22),
       jumpN: new Uint8Array(22), throwN: new Uint8Array(22),
       refX: W / 2, refY: H / 2 + 10,
@@ -562,6 +562,7 @@
       case 'corner': {
         emit(M, { type: 'corner', side: R.side, holder: idxOf(t), top: R.top });
         const q = Setpiece.boxTarget(M);
+        Brain.setPieceUp(w, M.BOX);
         const dir = dirOf(R.side);
         Play.doPass(M, t, q, w.px[q] + dir * 0.5, w.py[q], 20, 1, 'corner', eff(w.entry[t], 'fk'));
         break;

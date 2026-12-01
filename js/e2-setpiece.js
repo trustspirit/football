@@ -36,9 +36,10 @@
   const FK_SPEED = 21; // m/s a free kick is struck at (up and over the wall)
   const MARK_D = 2; // m a marker stands goal side of his man's box spot (no shoving when both are set)
   const ROLE_WALL = 1; const ROLE_MATE = 2;
-  // box spots of the four best in the air: corner, crossed free kick (m from the goal line, across)
-  const CORNER_D = [6, 7, 11, 14]; const CORNER_W = [3, -3.5, 0, -8];
-  const CROSS_D = [10.5, 11.5, 12, 14]; const CROSS_W = [3, -2, -6.5, 7];
+  // box spots of the five best in the air, each with a marker: corner, crossed free kick (m from the
+  // goal line, across; a fifth so that nobody is left loose by the six-yard box)
+  const CORNER_D = [6, 7, 11, 14, 9]; const CORNER_W = [3, -3.5, 0, -8, 6.5];
+  const CROSS_D = [10.5, 11.5, 12, 14, 13.5]; const CROSS_W = [3, -2, -6.5, 7, 1.5];
   const clamp = Sim.clamp;
   const eff = Sim.eff;
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
@@ -141,13 +142,13 @@
   const mateOk = (w, p, taker) => w.on[p] && p !== taker && w.entry[p].slot.role !== 'GK';
   const mateWeight = (w, p) => Math.pow(eff(w.entry[p], 'sho') / 75, 3) * (w.entry[p].slot.role === 'DEF' ? 0.3 : 1);
 
-  // Corner / crossed free kick: the four best in the air go to box spots (dist m from the goal line,
+  // Corner / crossed free kick: the five best in the air go to box spots (dist m from the goal line,
   // off m across, mirrored to the side the ball is on); the nearest defenders mark them goal side.
   function boxRoles(M, side, dist, off) {
     const w = M.world; const R = M.rs; const F = M.fk; const lo = firstOf(side);
     const dir = dirOf(side); const gx = side === 'home' ? W : 0;
     const near = R.y < GOAL_Y ? -1 : 1;
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < dist.length; k++) {
       let best = -1; let bs = -Infinity;
       for (let p = lo; p < lo + 11; p++) {
         if (!w.on[p] || p === R.taker || M.BOX[p] >= 0) continue;
@@ -188,7 +189,8 @@
   }
   // (full-backs and wing-backs stand 36 off the middle of the slot grid; a back three's outer men 25)
   const centreBack = (e) => e.slot.role === 'DEF' && Math.abs(e.slot.y - 50) < 30;
-  const boxWeight = (w, p) => Math.pow(eff(w.entry[p], 'phy') / 70, 3) * (centreBack(w.entry[p]) ? 1.5 : 1);
+  const CB_AIM = 3; // a centre-back is the delivery's first target this many times as often as another as good in the air
+  const boxWeight = (w, p) => Math.pow(eff(w.entry[p], 'phy') / 70, 3) * (centreBack(w.entry[p]) ? CB_AIM : 1);
 
   // During the set-up: true when the set piece places p (the engine handles the taker and the box
   // roles; the brain everyone else, kept 9.15 m from the ball by keepAway).
@@ -297,6 +299,7 @@
       }
       case 'cross': {
         const q = boxTarget(M);
+        Brain.setPieceUp(w, M.BOX);
         Play.doPass(M, t, q, w.px[q] + dir * 2.5, w.py[q], 20, 1, 'fkcross', eff(e, 'fk'));
         break;
       }

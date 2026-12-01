@@ -30,6 +30,9 @@
   // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; SHOOT_XG and MID_* in the final fix round) ----
   const SHOOT_XG = 0.19; // shoot above this xG (lower for good finishers and attacking sides)
   const SHOOT_MAX = 35; // m: never shoot from further out
+  // (a midfielder or defender who has got into a shooting position takes it on himself more readily
+  // than a forward, who is the one meant to get closer: x the bar)
+  const SHOOT_ROLE = { FWD: 1, MID: 0.7, DEF: 0.8 };
   const DIRECTNESS = 1.5; // forward/through passes worth more, square/back passes less
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
   const SOFT = 8; // softmax sharpness on scores (divided by the vision temperature T)
@@ -65,6 +68,7 @@
   const COMPACT = 0.8; const BLOCK_Y = 0.1; const ZONE_PULL = 4; const ZONE_R = 10; const MARK_KEEP = 1.5;
   const ZONE_RUN = 8; const ZONE_EASE = 0.25; const DEF_STEP = 4; const ZONE_CLEAR = 16; const DANGER = 35;
   const BLOCK_LEN = 40; const LINE_BALL = 6; const LINE_MEET = 99; const PRESS_SWAP = 1;
+  const LINE_HOLD = 12; const LINE_GAP = 10;
   const BACK_RUN = 6; // m: further than this in front of his zone, he runs back into the block
   const LINE_RUN = 3; // m: a defender further than this from his place in the line runs to it
   const PRESS_SPEED = { high: 0.85, mid: 0.76, low: 0.64 }; // share of top speed closing down
@@ -90,7 +94,7 @@
   const AIM_GAP = 0.35; const AIM_NEAR = 0.75; // m the keeper must leave the near post's gap bigger by half for a shot from the side to go there
   const MID_ANGLE = 2.6; // tan of the widest angle (about 70 degrees) for such a strike
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
-  const STRIKE_K = 0.18; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
+  const STRIKE_K = 0.15; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
   const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)
@@ -157,6 +161,7 @@
       reset: new Uint8Array(22), // 1 = a run came to nothing: get back and settle before the next
       nearT: new Float64Array(22), // when the man on the ball last made him look again (offBall)
       beat: new Uint8Array(22), // 1 = beaten by the current owner on this carry (e2-play)
+      up: new Uint8Array(22), upT: -1e9, // the men who went up for the last corner / crossed free kick, and when it was struck (setPieceUp)
       carryX: 0, carryY: 0, gotT: 0, // where and when the current owner got the ball
       possSide: '', possT: 0, // the side last seen in possession and since when
       ctrT: -1e9, // when that side won it back in a counter position (counterOn)
@@ -435,7 +440,7 @@
         if (inShotCone(bx, by, gx, OX[i], OY[i])) blockers++;
       }
       const xg = Rules.xg(bx, by, blockers);
-      const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3)) / shootK;
+      const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3) * (gdist <= BOX_X + 2 ? SHOOT_ROLE[e.slot.role] || 1 : 1)) / shootK;
       if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) return shoot(world, out, bx, by, gx, sho);
       // (no more than MID_ANGLE off the line through the middle of goal: from the side of the box too)
       if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= (gdist < BOX_X ? MID_BLOCK + 1 : MID_BLOCK) && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= MID_ANGLE * Math.abs(gx - bx)) {
@@ -674,6 +679,16 @@
     homeSpot(world, p, XY, true);
     pushUp(world, p, side, side === 'home' ? b.x : W - b.x);
     let tx = XY.x; let ty = XY.y;
+    // (a man who went up for a set piece stays up while it is half cleared and comes back in: in the
+    // box for UP_T s, as long as the ball is in the final third)
+    const ballDp = side === 'home' ? b.x : W - b.x;
+    if (br.up[p] && world.t - br.upT < UP_T && ballDp > UP_D && p !== b.owner) {
+      const gx = goalX(side);
+      if ((gx - world.px[p]) * dir > UP_X) { tx = gx - dir * UP_X; ty = clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y); }
+      else { tx = world.px[p]; ty = clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y); }
+      world.tx[p] = tx; world.ty[p] = ty; world.want[p] = jogOf(top); world.ease[p] = EASE;
+      return;
+    }
     let want = jogOf(top); let ease = EASE;
     const line = Rules.offsideLine(world, side);
     const owner = b.owner;
@@ -722,6 +737,7 @@
         const gx = goalX(side);
         const away = b.y > GOAL_Y ? -1 : 1;
         if (late === 0 && wideBall) { tx = gx - dir * LATE_CUT; ty = GOAL_Y - away * 2; }
+        else if (late === 0 && depth > LATE_IN_D) { tx = gx - dir * LATE_IN; ty = GOAL_Y + away * LATE_OFF; } // (in round the forward)
         else if (late === 0) { tx = gx - dir * LATE_EDGE; ty = GOAL_Y + away * LATE_OFF; }
         else if (wideBall && depth > CROSS_D) { tx = gx - dir * LATE_FAR; ty = GOAL_Y + away * 4; } // (into the box for the cross)
         else { tx = gx - dir * (LATE_EDGE + 2); ty = wideBall ? GOAL_Y + away * 3 : GOAL_Y - away * LATE_OFF; }
@@ -730,6 +746,15 @@
         // the forward furthest from the ball attacks the far post
         tx = goalX(side) - dir * 7; ty = GOAL_Y + (b.y > GOAL_Y ? -5 : 5);
         want = top * RUN; ease = 0;
+      } else if (role === 'DEF' && depth > CROSS_D && wideBall && Math.abs(e.slot.y - 50) >= 30 && tacOf(world, side).mentality !== 'defensive'
+        && (e.slot.y - 50) * (side === 'home' ? 1 : -1) * (b.y - GOAL_Y) < 0) {
+        // the far full-back overlaps on into the box for the cross: beyond the far post
+        tx = goalX(side) - dir * FB_FAR; ty = GOAL_Y + (b.y > GOAL_Y ? -FB_FAR_OFF : FB_FAR_OFF);
+        want = top * RUN; ease = 0;
+      } else if (role === 'FWD' && Math.abs(e.slot.y - 50) >= 25 && depth > W_IN_D && p !== owner) {
+        // a wide forward with the ball in the final third: in off his wing, onto the last line in
+        // the inside channel (on his side of goal), not out by the touchline
+        tx = line - dir; ty = GOAL_Y + ((e.slot.y - 50) * (side === 'home' ? 1 : -1) > 0 ? W_IN : -W_IN);
       } else if (Math.abs(e.slot.y - 50) >= 25 && (e.slot.y - 50) * (side === 'home' ? 1 : -1) * (b.y - GOAL_Y) < 0) {
         // far side: wide for the switch
         ty = ty < GOAL_Y ? 4 : H - 4;
@@ -776,7 +801,11 @@
   // Late runs: with the ball LATE_D m or more up, the two midfielders nearest goal (not the holding
   // one, nor the man on the ball) arrive: to LATE_CUT m out (cut-back zone) or to the edge, LATE_EDGE
   // m out and LATE_OFF m across. Returns his rank (0, 1) or -1.
-  const LATE_D = 62; const LATE_V = 0.75; const LATE_CUT = 11; const LATE_EDGE = 19; const LATE_OFF = 7; const LATE_FAR = 9;
+  const LATE_D = 62; const LATE_V = 0.9; const LATE_CUT = 11; const LATE_EDGE = 19; const LATE_OFF = 7; const LATE_FAR = 9;
+  const W_IN_D = 72; const W_IN = 9; // the ball this far up: a wide forward off the ball comes in to W_IN m off centre
+  const UP_T = 8; const UP_D = 70; const UP_X = 13; const UP_Y = 12; // (setPieceUp: s, ball m up, box m out and across)
+  const LATE_IN_D = 80; const LATE_IN = 13; // the ball central and this far up: the first of them goes into the box, LATE_IN m out
+  const FB_FAR = 8; const FB_FAR_OFF = 8; // a cross from the other wing: the far full-back arrives here (m out, m across)
   function lateMid(world, p, side) {
     const lo = firstOf(side);
     const gx = goalX(side);
@@ -851,6 +880,10 @@
     const meet = dN ? dSum / dN - LINE_MEET : 0;
     const squeeze = Math.min(Math.max(front - BLOCK_LEN, meet), ballD - LINE_BALL);
     if (squeeze > lineD) lineD = squeeze;
+    // (in front of its box the line holds: no deeper than LINE_HOLD m out until the ball is within
+    // LINE_GAP m of it, rather than backing off onto its keeper with a forward on its shoulder)
+    const hold = Math.min(LINE_HOLD, ballD - LINE_GAP);
+    if (hold > lineD) lineD = hold;
     br.lineD[k] = lineD;
     const defIn = ballD < lineD + DEF_STEP || ballD < DANGER; // (near our goal a defender goes too)
     let p1 = -1; let d1 = Infinity; let p2 = -1; let d2 = Infinity;
@@ -1031,7 +1064,14 @@
     world.want[p] = far > 1 ? top : top * 0.8; world.ease[p] = 0;
   }
 
-  const api = { SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
+  // A corner or crossed free kick is struck: the men in the box (box[p] >= 0) stay up for it.
+  function setPieceUp(world, box) {
+    const br = world.brain;
+    for (let p = 0; p < 22; p++) br.up[p] = box[p] >= 0 ? 1 : 0;
+    br.upT = world.t;
+  }
+
+  const api = { setPieceUp, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Brain = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -207,6 +207,13 @@ if (!isMainThread) {
       acc.ms += Number(process.hrtime.bigint() - t0) / 1e6;
       addStats(acc, r);
       screen(r, home, away, acc);
+      // scorers by role (and the centre-forwards: a FWD slot within 25 of the middle)
+      for (const e of r.events) {
+        if (e.type !== 'goal' || e.drift) continue;
+        const sl = (e.side === 'home' ? home : away)[e.from].slot;
+        acc['g' + sl.role] = (acc['g' + sl.role] || 0) + 1; acc.gN = (acc.gN || 0) + 1;
+        if (sl.role === 'FWD' && Math.abs(sl.y - 50) < 25) acc.gCF = (acc.gCF || 0) + 1;
+      }
     }
     parentPort.postMessage(acc);
   } else if (mode === 'skill') {
@@ -285,6 +292,7 @@ async function matches(N) {
     'dribbles (take-ons)': pm('dribbles'), 'dribbles won %': (100 * a.dribblesWon) / a.dribbles, woodwork: pm('woodwork'),
     'one-twos': pm('oneTwos'), 'one-twos won %': (100 * a.oneTwosWon) / a.oneTwos, switches: pm('switches'),
     crosses: pm('crosses'), cutbacks: pm('cutbacks'), 'through balls': pm('throughs'), 'header goals': pm('headGoals'),
+    'goals by FWD / MID / DEF %': ['FWD', 'MID', 'DEF'].map((k) => ((100 * (a['g' + k] || 0)) / a.gN).toFixed(1)).join(' / '), 'goals by a centre-forward %': (100 * (a.gCF || 0)) / a.gN,
     'drifted-in goals': (a.drift || 0) / N, 'ball in play, sim min': a.live / 600 / N, 'dead ball %': (100 * (a.ticks - a.live)) / a.ticks,
     'ms per match (worker)': a.ms / N,
   };

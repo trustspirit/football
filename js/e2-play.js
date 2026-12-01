@@ -707,7 +707,7 @@
     w.poss = side;
     M.toAtt = -1;
     // (only from where a shot is on: a free kick laid back out of range he just plays on)
-    if (ot === p && !air && hypot((side === 'home' ? W : 0) - b.x, GOAL_Y - b.y) <= SHOOT_MAX) { firstTime(M, p); return; }
+    if (ot === p && !air && hypot((side === 'home' ? W : 0) - b.x, GOAL_Y - b.y) <= SHOOT_MAX - 1) { firstTime(M, p); return; }
     if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < CROSS_OUT) {
       // stretching to cut out a ball across his box: he turns it behind
       const dir = dirOf(side); const gx = side === 'home' ? 0 : W;

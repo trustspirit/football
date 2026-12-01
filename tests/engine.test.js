@@ -1561,6 +1561,31 @@ test('midfielders arrive to shoot: the forwards do not take every shot, and some
   assert.ok(low / n >= 0.15, `xG under 0.05: ${low} of ${n} shots`);
 });
 
+// Goals are spread: midfielders arriving late, full-backs at the far post and centre-backs from set
+// pieces chip in (every formation pairing, the strong side and the weaker one; about 300 goals)
+const SPREAD = lazy(() => pool(1, 113, (c, s) => {
+  const forms = Object.keys(c.FORMATIONS);
+  const home = c.lineup(forms[s % 4], c.strong.map((e) => e.player.id));
+  const away = c.lineup(forms[(s >> 2) % 4], c.weaker.map((e) => e.player.id));
+  const r = c.Engine.simulate(home, away, 31000 + s);
+  const row = [0, 0, 0, 0]; // FWD, MID, DEF goals, headers
+  for (const e of r.events) {
+    if (e.type !== 'goal' || e.drift) continue;
+    const role = (e.side === 'home' ? home : away)[e.from].slot.role;
+    row[role === 'FWD' ? 0 : role === 'MID' ? 1 : 2]++;
+    if (e.kind === 'header') row[3]++;
+  }
+  return row;
+}));
+test('goals are spread: the forwards do not score them all, midfielders and defenders chip in', async () => {
+  const [f, m, d, h] = sumUp(await SPREAD()); const n = f + m + d;
+  assert.ok(n > 200, `only ${n} goals`);
+  assert.ok(f / n <= 0.82, `forwards ${f} of ${n}`);
+  assert.ok(m / n >= 0.15, `midfielders ${m} of ${n}`);
+  assert.ok(d / n >= 0.025, `defenders ${d} of ${n}`);
+  assert.ok(h / n >= 0.1 && h / n <= 0.25, `headers ${h} of ${n}`);
+});
+
 test('a side that wins it back in its own half breaks fast: some shots come on the counter', () => {
   // a counter shot (as tests/drama.js): the ball won in open play in the shooting side's own 60 m,
   // the shot within 15 s of it and more than 25 m further up
