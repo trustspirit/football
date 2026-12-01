@@ -87,6 +87,7 @@
   // STRIKE_MAX), scaled by shooting from MID_SHO0 (none) to +MID_SHO_W (full) and by his role
   // (midfielders arrive to shoot; a forward is meant to get closer)
   const MID_MIN = 11; const MID_MAX = 30;
+  const AIM_GAP = 0.35; const AIM_NEAR = 0.75; // m the keeper must leave the near post's gap bigger by half for a shot from the side to go there
   const MID_ANGLE = 2.6; // tan of the widest angle (about 70 degrees) for such a strike
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
   const STRIKE_K = 0.2; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
@@ -557,9 +558,18 @@
   function shoot(world, out, bx, by, gx, sho) {
     const rng = world.rng;
     const placement = clamp(0.35 + (sho - 70) / 100 + rng() * 0.4, 0, 1);
-    let gkY = GOAL_Y;
-    for (let i = 0; i < nOpp; i++) if (world.entry[OP[i]].slot.role === 'GK') gkY = OY[i];
-    const sideY = gkY > by ? -1 : gkY < by ? 1 : rng() < 0.5 ? -1 : 1;
+    let gkY = GOAL_Y; let gkX = gx;
+    for (let i = 0; i < nOpp; i++) if (world.entry[OP[i]].slot.role === 'GK') { gkX = OX[i]; gkY = OY[i]; }
+    // where he stands as seen from the ball, projected onto the goal line: aim at the bigger gap
+    const kx = gkX - bx;
+    const yk = Math.abs(kx) > 0.3 && (gx - bx) / kx > 0 ? by + ((gkY - by) * (gx - bx)) / kx : gkY;
+    let sideY = yk > GOAL_Y ? -1 : yk < GOAL_Y ? 1 : rng() < 0.5 ? -1 : 1;
+    // from the side, mostly across him to the far post unless he leaves the near post clearly the
+    // bigger gap (AIM_GAP of the time just the bigger gap, as he sees it)
+    if (Math.abs(by - GOAL_Y) > 3.66 && rng() >= AIM_GAP) {
+      const far = by > GOAL_Y ? -1 : 1;
+      sideY = (yk - GOAL_Y) * far > AIM_NEAR ? -far : far;
+    }
     out = setOut(out, 'shoot', -1, gx, GOAL_Y + sideY * 3.2 * placement, 22 + (sho - 60) / 5, 0);
     out.placement = placement;
     return out;
