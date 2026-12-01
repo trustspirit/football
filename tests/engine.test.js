@@ -557,7 +557,7 @@ test('ten men keep playing', () => {
 });
 
 test('an outfield player goes in goal when the keeper is sent off', () => {
-  const r = Engine.simulate(strong, weaker, 23, null, { forceRed: { pid: 0, t: 300 } }); // (seed 22 now has a second red as well)
+  const r = Engine.simulate(strong, weaker, 22, null, { forceRed: { pid: 0, t: 300 } });
   const tr = r.track;
   const red = r.events.find((e) => e.type === 'foul' && e.card === 'red');
   assert.ok(red && red.side === 'home' && red.by === 0);
@@ -937,6 +937,8 @@ function workers() {
     require(workerData.dir + '/formations.js');
     const Engine = require(workerData.dir + '/engine.js');
     const Track = require(workerData.dir + '/e2-track.js');
+    const Label = require(workerData.dir + '/e2-label.js');
+    const World = require(workerData.dir + '/e2-world.js');
     const P = global.PLAYER_BY_ID;
     const lineup = (f, ids) => global.FORMATIONS[f].map((slot, i) => ({ player: P[ids[i]], slot }));
     // all-75 sides as tests/e2-baseline.js; over applies to the roles (or the one index) given
@@ -946,7 +948,7 @@ function workers() {
       return { player, slot };
     });
     const base = {
-      Engine, Track, P, lineup, clones, W: 105, H: 68, FORMATIONS: global.FORMATIONS,
+      Engine, Track, Label, World, P, lineup, clones, W: 105, H: 68, FORMATIONS: global.FORMATIONS,
       strong: lineup('4-3-3', ${JSON.stringify(strong.map((e) => e.player.id))}),
       weaker: lineup('4-4-2', ${JSON.stringify(weaker.map((e) => e.player.id))}),
     };
@@ -994,6 +996,22 @@ const sumUp = (rows) => rows.reduce((a, r) => a.map((v, i) => v + r[i]), rows[0]
 // ratio, 2.0), the same way round. Each match gives a row of counts for the measure named.
 function skillJob(c, s) {
   const a = c.arg;
+  if (a.measure === 'passMiss' && !c.miss) {
+    // how far 18-22 m ground passes in open play end up from where they were aimed: Label.pass sees
+    // the aim (KICK) just before doPass kicks it, astray, with World.kick
+    const M = c.miss = { sum: 0, n: 0, aim: null };
+    const pass = c.Label.pass; const kick = c.World.kick;
+    c.Label.pass = function (w, p, to, k) {
+      const len = Math.hypot(k.tx - k.x0, k.ty - k.y0);
+      M.aim = !k.restart && !(k.loft > 0) && len >= 18 && len <= 22 ? { p, tx: k.tx, ty: k.ty } : null;
+      return pass.apply(this, arguments);
+    };
+    c.World.kick = function (w, p, tx, ty) {
+      if (M.aim && M.aim.p === p) { M.sum += Math.hypot(tx - M.aim.tx, ty - M.aim.ty); M.n++; }
+      M.aim = null;
+      return kick.apply(this, arguments);
+    };
+  }
   const home = c.clones(a.over, a.roles, a.idx);
   if (a.taker) home[a.taker.i] = { ...home[a.taker.i], player: { ...home[a.taker.i].player, ...a.taker.over } };
   // a mirrored match: the poor player on the away side (for one-man skills, so one match measures both)
@@ -1014,6 +1032,7 @@ function skillJob(c, s) {
     case 'fk2': return both((sd) => [count((e) => e.type === 'goal' && e.side === sd && e.kind === 'freekick'), count((e) => e.type === 'freekick' && e.side === sd && e.range), count((e) => e.type === 'freekick' && e.side === sd && e.range && e.direct)]);
     case 'passing': return [st.completed, st.passes, st.oneTwos, st.oneTwosWon, st.switches];
     case 'dribbling': return [st.dribblesWon, st.dribbles];
+    case 'passMiss': { const out = [c.miss.sum, c.miss.n]; c.miss.sum = 0; c.miss.n = 0; return out; }
     case 'conceded': return [r.score.away];
     case 'through': return [count((e) => e.kind === 'through' && e.side === 'home' && e.type === 'pass'), count((e) => e.kind === 'through' && e.side === 'home' && (e.type === 'pass' || e.type === 'intercept'))];
     case 'shots': return [st.shots];
@@ -1052,6 +1071,15 @@ test('shooting skill: a better finisher scores more from the same slot', async (
   assert.ok(g[0] / p[0] >= barOf(name), ratioMsg(name, g[0], p[0], g[0] / p[0]));
 });
 
+
+// I4 ruling: a pas-72 passer's 20 m ball, over all his passes in a match (pressed or not), misses
+// by 1.3-1.8 m on average
+const PASS_MISS = lazy(() => pool(1, 21, skillJob, { measure: 'passMiss', over: { pas: 72 }, away: { pas: 72 } }));
+test('a pas-72 20 m pass misses by 1.3-1.8 m on average in a match', async () => {
+  const [sum, n] = sumUp(await PASS_MISS());
+  assert.ok(n > 500, `only ${n} passes measured`);
+  assert.ok(sum / n >= 1.3 && sum / n <= 1.8, `mean miss ${(sum / n).toFixed(2)} m over ${n} passes`);
+});
 
 const PASSING = lazy(() => goodPoor(60, 'passing', { over: { pas: 92 } }, { over: { pas: 55 } }));
 test('passing skill: better passers complete more passes, and pull off more of their one-twos', async () => {
@@ -1206,8 +1234,7 @@ test('switching play and one-twos happen at sensible rates', async () => {
   const o = await svwTotal();
   assert.ok(o.switches / N > 0.3, `switches per match ${o.switches / N}`);
   assert.ok(o.longSwitches / N > 0.1, `long switches per match ${o.longSwitches / N}`);
-  // (about 4 % of ~320 passes: the bound follows the real tempo, R1/R2)
-  assert.ok(o.oneTwos / N > 1 && o.oneTwos / N < 16, `one-twos per match ${o.oneTwos / N}`);
+  assert.ok(o.oneTwos / N > 1 && o.oneTwos / N < 12, `one-twos per match ${o.oneTwos / N}`);
   assert.ok(o.oneTwosWon / o.oneTwos > 0.4 && o.oneTwosWon / o.oneTwos < 0.95, `one-twos won ${(100 * o.oneTwosWon / o.oneTwos).toFixed(1)}%`);
 });
 
@@ -1297,8 +1324,7 @@ test('every formation and tactic pairing finishes with sane numbers', async () =
   assert.equal(rows.length, 48);
   for (const m of rows) {
     assert.equal(m.end, 'end', `${m.what}: did not finish`);
-    // (a single 9-goal game in 48 is a fair tail at ~3 a match: the bound is 10, the average is checked below)
-    assert.ok(m.goals >= 0 && m.goals <= 10, `${m.what}: ${m.goals} goals`);
+    assert.ok(m.goals >= 0 && m.goals <= 8, `${m.what}: ${m.goals} goals`);
     assert.ok(m.passes >= 120, `${m.what}: ${m.passes} passes`);
     assert.ok(!m.back, `${m.what}: the clock ran back`);
     assert.ok(m.gap < 40, `${m.what}: nothing happened for ${m.gap.toFixed(1)} s (the ball stuck)`);

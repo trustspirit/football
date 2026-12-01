@@ -52,10 +52,15 @@
   // first touch: below CTRL_P passing, a pass runs under the receiver's foot CTRL_K more often a
   // point (for a ball arriving at 10 m/s; a quicker one more), but he keeps CTRL_MIN of them at least
   const CTRL_P = 85; const CTRL_K = 0.006; const CTRL_MIN = 0.6;
-  // closed down, he gets less on it: the error grows by up to PRESS_ERR with a man within PRESS_R m
-  const PRESS_ERR = 1.5; const PRESS_R = 5;
-  const PASS_ERR = 0.0008; // aiming error, per m and per point of passing under 95 (pas 72, 20 m: ~1.5 m off)...
-  const PASS_ERR2 = 2.5e-5; // ...and per point squared (pas 55, 20 m: ~2.5 m off)
+  // closed down, he gets less on it: the error grows from nothing with a man PRESS_R m away to
+  // PRESS_ERR more (x1.5) with one PRESS_RAMP m closer still (a real but moderate factor)
+  const PRESS_ERR = 0.5; const PRESS_R = 3; const PRESS_RAMP = 2;
+  // aiming error, per m and per point of passing under 95, and per point squared: unpressed, a 20 m
+  // ball misses by ~1.2 m at pas 72 (mean miss ~1.25 sigma), ~2.3 m at pas 55; ~1.45 m in a match at pas 72
+  const PASS_ERR = 0.0005;
+  const PASS_ERR2 = 2.5e-5;
+  // a longer ball is harder to weight: the error grows faster than its length (x(len / LEN_REF)^LEN_POW)
+  const LEN_REF = 20; const LEN_POW = 0.5;
   const PASS_LIFE = 80; // ticks: a pass nobody has got to in 8 s is just a loose ball
   const DIVE_T = 0.4; // s before the ball reaches him that the keeper dives
   const DIVE_STEP = 0.7; // m per tick in a dive (7 m/s)
@@ -210,7 +215,7 @@
         if (d < near) near = d;
       }
     }
-    const sig = (len * (0.02 + dk * PASS_ERR + dk * dk * PASS_ERR2) + (loft > 0 ? 0.5 : 0.15)) * (1 + PRESS_ERR * clamp((PRESS_R - near) / 3.5, 0, 1));
+    const sig = (len * Math.pow(len / LEN_REF, LEN_POW) * (0.02 + dk * PASS_ERR + dk * dk * PASS_ERR2) + (loft > 0 ? 0.5 : 0.15)) * (1 + PRESS_ERR * clamp((PRESS_R - near) / PRESS_RAMP, 0, 1));
     const u = w.rng() || 1e-9; const v = w.rng();
     const r = Math.min(2.5, Math.sqrt(-2 * Math.log(u))) * sig;
     KOPT.speed = speed; KOPT.loft = loft;

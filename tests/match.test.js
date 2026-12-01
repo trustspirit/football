@@ -264,7 +264,7 @@ test('engine 2: the clock and the score on screen follow the events', async () =
   let player = null;
   let maxPump = 0;
   const seen = { goals: 0, early: [] };
-  const r = await playE2(1, 4, (game, frame, problems) => {
+  const r = await playE2(0, 4, (game, frame, problems) => { // (match 1 is goalless since the Task 11 fix round 2)
     const d = game.Match.debug();
     if (!d.player) return; // the result screen is up
     player = d.player;
@@ -371,9 +371,9 @@ test('leaving or replaying mid-match stops the old engine', async () => {
 });
 
 test('engine 2: a sent-off player walks off and disappears, a substitute takes over his token', async () => {
-  // seed 3033 / teams 5: a red card in the first half and substitutions in the second
-  // (3006 until the Task 11 calibration, 3028 until its fix round changed the matches)
-  const game = createGame(3033, E2_OPT);
+  // seed 3035 / teams 5: a red card in the first half and substitutions in the second
+  // (3006 until the Task 11 calibration, then 3028 and 3033 until its fix rounds changed the matches)
+  const game = createGame(3035, E2_OPT);
   game.setSpeed(4);
   game.Match.start(homeOf(5), awayOf(5));
   const d = game.Match.debug();

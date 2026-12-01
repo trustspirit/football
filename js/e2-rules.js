@@ -29,8 +29,8 @@
   };
   // (Task 11 calibration)
   const BLOCK0 = 0.03; const BLOCK1 = 0.07; // a shot is blocked: BLOCK0 + BLOCK1 a defender in the shooting cone
-  const GOAL_K = 1.1; // on target, the chance it goes in: GOAL_K x xG, plus shooter against keeper...
-  const PEN_GOAL = 0.83; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
+  const GOAL_K = 0.9; // on target, the chance it goes in: GOAL_K x xG, plus shooter against keeper...
+  const PEN_GOAL = 0.8; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
   const GK_W = 80; // ...(sho - keeper) / GK_W, plus placement and pace
   const FOUL_K = 0.135; // base chance a tackle is a foul
   const TACKLE = { won: false, foul: false }; // reused by tackle(): read it immediately

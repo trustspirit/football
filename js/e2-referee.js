@@ -18,7 +18,7 @@
   // Of the challenges in his own box that Rules.tackle calls fouls, the share the referee gives as a
   // penalty (the rest: the defender pulls out / it is waved on). A tackle in the box is made with
   // more care than one in midfield; Task 11 calibrates it (penalties 0.1-0.3 a match).
-  const BOX_FOUL = 0.1;
+  const BOX_FOUL = 0.065;
   const DOWN_T = 12; // ticks the fouled man stays down
   const WALK = 0.2; // m per tick a sent-off player walks off (2 m/s)
   const clamp = Sim.clamp;
