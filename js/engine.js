@@ -77,7 +77,7 @@
       away: { lineup: away, tactic: tac.away, bench: benchOf('away') },
     });
     world.tac = tac;
-    world.gs = { home: { shoot: 1, forward: 1, shift: 0, waste: 0, legs: 1 }, away: { shoot: 1, forward: 1, shift: 0, waste: 0, legs: 1 } };
+    world.gs = { home: { shoot: 1, forward: 1, shift: 0, waste: 0 }, away: { shoot: 1, forward: 1, shift: 0, waste: 0 } };
     world.referee = Sim.pickReferee(s);
     world.poss = 'home';
     Brain.init(world);
@@ -210,11 +210,7 @@
   // From the 70th (full effect at 88') it shows in the shape too: the side behind pushes up GS_PUSH m
   // and goes for it harder, the side ahead drops GS_DROP m deeper and takes its time over restarts
   // (waste, 0..1: Engine restarts, Brain on the ball).
-  const GS_PUSH = 14; const GS_DROP = 9; const GS_LEVEL = 4;
-  // ...and legs go: off the ball, a man getting back or closing down runs up to LEGS slower by 88'
-  // on a side behind (committed forward, caught on the break), LEGS_LEVEL on a side level (tired
-  // defending lets more in than tired attacking misses)
-  const LEGS = 0.2; const LEGS_LEVEL = 0.1;
+  const GS_PUSH = 20; const GS_DROP = 9; const GS_LEVEL = 8;
   function gameState(M) {
     const w = M.world;
     const min = 45 + ((M.n - M.kN) * 45) / HALF_T;
@@ -225,16 +221,15 @@
       const goals = Math.min(2, Math.abs(diff));
       const late = clamp((min - 55) / 35, 0, 1) * goals;
       const g = w.gs[side];
-      g.legs = 1 - (diff < 0 ? LEGS : diff === 0 ? LEGS_LEVEL : 0) * end;
       if (diff < 0) {
-        g.shoot = 1 + 0.15 * late + 0.15 * end; g.forward = 1 + 0.5 * late + 0.8 * end;
+        g.shoot = 1 + 0.15 * late + 0.15 * end; g.forward = 1 + 0.5 * late + 1.2 * end;
         g.shift = GS_PUSH * end; g.waste = 0;
       } else if (diff > 0) {
         g.shoot = 1 - 0.1 * late; g.forward = 1 - 0.15 * late; // (still breaking on a side committed forward)
         g.shift = -GS_DROP * end * (goals > 1 ? 0.6 : 1); g.waste = end; // (two up, less need to sit deep)
       } else { // (level: both go for the winner in the last minutes)
-        const win = clamp((min - 80) / 8, 0, 1);
-        g.shoot = 1 + 0.15 * win; g.forward = 1 + 0.2 * win; g.shift = GS_LEVEL * win; g.waste = 0;
+        const win = clamp((min - 75) / 13, 0, 1);
+        g.shoot = 1 + 0.15 * win; g.forward = 1 + 0.4 * win; g.shift = GS_LEVEL * win; g.waste = 0;
       }
     }
   }
@@ -312,7 +307,7 @@
     }
     World.stepPlayers(w, DT);
     Referee.ghostTick(M);
-    if (M.kN >= 0) Squad.tire(M, MIN_PER_TICK);
+    if (M.kN >= 0) Squad.tire(M, MIN_PER_TICK, DT);
     M.n++;
     w.t = M.n / 10;
     if (M.phase === PLAY) {

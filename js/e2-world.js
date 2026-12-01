@@ -65,6 +65,9 @@
       ball: { x: W / 2, y: H / 2, h: 0, vx: 0, vy: 0, vh: 0, owner: -1, last: -1, live: true },
       t: 0,
       rng,
+      // late-match fade without the stamina option (Squad.tire): speed factor, game minutes played,
+      // m run at high intensity
+      fade: new Float64Array(22).fill(1), mins: new Float64Array(22), work: new Float64Array(22),
       tsC: { entry: new Array(22).fill(null), en: new Float64Array(22), has: new Uint8Array(22), v: new Float64Array(22) }, // topSpeed memo
     };
     for (const side of ['home', 'away']) {
@@ -98,10 +101,10 @@
     const has = world.ball.owner === p ? 1 : 0;
     const en = entry.energy == null ? -1 : entry.energy;
     const c = world.tsC;
-    if (c.entry[p] === entry && c.en[p] === en && c.has[p] === has) return c.v[p];
+    if (c.entry[p] === entry && c.en[p] === en && c.has[p] === has) return c.v[p] * world.fade[p];
     const v = speedOf(world, p, entry);
     c.entry[p] = entry; c.en[p] = en; c.has[p] = has; c.v[p] = v;
-    return v;
+    return v * world.fade[p];
   }
   function speedOf(world, p, entry) {
     let v = Shape.topSpeed(Sim.eff(entry, 'pac'));

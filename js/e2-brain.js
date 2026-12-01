@@ -135,7 +135,7 @@
     return t;
   }
   // game state (set by the engine): late on, a side behind pushes on and shoots sooner
-  const GS_NONE = { shoot: 1, forward: 1, shift: 0, waste: 0, legs: 1 };
+  const GS_NONE = { shoot: 1, forward: 1, shift: 0, waste: 0 };
   function gsOf(world, side) {
     return (world.gs && world.gs[side]) || GS_NONE;
   }
@@ -872,7 +872,7 @@
   function defend(world, p, side) {
     const b = world.ball;
     const tac = tacOf(world, side);
-    const top = World.topSpeed(world, p) * gsOf(world, side).legs; // (late on: tired legs)
+    const top = World.topSpeed(world, p);
     const role = world.entry[p].slot.role;
     const ownGx = side === 'home' ? 0 : W;
     const dir = dirOf(side);

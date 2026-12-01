@@ -54,6 +54,9 @@
   const CHASE_LOSE = 1; const CHASE_SECOND = 0.7; // s later than the other side's man: he follows it up at this share of top speed
   const CHASE_EVERY = 3; // ticks between choosing who goes for a loose ball
   const REACT = 0.15; // s before a player starts moving to a new point
+  // (late on, as his legs fade, a little slower to react: up to REACT_FADE s for a 10 % fade)
+  const REACT_FADE = 0.05;
+  const reactOf = (w, p) => REACT + (REACT_FADE * (1 - w.fade[p])) / 0.1;
   const ACC = World.ACC; // m/s^2, as World.stepPlayers
   const BRAKE = 0.8 * World.ACC; // he slows down onto his target at 80 % of it
   const MEET_MARGIN = 0.3; // s: the receiver goes to where he is there this much before the ball
@@ -954,6 +957,7 @@
     let d = hypot(dx, dy);
     if (d < 0.05) return 0;
     const top = World.topSpeed(w, p);
+    const REACT = reactOf(w, p);
     let v0 = (w.vx[p] * dx + w.vy[p] * dy) / d;
     // moving away from it: he drifts on through the reaction and while he stops, then starts from 0
     let turn = 0;
@@ -978,6 +982,7 @@
     let d = hypot(dx, dy);
     if (d < 0.05) return 0;
     const top = World.topSpeed(w, p);
+    const REACT = reactOf(w, p);
     let v0 = (w.vx[p] * dx + w.vy[p] * dy) / d;
     let t = REACT;
     if (v0 < 0) {

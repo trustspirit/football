@@ -22,12 +22,33 @@
   const EXIT_X = 12; const WALK_MAX = 250; const W = 105;
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const idxOf = (p) => (p < 11 ? p : p - 11);
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const pressMul = (tac) => (tac.press === 'high' ? 1.2 : tac.press === 'low' ? 0.85 : 1);
 
+  // Without the stamina option, a milder fade for everyone: from FADE_FROM' up to FADE slower by
+  // 90', scaled by the work he has done (m run above HI_V of his own top speed a minute, against
+  // WORK_REF) and his physique. With it, the energy model below (through Sim.eff) and no fade on top.
+  const FADE = 0.05; const FADE_FROM = 55; const HI_V = 0.75; const WORK_REF = 12;
+  function fadeTick(w, dm, dt) {
+    for (let p = 0; p < 22; p++) {
+      if (!w.on[p]) continue;
+      w.mins[p] += dm;
+      const v2 = w.vx[p] * w.vx[p] + w.vy[p] * w.vy[p];
+      const hi = (HI_V * World.topSpeed(w, p)) / w.fade[p]; // (of his fresh top speed)
+      if (v2 > hi * hi) w.work[p] += Math.sqrt(v2) * dt;
+      const late = (w.mins[p] - FADE_FROM) / (90 - FADE_FROM);
+      if (late <= 0) continue;
+      const e = w.entry[p];
+      const load = clamp(w.work[p] / (w.mins[p] * WORK_REF), 0.6, 1.4);
+      const phy = clamp(1.2 - ((e.player.phy ?? 70) - 70) / 100, 0.8, 1.2);
+      w.fade[p] = 1 - FADE * (late < 1 ? late : 1) * load * phy;
+    }
+  }
+
   // One tick of play: dm game minutes of tiredness for everyone on the pitch.
-  function tire(M, dm) {
+  function tire(M, dm, dt) {
     const w = M.world;
-    if (!w.stamina) return;
+    if (!w.stamina) { fadeTick(w, dm, dt); return; }
     const mh = pressMul(w.tac.home) * dm; const ma = pressMul(w.tac.away) * dm;
     for (let p = 0; p < 22; p++) {
       if (!w.on[p]) continue;
@@ -97,6 +118,7 @@
     const side = sideOf(p);
     const old = w.entry[p];
     w.entry[p] = { player: inP, slot: old.slot, form: w.formOf(inP.id), energy: 100 };
+    w.mins[p] = 0; w.work[p] = 0; w.fade[p] = 1;
     M.subP[si] = -1; M.subIn[si] = null;
     M.subs[side]++;
     M.booked[p] = 0; // the booking leaves with the player

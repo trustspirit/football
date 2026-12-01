@@ -1786,3 +1786,26 @@ test('a save drawn is not turned into a goal on the pitch', async () => {
   const [saves, phantoms] = sumUp(await PHANTOM());
   assert.ok(phantoms <= 3, `${phantoms} of ${saves} drawn saves went in`);
 });
+
+test('late on legs fade for everyone, more for the men who have done the running; with stamina only the energy model', () => {
+  const m = Engine.create(strong, weaker, 7);
+  while (!m.done) m.advance(m.t + 30);
+  const w = m.world;
+  const fades = [[], []];
+  for (let p = 0; p < 22; p++) if (w.on[p] && w.entry[p].slot.role !== 'GK') fades[p < 11 ? 0 : 1].push(w.fade[p]);
+  for (const f of fades) {
+    const mean = f.reduce((a, v) => a + v, 0) / f.length;
+    assert.ok(mean < 0.98 && mean > 0.88, `mean fade ${mean.toFixed(3)}`);
+  }
+  // (the hardest worker fades more than the least)
+  let hi = -1; let lo = -1;
+  for (let p = 1; p < 11; p++) {
+    if (!w.on[p]) continue;
+    if (hi < 0 || w.work[p] > w.work[hi]) hi = p;
+    if (lo < 0 || w.work[p] < w.work[lo]) lo = p;
+  }
+  assert.ok(w.fade[hi] < w.fade[lo], `fade: hardest worker ${w.fade[hi].toFixed(3)}, least ${w.fade[lo].toFixed(3)}`);
+  const s = Engine.create(strong, weaker, 7, undefined, { stamina: true });
+  while (!s.done) s.advance(s.t + 30);
+  for (let p = 0; p < 22; p++) assert.equal(s.world.fade[p], 1, 'no fade on top of the stamina model');
+});
