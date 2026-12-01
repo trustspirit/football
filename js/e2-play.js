@@ -958,6 +958,7 @@
     if (d < 0.05) return 0;
     const top = World.topSpeed(w, p);
     const REACT = reactOf(w, p);
+    const ACC = World.ACC * w.accK[p]; const BRAKE = 0.8 * ACC; // (his own, set by topSpeed)
     let v0 = (w.vx[p] * dx + w.vy[p] * dy) / d;
     // moving away from it: he drifts on through the reaction and while he stops, then starts from 0
     let turn = 0;
@@ -967,7 +968,7 @@
       d += away * REACT + (away * away) / (2 * ACC);
       v0 = 0;
     } else if (v0 > top) v0 = top;
-    if (turn > 0) return turn + moveRest(d, v0, top);
+    if (turn > 0) return turn + moveRest(d, v0, top, REACT, ACC);
     const stop0 = (v0 * v0) / (2 * BRAKE);
     if (stop0 >= d) return REACT + (2 * d) / Math.max(v0, 0.1);
     let vp = Math.sqrt((2 * ACC * BRAKE * d + BRAKE * v0 * v0) / (ACC + BRAKE));
@@ -983,6 +984,7 @@
     if (d < 0.05) return 0;
     const top = World.topSpeed(w, p);
     const REACT = reactOf(w, p);
+    const ACC = World.ACC * w.accK[p]; // (his own, set by topSpeed)
     let v0 = (w.vx[p] * dx + w.vy[p] * dy) / d;
     let t = REACT;
     if (v0 < 0) {
@@ -1008,7 +1010,8 @@
     return d < 0.06 ? 0 : (d * LB) / top - 1e-9;
   }
   // from a standstill after the turn: accelerate and brake over d (no second reaction)
-  function moveRest(d, v0, top) {
+  function moveRest(d, v0, top, REACT, ACC) {
+    const BRAKE = 0.8 * ACC;
     let vp = Math.sqrt((2 * ACC * BRAKE * d) / (ACC + BRAKE));
     if (vp > top) vp = top;
     const dAcc = (vp * vp) / (2 * ACC);

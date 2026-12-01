@@ -67,6 +67,7 @@
       rng,
       // late-match fade without the stamina option (Squad.tire): speed factor, game minutes played,
       // m run at high intensity
+      accK: new Float64Array(22).fill(1), // his acceleration over ACC: quicker men get going quicker (speedOf)
       fade: new Float64Array(22).fill(1), mins: new Float64Array(22), work: new Float64Array(22),
       tsC: { entry: new Array(22).fill(null), en: new Float64Array(22), has: new Uint8Array(22), v: new Float64Array(22) }, // topSpeed memo
     };
@@ -106,8 +107,12 @@
     c.entry[p] = entry; c.en[p] = en; c.has[p] = has; c.v[p] = v;
     return v * world.fade[p];
   }
+  // a point of pace off 75 is ACC_PAC of acceleration: quicker men get away, turn and recover quicker
+  const ACC_PAC = 0.01;
   function speedOf(world, p, entry) {
-    let v = Shape.topSpeed(Sim.eff(entry, 'pac'));
+    const pac = Sim.eff(entry, 'pac');
+    world.accK[p] = clamp(1 + (pac - 75) * ACC_PAC, 0.8, 1.2);
+    let v = Shape.topSpeed(pac);
     if (world.ball.owner === p) {
       const dri = (entry.player.dri ?? 60) * Sim.fatigueOf(entry);
       v *= clamp(0.68 + (dri - 70) / 250, 0.64, 0.8);
@@ -127,7 +132,7 @@
       const d = Math.sqrt(dx * dx + dy * dy);
       const top = topSpeed(world, p);
       const cap = want[p] < top ? want[p] : top;
-      const acc = p === owner ? ACC_BALL : ACC;
+      const acc = (p === owner ? ACC_BALL : ACC) * world.accK[p];
       // braking-aware: never faster than he can still stop from (80 % of his acceleration)
       let sp = Math.sqrt(2 * BRAKE * acc * d);
       if (sp > cap) sp = cap;
@@ -172,7 +177,7 @@
       let gx = ax[p]; let gy = ay[p];
       const al = Math.sqrt(gx * gx + gy * gy);
       if (al > AVOID_MAX) { gx *= AVOID_MAX / al; gy *= AVOID_MAX / al; }
-      const acc = p === owner ? ACC_BALL : ACC;
+      const acc = (p === owner ? ACC_BALL : ACC) * world.accK[p];
       let dvx = sx[p] + gx - vx[p];
       let dvy = sy[p] + gy - vy[p];
       const dv = Math.sqrt(dvx * dvx + dvy * dvy);

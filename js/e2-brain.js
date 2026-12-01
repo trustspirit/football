@@ -44,7 +44,7 @@
   // time to spare, a slow one is caught by a ball into space
   const NOMINAL = 7;
   const TAKE_ON = 0.4; // taking a man on scores this share of a free run: the last resort
-  const TAKE_POW = 0.22; // ...times his chance of beating the man to this power (a poor dribbler still tries now and then)
+  const TAKE_POW = 0.15; // ...times his chance of beating the man to this power (a poor dribbler still tries now and then)
   // in the 1v1 zone (final third, or wide past halfway: ZONE_WIDE m off centre) a man with dribbling
   // over TAKE_DRI0 (full at + TAKE_DRI_W) tries it TRY_ZONE more often and rates it 1 + TAKE_ZONE x higher
   const ZONE_WIDE = 18; const TAKE_DRI0 = 30; const TAKE_DRI_W = 45; const TRY_ZONE = 0.3; const TAKE_ZONE = 2.0;
@@ -90,7 +90,7 @@
   const AIM_GAP = 0.35; const AIM_NEAR = 0.75; // m the keeper must leave the near post's gap bigger by half for a shot from the side to go there
   const MID_ANGLE = 2.6; // tan of the widest angle (about 70 degrees) for such a strike
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
-  const STRIKE_K = 0.2; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
+  const STRIKE_K = 0.18; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
   const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)

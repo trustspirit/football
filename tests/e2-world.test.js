@@ -36,7 +36,8 @@ test('a player accelerates towards his target and never beats his top speed', ()
   const top = World.topSpeed(w, 9);
   let sp = 0;
   for (let i = 0; i < 10; i++) { World.stepPlayers(w, 0.1); sp = Math.hypot(w.vx[9], w.vy[9]); }
-  assert.ok(sp <= 6 + 1e-9 && sp > 4, `speed after 1s ${sp}`);
+  // (6 m/s^2, his own share of it by pace: World accK)
+  assert.ok(sp <= 6 * w.accK[9] + 1e-9 && sp > 4, `speed after 1s ${sp}`);
   for (let i = 0; i < 40; i++) {
     World.stepPlayers(w, 0.1);
     assert.ok(Math.hypot(w.vx[9], w.vy[9]) <= top + 1e-9);

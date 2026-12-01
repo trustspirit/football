@@ -167,6 +167,7 @@ test('the nearest defender presses at the distance his tactic asks for', () => {
 
 test('a team-mate whose lane is blocked moves to open it', () => {
   const w = scene([[6, 45, 34], [12, 90, 25], [14, 90, 43]]);
+  setStat(w, 5, { pac: 75 }); w.tsC.entry[5] = null; // (an average mover: the test is of where he goes, not how quick he is)
   giveBall(w, 6);
   const spot = Brain.homeSpot(w, 5, {});
   w.on[5] = 1; World.place(w, 5, spot.x, spot.y);
