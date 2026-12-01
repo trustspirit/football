@@ -228,9 +228,9 @@ if (!isMainThread) {
 
 // ---------- main ----------
 const K = Math.max(1, Math.min(8, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));
-function spread(N, data) {
+function spread(N, data, skip = 0) { // matches skip + 1 .. skip + N
   return Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
-    const from = 1 + Math.floor((k * N) / K); const to = 1 + Math.floor(((k + 1) * N) / K);
+    const from = 1 + skip + Math.floor((k * N) / K); const to = 1 + skip + Math.floor(((k + 1) * N) / K);
     const wk = new Worker(__filename, { workerData: { ...data, from, to } });
     wk.once('message', resolve);
     wk.once('error', reject);
@@ -243,9 +243,14 @@ const merge = (parts) => {
 };
 const fmt = (v, d = 2) => (typeof v === 'string' ? v : Number.isFinite(v) ? v.toFixed(d) : String(v));
 
+const PEN_N = 1000;
 async function matches(N) {
   const a = merge(await spread(N, { mode: 'match' }));
   const pm = (k) => (a[k] || 0) / N;
+  // (about 0.18 penalties a match: conversion is judged on at least PEN_N matches, the extra ones
+  // played for it alone. 200 matches give it an error of about 7 points, 1000 about 3)
+  const extra = N < PEN_N ? merge(await spread(PEN_N - N, { mode: 'match' }, N)) : {};
+  const penN = Math.max(N, PEN_N);
   const rows = [
     ['goals', pm('goals'), 2.4, 3.1],
     ['shots', pm('shots'), 20, 28],
@@ -257,7 +262,7 @@ async function matches(N) {
     ['offsides', pm('offsides'), 0.5, 1.5],
     ['corners', pm('corners'), 4, 8],
     ['penalties', pm('penalties'), 0.1, 0.3],
-    ['penalty conversion %', (100 * (a.penGoals || 0)) / (a.penShots || 1), 70, 85],
+    [`penalty conversion % (${penN} matches)`, (100 * ((a.penGoals || 0) + (extra.penGoals || 0))) / ((a.penShots || 0) + (extra.penShots || 0) || 1), 70, 85],
     ['solo carries > 30 m', a.carry30 / N, 0, 1],
     ['shots from > 40 m %', (100 * a.shot40) / a.shotN, 0, 0],
     ['shots from > 35 m %', (100 * a.shot35) / a.shotN, 0, 0],

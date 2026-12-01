@@ -1320,10 +1320,12 @@ const STREAM = lazy(() => pool(1, 41, (c, s) => {
   };
   let t = -1; let clock = -1; const n = { home: {}, away: {} };
   // one carry (dribble events by the same man with nothing else between) beats each defender once
+  // (one he loses it in ends it: he may win it back off a loose ball, with no event, and go again)
   let carry = ''; const beat = new Set(); const takeOns = { home: [0, 0], away: [0, 0] };
   r.events.forEach((e, i) => {
     const who = e.side + ':' + e.from;
     if (e.type !== 'dribble' || who !== carry) { carry = e.type === 'dribble' ? who : ''; beat.clear(); }
+    if (e.type === 'dribble' && !e.ok) beat.clear();
     if (e.type === 'dribble' && e.ok) {
       if (beat.has(e.by)) bad.push(`${who} beat ${e.by} twice in one carry at ${e.t}`);
       beat.add(e.by);
