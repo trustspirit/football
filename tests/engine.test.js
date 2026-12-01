@@ -284,6 +284,7 @@ test('kick-off waits until both sides are lined up', () => {
       assert.ok(Math.hypot(b.x - W / 2, b.y - H / 2) < 0.3, `ball at ${b.x},${b.y}`);
       for (let p = 0; p < 22; p++) {
         const side = p < 11 ? 'home' : 'away';
+        if (tr.pos[f * 44 + 2 * p] === Track.OFF) continue; // (sent off)
         const q = posAt(tr, f, p);
         const own = side === 'home' ? q.x <= W / 2 + 0.05 : q.x >= W / 2 - 0.05;
         assert.ok(own, `seed ${s} kick-off ${k.t}: pid ${p} in the other half (${q.x})`);
@@ -295,6 +296,7 @@ test('kick-off waits until both sides are lined up', () => {
       // and the whistle went 0.5 s after they were set: the frame before was lined up too
       const f0 = f - 5;
       for (let p = 0; p < 22; p++) {
+        if (tr.pos[f0 * 44 + 2 * p] === Track.OFF) continue;
         const q = posAt(tr, f0, p);
         const side = p < 11 ? 'home' : 'away';
         assert.ok(side === 'home' ? q.x <= W / 2 + 0.05 : q.x >= W / 2 - 0.05, `pid ${p} not set 0.5 s before`);
@@ -358,7 +360,8 @@ test('the whistle waits for the attack in progress, never for one in its own hal
       if (wt > limit + 0.25) {
         waited++;
         // he waited: an attack was on in the opposition half when time ran out
-        if (o >= 0) {
+        // (a ball changing feet on that very frame is anybody's: the engine judged it on its own tick)
+        if (o >= 0 && ownerAt(tr, f + 1) === o) {
           const att = o < 11 ? b.x > W / 2 : b.x < W / 2;
           assert.ok(att, `seed ${s}: waited although the ball was in ${o < 11 ? 'home' : 'away'}'s own half`);
         }
@@ -1115,7 +1118,7 @@ async function mirrored(n, measure, arg) {
 const ratioMsg = (name, g, p, ratio) => `${name}: good ${g.toFixed(3)} poor ${p.toFixed(3)} ratio ${ratio.toFixed(2)}, bar ${barOf(name).toFixed(2)} (old engine ${BASE[name].ratio})`;
 
 
-const SHOOTING = lazy(() => mirrored(40, 'striker2', { over: { sho: 95 }, away: { sho: 55 }, idx: 9 }));
+const SHOOTING = lazy(() => mirrored(120, 'striker2', { over: { sho: 95 }, away: { sho: 55 }, idx: 9 }));
 test('shooting skill: a better finisher scores more from the same slot', async () => {
   const { g, p } = await SHOOTING();
   const name = 'shooting_striker_goals';
@@ -1165,7 +1168,7 @@ test('defending skill: good defenders concede fewer goals', async () => {
 });
 
 
-const PACE = lazy(() => goodPoor(150, 'through', { over: { pac: 93 } }, { over: { pac: 55 } }));
+const PACE = lazy(() => goodPoor(300, 'through', { over: { pac: 93 } }, { over: { pac: 55 } }));
 test('pace: quick runners get on the end of more through balls', async () => {
   const { g, p } = await PACE();
   const name = 'pace_through_ball_success';
