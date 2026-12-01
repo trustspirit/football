@@ -354,14 +354,14 @@ test('the whistle waits for the attack in progress, never for one in its own hal
       const late = r.events.filter((e) => (e.type === 'corner' || e.type === 'freekick') && e.t >= limit && e.t <= wt).at(-1);
       const from = late ? late.t : limit;
       assert.ok(wt <= from + (1.5 * HALF_S) / 45 + 0.25, `seed ${s}: whistle ${wt} long after ${from}`);
-      const f = frameOf(limit);
+      // (the engine's own tick for time up: the board's minutes in whole ticks, rounded up)
+      const f = Math.ceil(limit * 10 - 1e-6);
       const o = ownerAt(tr, f);
       const b = ballAt(tr, f);
       if (wt > limit + 0.25) {
         waited++;
         // he waited: an attack was on in the opposition half when time ran out
-        // (a ball changing feet on that very frame is anybody's: the engine judged it on its own tick)
-        if (o >= 0 && ownerAt(tr, f + 1) === o) {
+        if (o >= 0) {
           const att = o < 11 ? b.x > W / 2 : b.x < W / 2;
           assert.ok(att, `seed ${s}: waited although the ball was in ${o < 11 ? 'home' : 'away'}'s own half`);
         }
@@ -1104,8 +1104,8 @@ function skillJob(c, s) {
 }
 const BASE = require('./e2-baseline.json');
 const barOf = (name) => Math.min(BASE[name].ratio * 0.9, 2.0);
-async function goodPoor(n, measure, good, poor) {
-  const [g, p] = (await Promise.all([pool(1, n + 1, skillJob, { measure, ...good }), pool(1, n + 1, skillJob, { measure, ...poor })])).map(sumUp);
+async function goodPoor(n, measure, good, poor, from = 1) {
+  const [g, p] = (await Promise.all([pool(from, from + n, skillJob, { measure, ...good }), pool(from, from + n, skillJob, { measure, ...poor })])).map(sumUp);
   return { g, p };
 }
 // One-man skills: the good man on the home side, the poor one on the away side, everyone else the
@@ -1168,12 +1168,14 @@ test('defending skill: good defenders concede fewer goals', async () => {
 });
 
 
-const PACE = lazy(() => goodPoor(300, 'through', { over: { pac: 93 } }, { over: { pac: 55 } }));
+// (600 matches a side on seeds 5001.., none of which the engine was tuned on: about 1300 through
+// balls from the slow side, so the ratio's error is about 0.03, and it must clear the bar by that)
+const PACE = lazy(() => goodPoor(600, 'through', { over: { pac: 93 } }, { over: { pac: 55 } }, 5001));
 test('pace: quick runners get on the end of more through balls', async () => {
   const { g, p } = await PACE();
   const name = 'pace_through_ball_success';
   const rg = g[0] / g[1]; const rp = p[0] / p[1];
-  assert.ok(rg / rp >= barOf(name), ratioMsg(name, rg, rp, rg / rp));
+  assert.ok(rg / rp >= barOf(name) + 0.03, ratioMsg(name, rg, rp, rg / rp));
 });
 
 
@@ -1771,17 +1773,21 @@ test('the better side wins most of the time', async () => {
 // A save drawn for a shot is a save on the pitch: the keeper goes to where the ball passes nearest him
 // (off his line too, for a cross he has come for) and it is decided once the ball is past him
 const PHANTOM = lazy(() => pool(1, 101, (c, s) => {
+  // each draw is held until the shot's own event (a ball that drifts in has no draw, and no pending one)
   if (!c.ph) {
-    const P = c.ph = [];
+    const P = c.ph = { pend: null };
     const draw = c.Rules.shotOutcome;
-    c.Rules.shotOutcome = function () { const r = draw.apply(this, arguments); P.push(r.save || r.caught); return r; };
+    c.Rules.shotOutcome = function () { const r = draw.apply(this, arguments); P.pend = r.save || r.caught; return r; };
   }
-  c.ph.length = 0;
-  let saves = 0; let phantoms = 0; let k = 0;
-  // (one draw for each shot, in order)
-  for (const e of c.Engine.simulate(c.strong, c.weaker, s).events) {
-    if (!['goal', 'save', 'miss'].includes(e.type)) continue;
-    if (c.ph[k++]) { saves++; if (e.type === 'goal') phantoms++; }
+  c.ph.pend = null;
+  let saves = 0; let phantoms = 0;
+  const m = c.Engine.create(c.strong, c.weaker, s);
+  while (!m.done) {
+    for (const e of m.advance(m.t + 0.1)) {
+      if (!['goal', 'save', 'miss'].includes(e.type) || c.ph.pend == null) continue;
+      if (c.ph.pend) { saves++; if (e.type === 'goal') phantoms++; }
+      c.ph.pend = null;
+    }
   }
   return [saves, phantoms];
 }));
