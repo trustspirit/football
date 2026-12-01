@@ -96,6 +96,8 @@
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
   const STRIKE_K = 0.15; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
   const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
+  const WIDE_Y = 9.16; const WIDE_MAX = 20; const WIDE_MIN = 0.03; const WIDE_PASS = 0.5; const WIDE_K = 0.3; // a shot from the side of the box
+  const CUT_IN = 0; const CUT_Y = 10; // a wide forward cutting inside
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
@@ -447,6 +449,12 @@
         const pk = STRIKE_K * (xg / MID_XG) * clamp((sho - MID_SHO0) / MID_SHO_W, 0, 1.5) * shootK * (STRIKE_ROLE[e.slot.role] || 1);
         if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho);
       }
+      // a wide man at the side of the box (more than WIDE_Y m off the middle, WIDE_MAX m out at most):
+      // with the cut-back or the cross no better (bestChance), he has a go himself, across the keeper
+      if (Math.abs(e.slot.y - 50) >= 25 && gdist <= WIDE_MAX && Math.abs(by - GOAL_Y) > WIDE_Y && blockers <= 1 && press >= MID_PRESS && xg >= WIDE_MIN && xg >= bestChance * WIDE_PASS) {
+        const pk = WIDE_K * (xg / MID_XG) * clamp((sho - MID_SHO0) / MID_SHO_W, 0.2, 1.5) * shootK;
+        if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho);
+      }
     }
 
     // ---- dribble: the most open of seven ways on; a man within 2.5 m in front is taken on or not
@@ -468,6 +476,7 @@
     const oneVone = depth > W * 0.55 && (depth > (2 * W) / 3 || Math.abs(by - GOAL_Y) > ZONE_WIDE);
     const flair = oneVone ? clamp((dri - TAKE_DRI0) / TAKE_DRI_W, 0, 1.4) : 0;
     const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp(TRY0 + (dri - 75) / TRY_K + TRY_ZONE * flair, 0.25, 0.9));
+    const cutIn = e.slot.role === 'FWD' && depth > (2 * W) / 3 && Math.abs(by - GOAL_Y) > CUT_Y;
     let bestRoom = -Infinity;
     if (tryIt) {
       for (let k = 0; k < DRIB.length; k++) {
@@ -483,7 +492,9 @@
           if (mid < room) room = mid;
         }
         // (in the 1v1 zone, going past his man, he drives at goal, not just up the pitch)
-        const sc = room * 1.3 + (x - bx) * dir * 0.55 + rng() * 1.2
+        // (a forward out wide in the final third cuts inside, onto his shot: CUT_IN a m in towards the middle)
+        const cut = cutIn ? CUT_IN * (Math.abs(by - GOAL_Y) - Math.abs(y - GOAL_Y)) : 0;
+        const sc = room * 1.3 + (x - bx) * dir * 0.55 + rng() * 1.2 + cut
           + (oneVone && closeOpp >= 0 ? DRIVE_GOAL * (hypot(goalX(side) - bx, GOAL_Y - by) - hypot(goalX(side) - x, GOAL_Y - y)) : 0);
         if (sc > bestRoom) { bestRoom = sc; dX = x; dY = y; dScore = room; }
       }
@@ -802,7 +813,7 @@
   // one, nor the man on the ball) arrive: to LATE_CUT m out (cut-back zone) or to the edge, LATE_EDGE
   // m out and LATE_OFF m across. Returns his rank (0, 1) or -1.
   const LATE_D = 62; const LATE_V = 0.9; const LATE_CUT = 11; const LATE_EDGE = 19; const LATE_OFF = 7; const LATE_FAR = 9;
-  const W_IN_D = 72; const W_IN = 9; // the ball this far up: a wide forward off the ball comes in to W_IN m off centre
+  const W_IN_D = 72; const W_IN = 12; // the ball this far up: a wide forward off the ball comes in to W_IN m off centre
   const UP_T = 12; const UP_D = 70; const UP_X = 13; const UP_Y = 12; // (setPieceUp: s, ball m up, box m out and across)
   const LATE_IN_D = 80; const LATE_IN = 13; // the ball central and this far up: the first of them goes into the box, LATE_IN m out
   const FB_FAR = 8; const FB_FAR_OFF = 8; // a cross from the other wing: the far full-back arrives here (m out, m across)

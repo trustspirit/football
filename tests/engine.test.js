@@ -1606,6 +1606,33 @@ test('set pieces bring shots: about a fifth come from a corner, a worked or cros
   assert.ok(set / shots >= 0.13 && set / shots <= 0.32, `${set} of ${shots} shots from set pieces`);
 });
 
+// Shots from the side of the box: struck more than 9.16 m off the middle (outside the six-yard box's
+// width), where the shooter was when he struck it (as tests/e2-metrics.js finds it); and goals from
+// an angle go in at the far post at least as often as at the near one
+const WIDE = lazy(() => pool(1, 61, (c, s) => {
+  const r = c.Engine.simulate(c.strong, c.weaker, 51000 + s); const tr = r.track; const S = c.Track.SCALE;
+  const X = (f, p) => tr.pos[f * 44 + 2 * p] / S; const Y = (f, p) => tr.pos[f * 44 + 2 * p + 1] / S;
+  const row = [0, 0, 0, 0]; // shots, from an angle, far-post goals, near-post goals (from an angle)
+  for (const e of r.events) {
+    if (!['goal', 'save', 'miss'].includes(e.type) || e.kind === 'penalty' || e.drift) continue;
+    const p = e.side === 'home' ? e.from : 11 + e.from;
+    let f = Math.round(e.t * 10); const f1 = f - 60;
+    while (f > f1 && f > 0 && Math.hypot(tr.ball[f * 3] / S - X(f, p), tr.ball[f * 3 + 1] / S - Y(f, p)) > 1.6) f--;
+    if (f <= f1) continue;
+    row[0]++;
+    const off = Y(f, p) - 34;
+    if (Math.abs(off) <= 9.16) continue;
+    row[1]++;
+    if (e.type === 'goal') { const g = tr.ball[Math.round(e.t * 10) * 3 + 1] / S - 34; if (g * off < 0) row[2]++; else row[3]++; }
+  }
+  return row;
+}));
+test('shots come from the side of the box too, and from an angle they go in at the far post more', async () => {
+  const [n, wide, far, near] = sumUp(await WIDE());
+  assert.ok(wide / n >= 0.1, `${wide} of ${n} shots from an angle`);
+  assert.ok(far >= near, `from an angle: ${far} in at the far post, ${near} at the near one`);
+});
+
 test('a side that wins it back in its own half breaks fast: some shots come on the counter', () => {
   // a counter shot (as tests/drama.js): the ball won in open play in the shooting side's own 60 m,
   // the shot within 15 s of it and more than 25 m further up
