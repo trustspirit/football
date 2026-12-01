@@ -1592,3 +1592,26 @@ test('late on, a side behind pushes up and a side ahead sits deeper and takes it
   }
   assert.ok(seen >= 3, `${seen} matches with a lead at 85'`);
 });
+
+test('one man on each opponent: no two defenders mark the same man, nobody marks two', () => {
+  const m = Engine.create(strong, weaker, 3);
+  let ticks = 0; let marks = 0;
+  while (!m.done) {
+    m.advance(m.t + 0.1);
+    const br = m.world.brain;
+    if (!br || !m.world.ball.live) continue;
+    for (let k = 0; k < 2; k++) {
+      if (br.markT[k] < m.world.t - 0.15) continue; // (marks made this tick)
+      const lo = k ? 0 : 11; const seen = new Set();
+      for (let q = lo; q < lo + 11; q++) {
+        const d = br.markBy[q];
+        if (d < 0) continue;
+        assert.ok((d < 11) === (k === 0), `marker ${d} is on the defending side`);
+        assert.ok(!seen.has(d), `defender ${d} marks two men at ${m.t.toFixed(1)}`);
+        seen.add(d); marks++;
+      }
+    }
+    ticks++;
+  }
+  assert.ok(marks / ticks > 0.2, `${(marks / ticks).toFixed(2)} men marked a tick`);
+});
