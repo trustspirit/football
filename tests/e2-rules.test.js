@@ -248,3 +248,27 @@ test('penalties are scored 70-85 % of the time, less by a poor taker and against
   const vsKeeper = rate(75, 11); const vsStandIn = rate(75, 12);
   assert.ok(vsStandIn > vsKeeper + 0.05, `keeper ${vsKeeper.toFixed(2)}, stand-in ${vsStandIn.toFixed(2)}`);
 });
+
+test('goals follow xG: for a typical finisher against a typical keeper, goals / xG is about 1', () => {
+  // xG is the chance a shot (before it is blocked or goes wide) ends in the net, so a shot's goal
+  // chance must not be xG again on top of the chance of being on target
+  const w = mk({ seed: 33 });
+  setStat(w, 9, { sho: 82 }); setStat(w, 11, { def: 87 });
+  let goals = 0; let xg = 0; let on = 0; let n = 0;
+  for (const [d, y] of [[6, 34], [9, 30], [11, 34], [14, 40], [18, 34], [22, 28], [28, 34]]) {
+    for (const blockers of [0, 1, 2]) {
+      for (let i = 0; i < 3000; i++) {
+        const x = 105 - d;
+        const placement = 0.47 + w.rng() * 0.4; // (as Brain.shoot for sho 82)
+        const o = Rules.shotOutcome(w, 9, 11, { x, y, speed: 26.4, placement, blockers });
+        if (o.goal) goals++;
+        if (o.onTarget) on++;
+        xg += Rules.xg(x, y, blockers); n++;
+      }
+    }
+  }
+  const ratio = goals / xg;
+  assert.ok(ratio > 0.85 && ratio < 1.1, `goals / xG ${ratio.toFixed(2)}`);
+  // and (this mix has many shots from range) a goal from more than a sixth of the shots on target
+  assert.ok(goals / on > 0.18 && goals / on < 0.45, `goals / on target ${(goals / on).toFixed(2)}`);
+});

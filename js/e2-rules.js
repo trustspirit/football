@@ -29,9 +29,17 @@
   };
   // (Task 11 calibration)
   const BLOCK0 = 0.03; const BLOCK1 = 0.07; // a shot is blocked: BLOCK0 + BLOCK1 a defender in the shooting cone
-  const GOAL_K = 0.78; // on target, the chance it goes in: GOAL_K x xG, plus shooter against keeper...
-  const PEN_GOAL = 0.8; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
-  const GK_W = 80; // ...(sho - keeper) / GK_W, plus placement and pace
+  // xG is the chance a shot (any shot, before it is blocked or goes wide) ends up in the net. On target
+  // the chance it goes in is therefore xG over the chance it is on target at all (for a reference
+  // finisher, SHO_REF, PLACE_REF), times GOAL_K, plus shooter against keeper...
+  const GOAL_K = 0.95;
+  const SHO_REF = 82; const PLACE_REF = 0.67; const SPEED_REF = 26.4; // (a reference finisher's placement and pace: Brain.shoot)
+  const ON0 = 0.54; const ON_D = 0.012; const ON_Q = 0; // on target: ON0 + ON_Q x xG - ON_D a m past 11 m, + finishing
+  const PEN_GOAL = 0.85; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
+  const GK_W = 80; const GK_REF = 87; // ...(GK_REF - keeper) / GK_W + (sho - SHO_REF) / SHO_W, plus placement and pace
+  // (an elite finisher beats xG by a little, a poor one falls well short of it)
+  const SHO_W = 250; const SHO_W_LO = 100;
+  const shoEdge = (sho) => (sho - SHO_REF) / (sho < SHO_REF ? SHO_W_LO : SHO_W);
   // from distance the shooter's edge over the keeper counts for less: in full up to LONG_D0 m, down
   // to LONG_MIN of it at LONG_D1 m (not for free kicks: a specialist's dead ball is his own art)
   const LONG_D0 = 16.5; const LONG_D1 = 30; const LONG_MIN = 0.25;
@@ -181,6 +189,11 @@
     return (1 / (1 + Math.exp(-z))) * Math.pow(0.85, blockers || 0);
   }
 
+  // The chance a shot not blocked is on target: from close in and with a clear sight of goal more often.
+  function onTargetP(q, dist, sho, placement, kind) {
+    return clamp(ON0 + ON_Q * q - ON_D * (dist - 11) + (sho - SHO_REF) / (sho < SHO_REF ? 200 : 400) - placement * 0.08 - (kind === 'freekick' ? 0.12 : 0), 0.15, 0.9);
+  }
+
   // shot: x, y = where it was struck, speed in m/s, placement 0 (central, weak) .. 1 (into the corner).
   // Optional: shot.skill (replaces the shooter's sho: free-kick and penalty takers mix in fk) and
   // shot.kind 'penalty' (from the spot, as the old engine: ~78 % scored) or 'freekick' (over a wall).
@@ -206,14 +219,18 @@
     // blocked on its way: more likely through a crowd (shot.blockers: outfield men in the cone)
     const pBlock = shot.blockers == null ? 0.06 : clamp(BLOCK0 + BLOCK1 * shot.blockers, 0, 0.3);
     if (rng() < pBlock) { out.deflected = true; return out; }
-    const pOn = clamp(0.62 - 0.012 * (dist - 11) + (sho - 70) / 150 - placement * 0.08 - (shot.kind === 'freekick' ? 0.12 : 0), 0.2, 0.85);
+    const pOn = onTargetP(q, dist, sho, placement, shot.kind);
     if (rng() >= pOn) { out.woodwork = rng() < 0.07; return out; }
     if (rng() < 0.03) { out.woodwork = true; return out; } // post or bar: not on target
     out.onTarget = true;
     const edge = shot.kind === 'freekick' ? 1 : clamp((LONG_D1 - dist) / (LONG_D1 - LONG_D0), LONG_MIN, 1);
-    const pGoal = clamp(q * GOAL_K + ((sho - gk) / GK_W) * edge + (placement - 0.5) * 0.12 + (speed - 24) / 400, 0.03, 0.9);
+    // (xG, with the men in the way, as the shot's reported xG: over the reference chance of getting
+    // this far, so that goals follow xG)
+    const qb = xg(shot.x, shot.y, shot.blockers || 0);
+    const reach = (1 - pBlock) * onTargetP(q, dist, SHO_REF, PLACE_REF, shot.kind) * 0.97;
+    const pGoal = clamp((qb / reach) * GOAL_K + (shoEdge(sho) + (GK_REF - gk) / GK_W) * edge + (placement - PLACE_REF) * 0.12 + (speed - SPEED_REF) / 400, 0.03, 0.95);
     if (rng() < pGoal) { out.goal = true; return out; }
-    const pCatch = clamp(0.6 - 0.4 * placement - (speed - 20) / 60 + (gk - 70) / 200, 0.1, 0.85);
+    const pCatch = clamp(0.75 - 0.4 * placement - (speed - 20) / 60 + (gk - 70) / 200, 0.1, 0.85);
     if (rng() < pCatch) out.caught = true; else out.save = true;
     return out;
   }
