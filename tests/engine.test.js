@@ -1658,3 +1658,16 @@ test('a man substituted at a corner does not walk to the corner flag, and the ch
   assert.ok(M.n < 300, `made after ${M.n} ticks`);
   assert.ok(minX >= 10, `he heads for the touchline ${minX.toFixed(1)} m from the goal line, not the flag`);
 });
+
+test('the centre-backs go up for corners and a header is worth less than a shot with the foot', () => {
+  let toDef = 0; let all = 0;
+  for (const s of SEEDS) {
+    for (const e of play(s).events) {
+      if (e.type !== 'pass' || (e.kind !== 'corner' && e.kind !== 'fkcross')) continue;
+      all++;
+      if ((e.side === 'home' ? strong : weaker)[e.to].slot.role === 'DEF') toDef++;
+    }
+  }
+  assert.ok(all >= 10 && toDef / all >= 0.25, `deliveries met by a defender: ${toDef} of ${all}`);
+  assert.ok(Math.abs(Rules.xg(95, 34, 0, true) - 0.5 * Rules.xg(95, 34, 0)) < 1e-12);
+});

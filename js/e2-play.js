@@ -279,7 +279,7 @@
     for (let q = olo; q < olo + 11; q++) {
       if (w.on[q] && w.entry[q].slot.role !== 'GK' && inShotCone(bx, by, gx, w.px[q], w.py[q])) blockers++;
     }
-    const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers);
+    const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers, kind === 'header');
     SHOT.x = bx; SHOT.y = by; SHOT.speed = speed; SHOT.placement = placement;
     SHOT.skill = skill != null ? skill : null; SHOT.kind = kind || null;
     SHOT.blockers = kind === 'penalty' ? 0 : blockers;
@@ -643,10 +643,13 @@
     const inBox = depth > W - 16.5 && b.y > 13.84 && b.y < 54.16;
     if (inBox && Rules.xg(b.x, b.y, 0) >= 0.04) {
       // met first time: a header at goal
+      // (heading is mostly strength in the air: a centre-back who cannot finish with his feet can
+      // still head one in)
       const e = w.entry[p];
-      const placement = clamp(0.3 + (eff(e, 'sho') - 70) / 120 + w.rng() * 0.4, 0, 1);
+      const head = headSkill(e);
+      const placement = clamp(0.3 + (head - 70) / 120 + w.rng() * 0.4, 0, 1);
       const aim = GOAL_Y + (w.rng() < 0.5 ? -1 : 1) * 3.2 * placement;
-      doShot(M, p, aim, 13 + eff(e, 'phy') / 12, placement, 'header');
+      doShot(M, p, aim, 13 + eff(e, 'phy') / 12, placement, 'header', head);
     } else if (depth < 35) {
       // a defender heads it away; close to his own line it may go behind
       const gx = side === 'home' ? 0 : W;
@@ -658,6 +661,9 @@
       }
     }
   }
+
+  const HEAD_PHY = 0.7; const HEAD_BASE = 8; // heading: HEAD_PHY of physique, the rest finishing, + HEAD_BASE
+  const headSkill = (e) => HEAD_PHY * eff(e, 'phy') + (1 - HEAD_PHY) * eff(e, 'sho') + HEAD_BASE;
 
   // Struck first time, away from the keeper (a free kick laid off to him).
   function firstTime(M, p) {

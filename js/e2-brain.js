@@ -84,7 +84,7 @@
   // (midfielders arrive to shoot; a forward is meant to get closer)
   const MID_MIN = 11; const MID_MAX = 30;
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
-  const STRIKE_K = 0.26; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 1.2, DEF: 0.7 };
+  const STRIKE_K = 0.26; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
   const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)

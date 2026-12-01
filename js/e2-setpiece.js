@@ -153,7 +153,8 @@
         if (!w.on[p] || p === R.taker || M.BOX[p] >= 0) continue;
         const e = w.entry[p];
         if (e.slot.role === 'GK') continue;
-        const sc = eff(e, 'phy') + (e.slot.role === 'FWD' ? 12 : e.slot.role === 'DEF' ? 6 : 0);
+        // (the centre-backs go up: a big man at the back is the corner's first target)
+        const sc = eff(e, 'phy') + (e.slot.role === 'DEF' ? (centreBack(e) ? 16 : 2) : e.slot.role === 'FWD' ? 6 : 0);
         if (sc > bs) { bs = sc; best = p; }
       }
       if (best < 0) break;
@@ -185,7 +186,8 @@
     }
     return last >= 0 ? last : Play.pickMate(M, M.rs.taker, 3, 40);
   }
-  const boxWeight = (w, p) => Math.pow(eff(w.entry[p], 'phy') / 70, 3) * (w.entry[p].slot.role === 'FWD' ? 1.4 : 1);
+  const centreBack = (e) => e.slot.role === 'DEF' && Math.abs(e.slot.y - 50) < 20;
+  const boxWeight = (w, p) => Math.pow(eff(w.entry[p], 'phy') / 70, 3) * (centreBack(w.entry[p]) ? 1.5 : 1);
 
   // During the set-up: true when the set piece places p (the engine handles the taker and the box
   // roles; the brain everyone else, kept 9.15 m from the ball by keepAway).
