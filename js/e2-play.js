@@ -85,6 +85,7 @@
   const DIVE_STEP = 0.7; // m per tick in a dive (7 m/s)
   const DIVE_RANGE = 2.5; // m a dive covers at most
   const HANDS = 1.2; // m: a keeper's save reach from his body
+  const KEEP_LAG = 0.1; // s of a shot's flight before the keeper's first move (keeperReaches)
   const SHOOT_MAX = 35; // m: as the brain, nobody strikes it first time from further out
   const PEN_XG = 0.76; // a penalty's xG (the usual figure)
   const NONE = 0; const PASS = 1; const LOOSE = 2; // M.fl.type: nothing / a pass / a loose kick
@@ -409,7 +410,8 @@
     const cx = bx + vx * u; const cy = by + vy * u;
     const dx = cx - w.px[k]; const dy = cy - w.py[k];
     const dk = hypot(dx, dy);
-    const tb = (Math.sqrt(l2) * u) / speed;
+    // (he moves from the tick after the strike, in whole ticks: KEEP_LAG s of it is lost)
+    const tb = Math.max(0, (Math.sqrt(l2) * u) / speed - KEEP_LAG);
     const v0 = dk > 1e-6 ? (w.vx[k] * dx + w.vy[k] * dy) / dk : 0; // his speed towards it (negative: going the wrong way)
     const run = Math.max(0, tb - DIVE_T);
     const dive = Math.min(DIVE_RANGE, (DIVE_STEP / 0.1) * Math.min(tb, DIVE_T));
@@ -469,7 +471,7 @@
     }
     const gx = S.side === 'home' ? W : 0; const dir = dirOf(S.side);
     if ((gx - x) * dir < 0.3) x = gx - dir * 0.3; // (not behind his line)
-    y = clamp(y, POST_LO - 1, POST_HI + 1);
+    if (!(tt > 0)) y = clamp(y, POST_LO - 1, POST_HI + 1); // (not a man come for it: he goes where it passes)
     if (!S.dive && tt > 0 && tt <= DIVE_T) {
       S.dive = true;
       let dx = x - w.px[k]; let dy = y - w.py[k];
@@ -508,10 +510,12 @@
     if (S.gk >= 0 && S.dive && w.on[S.gk]) diveStep(M);
     if (S.save) {
       const k = S.gk;
-      const kd = (gx - w.px[k]) * dir;
       // closest the ball came to him on this step (it moves up to 3 m a tick)
       const dk = segDist(M.pbx, M.pby, b.x, b.y, w.px[k], w.py[k]);
-      if (dk <= HANDS || toLine <= kd + 0.3) {
+      // (decided once the ball is past him along its flight, not when it reaches his depth: from an
+      // angle it reaches his depth before it passes nearest him)
+      const past = (w.px[k] - b.x) * b.vx + (w.py[k] - b.y) * b.vy <= 0;
+      if (dk <= HANDS || past || toLine <= 0.3) {
         if (dk > HANDS + 0.3) { // he misjudged it: in it goes (and is owed back, as above)
           S.save = false; S.goal = true; M.owed[sideOf(k) === 'home' ? 0 : 1]++;
           return;

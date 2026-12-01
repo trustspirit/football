@@ -989,6 +989,7 @@ function workers() {
     const Track = require(workerData.dir + '/e2-track.js');
     const Label = require(workerData.dir + '/e2-label.js');
     const World = require(workerData.dir + '/e2-world.js');
+    const Rules = require(workerData.dir + '/e2-rules.js');
     const P = global.PLAYER_BY_ID;
     const lineup = (f, ids) => global.FORMATIONS[f].map((slot, i) => ({ player: P[ids[i]], slot }));
     // all-75 sides as tests/e2-baseline.js; over applies to the roles (or the one index) given
@@ -998,7 +999,7 @@ function workers() {
       return { player, slot };
     });
     const base = {
-      Engine, Track, Label, World, P, lineup, clones, W: 105, H: 68, FORMATIONS: global.FORMATIONS,
+      Engine, Track, Label, World, Rules, P, lineup, clones, W: 105, H: 68, FORMATIONS: global.FORMATIONS,
       strong: lineup('4-3-3', ${JSON.stringify(strong.map((e) => e.player.id))}),
       weaker: lineup('4-4-2', ${JSON.stringify(weaker.map((e) => e.player.id))}),
     };
@@ -1762,4 +1763,26 @@ test('the better side wins most of the time', async () => {
   const [wins, gd] = sumUp(await CLASS());
   assert.ok(wins / 60 >= 0.5, `strong side won ${wins} of 60`);
   assert.ok(gd / 60 >= 0.6, `goal difference ${(gd / 60).toFixed(2)} a match`);
+});
+
+// A save drawn for a shot is a save on the pitch: the keeper goes to where the ball passes nearest him
+// (off his line too, for a cross he has come for) and it is decided once the ball is past him
+const PHANTOM = lazy(() => pool(1, 101, (c, s) => {
+  if (!c.ph) {
+    const P = c.ph = [];
+    const draw = c.Rules.shotOutcome;
+    c.Rules.shotOutcome = function () { const r = draw.apply(this, arguments); P.push(r.save || r.caught); return r; };
+  }
+  c.ph.length = 0;
+  let saves = 0; let phantoms = 0; let k = 0;
+  // (one draw for each shot, in order)
+  for (const e of c.Engine.simulate(c.strong, c.weaker, s).events) {
+    if (!['goal', 'save', 'miss'].includes(e.type)) continue;
+    if (c.ph[k++]) { saves++; if (e.type === 'goal') phantoms++; }
+  }
+  return [saves, phantoms];
+}));
+test('a save drawn is not turned into a goal on the pitch', async () => {
+  const [saves, phantoms] = sumUp(await PHANTOM());
+  assert.ok(phantoms <= 3, `${phantoms} of ${saves} drawn saves went in`);
 });
