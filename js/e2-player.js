@@ -5,7 +5,8 @@
 //               p.play(dt)   move the play position on by dt sim seconds (never past what is computed)
 //               p.due(fn)    fn(ev) for each event whose time t has been reached, in order, once
 //               p.sample()   positions at the play position (caller-owned buffers, no allocation)
-//   p.skip()     compute the rest of the match at once and jump to its end
+//   p.skip(ms)   compute on towards the end for at most ms of work (default SKIP_MS), the play
+//                position following; true once the match is done (skip: one call per frame)
 //   p.over       the match is over and every event has been handed out
 //   p.result()   the result object (when the match is done)
 //   p.dispose()  let go of the match and its track (leaving, replaying, after the result)
@@ -16,6 +17,8 @@
   const AHEAD_S = 6; // sim seconds computed ahead of the play position
   const STEP_S = 0.3; // sim seconds per advance() call (the budget is checked between calls)
   const DT = 0.1; // track frame interval (Engine 2 tick)
+  const SKIP_MS = 24; // computation per frame while skipping (the screen shows it is computing)
+  const SKIP_STEP_S = 1; // sim seconds per advance() call while skipping
 
   function create(o) {
     const Track = o.Track;
@@ -71,10 +74,16 @@
         return buf;
       },
 
-      skip() {
-        if (!match) return;
-        match.advance(Infinity);
+      skip(ms) {
+        if (!match) return true;
+        const budget = ms === undefined ? SKIP_MS : ms;
+        const start = now();
+        while (!match.done) {
+          match.advance(match.t + SKIP_STEP_S);
+          if (now() - start >= budget) break;
+        }
         t = match.t;
+        return match.done;
       },
 
       result() { return match ? match.result() : null; },
@@ -87,7 +96,7 @@
     return P;
   }
 
-  const api = { BUDGET_MS, AHEAD_S, STEP_S, create };
+  const api = { BUDGET_MS, AHEAD_S, STEP_S, SKIP_MS, SKIP_STEP_S, create };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Player = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

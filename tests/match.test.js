@@ -314,21 +314,74 @@ test('engine 2: computing ahead never takes more than the frame budget', () => {
   assert.ok(Math.abs(q.match.t - (q.t + 6)) <= 0.1 + 1e-9);
 });
 
-test('engine 2: skipping jumps straight to the result', async () => {
-  const game = createGame(78, E2_OPT);
+test('engine 2: skipping computes the rest over several frames, then shows the result', async () => {
+  // a clock that moves 1 ms with every look: each frame's skip work stops at its budget
+  const game = createGame(78, E2_OPT, 1);
   game.Match.start(homeOf(3), awayOf(3));
   for (let i = 0; i < 90; i++) await game.frame();
   const player = game.Match.debug().player;
-  assert.ok(player && !player.match.done);
+  const match = player.match;
+  assert.ok(player && !match.done);
+  const calls = [];
+  const advance = match.advance;
+  match.advance = (until) => { calls.push({ from: match.t, until }); return advance.call(match, until); };
+  const remaining = 20 * 60 - match.t; // (about: a match is 20 minutes of sim time and more)
   game.byId['#skip'].handlers.click();
-  for (let i = 0; i < 3 && !game.finished(); i++) await game.frame();
+  assert.equal(game.byId['#skip'].disabled, true, 'the button is off while computing');
+  assert.match(game.byId['#skip'].textContent, /계산 중/);
+  assert.ok(!game.finished(), 'nothing is computed in the click itself');
+  let frames = 0;
+  let busy = 0; // frames that computed
+  while (!game.finished() && frames < 400) {
+    const n = calls.length;
+    await game.frame();
+    frames++;
+    if (calls.length > n) busy++;
+  }
   assert.ok(game.finished());
   assert.deepEqual(game.errors, []);
+  assert.ok(busy >= 5, `the rest of the match was computed in ${busy} frames`);
+  assert.ok(calls.every((c) => Number.isFinite(c.until)), 'no advance(Infinity)');
+  const most = Math.max(...calls.map((c) => c.until - c.from));
+  assert.ok(most <= E2.Player.SKIP_STEP_S + 1e-9 && most < remaining / 10, `one advance call did ${most} s of ${remaining} s`);
   const lines = logLines(game);
   assert.match(lines[0], /^경기 종료 \d+ : \d+$/);
   const [h, a] = lines[0].match(/(\d+) : (\d+)/).slice(1).map(Number);
   assert.deepEqual([+game.byId['#sb-home'].textContent, +game.byId['#sb-away'].textContent], [h, a]);
   assert.ok(player.match === null && player.track === null);
+  // the next match starts with the button back
+  game.Match.start(homeOf(4), awayOf(4));
+  assert.equal(game.byId['#skip'].disabled, false);
+  assert.match(game.byId['#skip'].textContent, /결과 보기/);
+});
+
+test('engine 2: leaving or replaying mid-skip stops the computation', async () => {
+  for (const how of ['leave', 'replay']) {
+    const game = createGame(81, E2_OPT, 1);
+    game.Match.start(homeOf(2), awayOf(2));
+    for (let i = 0; i < 30; i++) await game.frame();
+    const old = game.Match.debug().player;
+    const match = old.match;
+    let calls = 0;
+    const advance = match.advance;
+    match.advance = (...a) => { calls++; return advance.apply(match, a); };
+    game.byId['#skip'].handlers.click();
+    for (let i = 0; i < 3; i++) await game.frame();
+    assert.ok(calls > 0 && !match.done, `${how}: the skip is under way`);
+    if (how === 'leave') game.byId['#back'].handlers.click();
+    else game.Match.start(homeOf(6), awayOf(6));
+    calls = 0;
+    for (let i = 0; i < 40; i++) await game.frame();
+    assert.equal(calls, 0, `${how}: the skipped match is not advanced any more`);
+    assert.ok(old.match === null && old.track === null, `${how}: it let go of its match`);
+    assert.ok(!game.finished(), `${how}: no result screen for the dropped match`);
+    if (how === 'replay') {
+      const d = game.Match.debug();
+      assert.ok(d.player && d.player !== old && d.player.t > 0, 'the new match plays');
+      assert.equal(game.byId['#skip'].disabled, false);
+    }
+    assert.deepEqual(game.errors, []);
+  }
 });
 
 test('leaving or replaying mid-match stops the old engine', async () => {

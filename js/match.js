@@ -1716,6 +1716,7 @@
 
   function frameE2(now, gen) {
     if (gen !== rafGen || !e2) return;
+    if (skipping) { skipFrameE2(gen); return; }
     const real = clamp((now - last) / 1000, 0, 0.1);
     last = now;
     const dt = real * speed * TIME_SCALE;
@@ -1999,15 +2000,24 @@
     }
   }
 
-  // Skip: the rest of the match is computed at once, its events written to the log, then the result.
+  // Skip: the rest of the match is computed a frame's budget at a time (E2.Player SKIP_MS) while the
+  // button says so, its events written to the log as they come, then the result in a frame of its own.
+  // frameE2 runs it; leaving or replaying stops it like any other frame (rafGen, disposeE2).
   function skipE2() {
     if (!e2) return;
     skipping = true;
+    const b = $('#skip');
+    b.disabled = true;
+    b.textContent = '계산 중…';
+  }
+
+  function skipFrameE2(gen) {
+    if (e2.over) { finishE2(); return; }
     e2.skip();
     e2.due(announceSafe);
-    if (!e2) return;
+    if (!e2 || gen !== rafGen) return;
     renderE2(e2.t);
-    finishE2();
+    requestAnimationFrame((t) => frameE2(t, gen));
   }
 
   function finishE2() {
@@ -2236,6 +2246,8 @@
     teams = { home: copy(home), away: copy(away) };
     runId++;
     skipping = false;
+    $('#skip').disabled = false;
+    $('#skip').textContent = '결과 보기 ▸▸';
     timers = [];
     const stamina = Options.get('stamina');
     const seed = (Math.random() * 2 ** 32) >>> 0;

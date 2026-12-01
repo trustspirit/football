@@ -1042,6 +1042,7 @@ body.is-playing .masthead { display: none; }
 .sb-btn--exit { background: var(--paper); color: var(--ink); box-shadow: 3px 3px 0 var(--ink); }
 .sb-btn--skip { background: var(--ink); color: var(--paper); box-shadow: 3px 3px 0 var(--home); }
 .sb-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.sb-btn:disabled { cursor: progress; opacity: 0.7; transform: none; }
 @media (max-width: 760px) {
   .sb-btn { padding: 6px 8px; font-size: 12px; min-height: 40px; }
   .sb__team { font-size: 16px; }
