@@ -85,7 +85,6 @@
   const MID_MIN = 11; const MID_MAX = 30;
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
   const STRIKE_K = 0.26; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 1.2, DEF: 0.7 };
-  const LAY_V = 0; // a ball to a man in a shooting position is worth LAY_V x his strike chance more
   const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)
@@ -404,13 +403,7 @@
       CS[c] = s; CA[c] = air;
       // how safe he judges it: a poor passer misreads the lane (up to +-JUDGE at pas 55)
       s = clamp(s + (rng() - 0.5) * 2 * judge, 0.01, 1);
-      let v = valueAt(world, side, bx, by, x, y, CAH[c]);
-      // a ball to a man in a shooting position is worth his strike (LAY_V x xG / MID_XG, by his shooting)
-      const rq = world.entry[CT[c]];
-      if (rq.slot.role !== 'GK') {
-        const xq = Rules.xg(x, y, 0);
-        if (xq > 0.02) v += LAY_V * (xq / MID_XG) * clamp((eff(rq, 'sho') - MID_SHO0) / MID_SHO_W, 0, 1.5);
-      }
+      const v = valueAt(world, side, bx, by, x, y, CAH[c]);
       const sc = v * Math.pow(s, caution);
       CK[c] = sc;
       if (sc > bestScore) bestScore = sc;
