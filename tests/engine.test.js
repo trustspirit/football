@@ -1206,11 +1206,13 @@ test('free kicks: a specialist goes for goal from range more often, and scores f
 });
 
 
-const ATTACKING = lazy(() => goodPoor(30, 'shots', { tac: { home: { mentality: 'attacking' } } }, { tac: { home: { mentality: 'defensive' } } }));
+// (300 matches a side on seeds 7001.., none of which it was tuned on: the ratio's error is about
+// 0.03, and it must clear the bar by 0.09, to 1.18)
+const ATTACKING = lazy(() => goodPoor(300, 'shots', { tac: { home: { mentality: 'attacking' } } }, { tac: { home: { mentality: 'defensive' } } }, 7001));
 test('tactics: an attacking side shoots more than a defensive one', async () => {
   const { g, p } = await ATTACKING();
   const name = 'tactics_attacking_shots';
-  assert.ok(g[0] / p[0] >= barOf(name), ratioMsg(name, g[0] / 30, p[0] / 30, g[0] / p[0]));
+  assert.ok(g[0] / p[0] >= barOf(name) + 0.09, ratioMsg(name, g[0] / 300, p[0] / 300, g[0] / p[0]));
 });
 
 

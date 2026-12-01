@@ -77,7 +77,7 @@
   // and mentality's pull on forward passing and shooting is damped by MENT_K.
   const PRESS_SHIFT = { low: -7, mid: 0, high: 6 }; // as Shape
   const MENT_SHIFT = { defensive: -4, balanced: 0, attacking: 4 }; // as Shape
-  const SHIFT_K = 0.5; const MSHIFT_K = 0.5; const MENT_K = 0.5;
+  const SHIFT_K = 0.5; const MSHIFT_K = 0.5; const MENT_K = 0.9;
   const RUN_LEAD = 0.4; // s: a runner breaks this long before the passer looks up...
   const RUN_EARLY = 3; // ...a less clever one earlier: + RUN_EARLY x clamp((90 - att) / 100, 0, 0.4) s
   const RUN_ERR = 2; // his timing error: up to RUN_ERR x clamp((95 - att) / 100, 0.05, 0.4) s either way
