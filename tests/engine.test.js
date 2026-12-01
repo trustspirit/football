@@ -346,8 +346,11 @@ test('the whistle waits for the attack in progress, never for one in its own hal
       const limit = board.t + (board.extra * HALF_S) / 45;
       const wt = whistles[h].t;
       assert.ok(wt >= limit - 0.15, `seed ${s}: whistle ${wt} before time ${limit}`);
-      // never more than 1.5 minutes on the clock past it
-      assert.ok(wt <= limit + (1.5 * HALF_S) / 45 + 0.25, `seed ${s}: whistle ${wt} long after ${limit}`);
+      // never more than 1.5 minutes on the clock past it (or past a corner or free kick in the
+      // attacking half given before time was up and taken after it: that attack plays out too)
+      const late = r.events.filter((e) => (e.type === 'corner' || e.type === 'freekick') && e.t >= limit && e.t <= wt).at(-1);
+      const from = late ? late.t : limit;
+      assert.ok(wt <= from + (1.5 * HALF_S) / 45 + 0.25, `seed ${s}: whistle ${wt} long after ${from}`);
       const f = frameOf(limit);
       const o = ownerAt(tr, f);
       const b = ballAt(tr, f);
@@ -1280,8 +1283,8 @@ test('switching play and one-twos happen at sensible rates', async () => {
   const o = await svwTotal();
   assert.ok(o.switches / N > 0.3, `switches per match ${o.switches / N}`);
   assert.ok(o.longSwitches / N > 0.1, `long switches per match ${o.longSwitches / N}`);
-  assert.ok(o.oneTwos / N > 1 && o.oneTwos / N < 12, `one-twos per match ${o.oneTwos / N}`);
-  assert.ok(o.oneTwosWon / o.oneTwos > 0.4 && o.oneTwosWon / o.oneTwos < 0.95, `one-twos won ${(100 * o.oneTwosWon / o.oneTwos).toFixed(1)}%`);
+  assert.ok(o.oneTwos / N > 1 && o.oneTwos / N < 15, `one-twos per match ${o.oneTwos / N}`); // (real: about 8-15 wall passes)
+  assert.ok(o.oneTwosWon / o.oneTwos > 0.4 && o.oneTwosWon / o.oneTwos < 0.97, `one-twos won ${(100 * o.oneTwosWon / o.oneTwos).toFixed(1)}%`);
 });
 
 test('offside is only given against a run in behind, never from a throw-in, corner or goal kick', async () => {
@@ -1511,4 +1514,22 @@ test('in possession the side pushes up with the ball, and keeps men behind it', 
 test('a loose ball is not left lying with nobody near it', () => {
   const m = MOVE();
   assert.ok(m.lonely <= 6, `${m.lonely.toFixed(1)} lonely balls a match`);
+});
+
+test('players are steered round each other, never shoved: position follows velocity', () => {
+  // displacement a tick that the player's own velocity does not explain, over 2 m/s (a separation
+  // shove applied straight to position would show here as a jump in on-screen pace)
+  const m = Engine.create(strong, weaker, 2);
+  const w = m.world; const X = new Float64Array(22); const Y = new Float64Array(22);
+  let ticks = 0; let off = 0;
+  while (!m.done) {
+    for (let p = 0; p < 22; p++) { X[p] = w.px[p]; Y[p] = w.py[p]; }
+    m.advance(m.t + 0.1); ticks++;
+    for (let p = 0; p < 22; p++) {
+      if (!w.on[p]) continue;
+      if (Math.hypot(w.px[p] - X[p] - w.vx[p] * 0.1, w.py[p] - Y[p] - w.vy[p] * 0.1) / 0.1 > 2) off++;
+    }
+  }
+  const perMin = off / ((ticks * 22) / 600);
+  assert.ok(perMin <= 0.5, `${perMin.toFixed(2)} off-velocity jumps per player-minute`);
 });

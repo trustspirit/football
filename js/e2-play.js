@@ -48,6 +48,7 @@
   const JOCKEY_MATCH = 0.8; // he gives ground a little slower than the man comes at him
   const JOCKEY_EASE = 0.7; // s (World ease) for the jockeying man's steps
   const TACKLE_NEAR = 1.2; // m: closer than this to the ball, a man not committed tackles too
+  const TACKLE_BEHIND = 0.9; // m to the ball for a man coming from behind the one on it (he has to get round him)
   const ASSIST_T = 100; // ticks: the last pass counts as the assist within 10 s
   const NS = 16; // samples (0.2 s apart) when working out where a player meets a loose ball
   const CHASE_LOSE = 1; const CHASE_SECOND = 0.7; // s later than the other side's man: he follows it up at this share of top speed
@@ -699,6 +700,7 @@
       const d = hypot(w.px[q] - b.x, w.py[q] - b.y);
       // (one jockeying him stays off unless the ball comes to him)
       if (d >= TACKLE_NEAR && !(M.cmQ === q && M.cmO === o && M.n < M.cmN)) continue;
+      if (d >= TACKLE_BEHIND && fromBehind(w, q, o)) continue;
       if (d < bd) { bd = d; best = q; }
     }
     if (best < 0) return;
@@ -713,6 +715,13 @@
     M.emit(ev);
     M.nextTk[o] = M.n + 8;
     gain(M, best, false);
+  }
+
+  // q is behind the man on the ball o (as Rules.resolve judges the angle)
+  function fromBehind(w, q, o) {
+    const rx = w.px[q] - w.px[o]; const ry = w.py[q] - w.py[o];
+    const rl = hypot(rx, ry) || 1;
+    return (rx * w.fx[o] + ry * w.fy[o]) / rl < -0.3;
   }
 
   // o got past d: credited once, and d is wrong-footed (no tackle for BEATEN_T, and he has to turn).

@@ -10,9 +10,15 @@
   const ACC = 6; // m/s^2
   const ACC_BALL = 5; // m/s^2 with the ball at his feet
   const BRAKE = 0.8; // share of the acceleration used for braking onto the target
-  const PERSONAL = 2; // players closer than this push each other apart
-  const PUSH = 8; // shove speed (m/s) per meter of overlap; moves position only, not momentum
-  const SHOVE_MAX = 5; // m/s: a player is shoved no faster than this however crowded it is
+  // Personal space is part of steering (so it goes through the same acceleration limit as any other
+  // change of pace): closer than MATE_R m to a team-mate or OPP_R m to an opponent (duels, jockeying
+  // and tackles need closeness; the man on the ball is kept CARRIER_R off), he stops closing in on him and eases away at AVOID m/s per meter
+  // inside, at most AVOID_MAX. Only a true overlap (under OVERLAP m) is still nudged apart directly,
+  // at no more than NUDGE m/s.
+  const MATE_R = 2.0; const OPP_R = 0.9; const CARRIER_R = 1.6;
+  const AVOID = 4; const AVOID_MAX = 3;
+  const RMAX2 = Math.max(MATE_R, OPP_R, CARRIER_R) ** 2;
+  const OVERLAP = 0.4; const NUDGE = 1;
   const ROLL_DEC = 2.2; // m/s^2 friction of a rolling ball
   const GRAVITY = 9.8;
   const BOUNCE = 0.35;
@@ -44,10 +50,12 @@
       // pacing (s): > 0 = no hurry, he aims to get there in about this long (speed <= distance / ease),
       // so he eases into his spot at a walk; 0 = as fast as want allows (a run with a purpose)
       ease: new Float64Array(22),
-      sx: new Float64Array(22), sy: new Float64Array(22), // shove this tick (scratch)
+      sx: new Float64Array(22), sy: new Float64Array(22), // wanted velocity / overlap nudge this tick (scratch)
+      ax: new Float64Array(22), ay: new Float64Array(22), // easing away from men too close this tick (scratch)
       fx: new Float64Array(22), fy: new Float64Array(22), // facing (unit vector)
       on: new Uint8Array(22),
       group: new Uint8Array(22), // players of one group (> 0, e.g. a free-kick wall) do not push each other
+      lead: -1, // the man going to take a restart: team-mates make way for him, he does not for them
       entry: new Array(22),
       tactic: { home: opts.home.tactic || Sim.TACTIC_DEFAULT, away: opts.away.tactic || Sim.TACTIC_DEFAULT },
       bench: { home: opts.home.bench || [], away: opts.away.bench || [] },
@@ -107,7 +115,9 @@
   function stepPlayers(world, dt) {
     const { px, py, vx, vy, tx, ty, want, ease, on, fx, fy, sx, sy, group } = world;
     const owner = world.ball.owner;
+    // the pace he wants towards his target (into sx, sy)
     for (let p = 0; p < 22; p++) {
+      sx[p] = 0; sy[p] = 0;
       if (!on[p]) continue;
       const dx = tx[p] - px[p];
       const dy = ty[p] - py[p];
@@ -121,40 +131,77 @@
       if (ease[p] > 0 && sp > d / ease[p]) sp = d / ease[p];
       if (sp > d / dt) sp = d / dt;
       if (d < 0.05) sp = 0;
-      let dvx = (d > 0 ? (dx / d) * sp : 0) - vx[p];
-      let dvy = (d > 0 ? (dy / d) * sp : 0) - vy[p];
+      if (d > 0) { sx[p] = (dx / d) * sp; sy[p] = (dy / d) * sp; }
+    }
+    // personal space: what he wants towards a man too close is dropped, and he eases away (ax, ay)
+    const ax = world.ax; const ay = world.ay; const lead = world.lead;
+    ax.fill(0); ay.fill(0);
+    for (let a = 0; a < 22; a++) {
+      if (!on[a]) continue;
+      const pa = px[a]; const qa = py[a]; const ga = group[a];
+      for (let b = a + 1; b < 22; b++) {
+        if (!on[b] || (ga && ga === group[b])) continue;
+        let dx = px[b] - pa; let dy = py[b] - qa; // from a to b
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= RMAX2) continue;
+        const mate = (a < 11) === (b < 11);
+        // (off the man on the ball, CARRIER_R: his tackler comes in from in front of him)
+        const ra = mate ? MATE_R : b === owner ? CARRIER_R : OPP_R; // a's space from b
+        const rb = mate ? MATE_R : a === owner ? CARRIER_R : OPP_R;
+        if (d2 >= ra * ra && d2 >= rb * rb) continue;
+        let d = Math.sqrt(d2);
+        if (d < 1e-6) { dx = 1; dy = 0; d = 0; } else { dx /= d; dy /= d; } // stacked: lower pid goes -x
+        if (d < ra && !(mate && a === lead)) {
+          const inward = sx[a] * dx + sy[a] * dy; // (towards b)
+          if (inward > 0) { sx[a] -= inward * dx; sy[a] -= inward * dy; }
+          ax[a] -= dx * AVOID * (ra - d); ay[a] -= dy * AVOID * (ra - d);
+        }
+        if (d < rb && !(mate && b === lead)) {
+          const inward = sx[b] * dx + sy[b] * dy; // (away from a is +)
+          if (inward < 0) { sx[b] -= inward * dx; sy[b] -= inward * dy; }
+          ax[b] += dx * AVOID * (rb - d); ay[b] += dy * AVOID * (rb - d);
+        }
+      }
+    }
+    // then the acceleration limit
+    for (let p = 0; p < 22; p++) {
+      if (!on[p]) continue;
+      let gx = ax[p]; let gy = ay[p];
+      const al = Math.sqrt(gx * gx + gy * gy);
+      if (al > AVOID_MAX) { gx *= AVOID_MAX / al; gy *= AVOID_MAX / al; }
+      const acc = p === owner ? ACC_BALL : ACC;
+      let dvx = sx[p] + gx - vx[p];
+      let dvy = sy[p] + gy - vy[p];
       const dv = Math.sqrt(dvx * dvx + dvy * dvy);
       const maxDv = acc * dt;
       if (dv > maxDv) { const k = maxDv / dv; dvx *= k; dvy *= k; }
       vx[p] += dvx;
       vy[p] += dvy;
     }
+    // a true overlap (dropped on one spot): a small nudge apart, outside momentum
     sx.fill(0); sy.fill(0);
     for (let a = 0; a < 22; a++) {
       if (!on[a]) continue;
-      const ax = px[a]; const ay = py[a]; const ga = group[a];
+      const ga = group[a];
       for (let b = a + 1; b < 22; b++) {
         if (!on[b] || (ga && ga === group[b])) continue;
-        let dx = px[b] - ax;
-        let dy = py[b] - ay;
+        let dx = px[b] - px[a]; let dy = py[b] - py[a];
         const d2 = dx * dx + dy * dy;
-        if (d2 >= PERSONAL * PERSONAL) continue; // (sqrt is monotonic: d >= PERSONAL, no push)
-        let d = Math.sqrt(d2);
-        let len = d;
-        if (d < 1e-6) { dx = 1; dy = 0; d = 0; len = 1; } // stacked: lower pid goes -x, higher +x
-        if (d < PERSONAL) {
-          const push = ((PERSONAL - d) * PUSH) / len;
-          sx[a] -= dx * push; sy[a] -= dy * push;
-          sx[b] += dx * push; sy[b] += dy * push;
-        }
+        if (d2 >= OVERLAP * OVERLAP) continue;
+        const d = Math.sqrt(d2);
+        if (d < 1e-6) { dx = 1; dy = 0; } else { dx /= d; dy /= d; }
+        sx[a] -= dx * NUDGE; sy[a] -= dy * NUDGE;
+        sx[b] += dx * NUDGE; sy[b] += dy * NUDGE;
       }
     }
     for (let p = 0; p < 22; p++) {
       if (!on[p]) continue;
       const sh = Math.sqrt(sx[p] * sx[p] + sy[p] * sy[p]);
-      if (sh > SHOVE_MAX) { sx[p] *= SHOVE_MAX / sh; sy[p] *= SHOVE_MAX / sh; }
-      px[p] = clamp(px[p] + (vx[p] + sx[p]) * dt, 0.5, W - 0.5);
-      py[p] = clamp(py[p] + (vy[p] + sy[p]) * dt, 0.5, H - 0.5);
+      if (sh > NUDGE) { sx[p] *= NUDGE / sh; sy[p] *= NUDGE / sh; }
+      const nx = px[p] + (vx[p] + sx[p]) * dt; const ny = py[p] + (vy[p] + sy[p]) * dt;
+      // (at the edge of the area he can stand on, his pace into it is gone too)
+      if (nx < 0.5 || nx > W - 0.5) { px[p] = clamp(nx, 0.5, W - 0.5); vx[p] = 0; } else px[p] = nx;
+      if (ny < 0.5 || ny > H - 0.5) { py[p] = clamp(ny, 0.5, H - 0.5); vy[p] = 0; } else py[p] = ny;
       const s = Math.sqrt(vx[p] * vx[p] + vy[p] * vy[p]);
       if (s > 0.3) { fx[p] = vx[p] / s; fy[p] = vy[p] / s; }
     }

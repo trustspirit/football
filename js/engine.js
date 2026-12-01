@@ -364,6 +364,7 @@
       R.sx = x > W / 2 ? W - 0.5 : 0.5; R.sy = y < GOAL_Y ? 0.5 : H - 0.5;
       Setpiece.cornerRoles(M, side);
     } else Setpiece.setup(M, type, side, x, y); // free kick, penalty
+    w.lead = R.taker;
     // a change may be made now (stamina option), not of anyone with a part in this restart
     if (type !== 'penalty' && M.half === 2) Squad.trySubs(M, minuteAt(M, M.n / 10).minute, M.busy);
   }
@@ -384,6 +385,7 @@
     }
     R.taker = a >= 0 ? a : lo;
     R.partner = bp >= 0 ? bp : R.taker;
+    w.lead = R.taker;
   }
 
   // Each side in its own half on its shape; the side not kicking off outside the centre circle.
@@ -503,6 +505,7 @@
     M.phase = PLAY;
     b.live = true;
     w.poss = R.side;
+    w.lead = -1;
     // taken after time was up: the attack from it plays out, then the whistle (whistle())
     if (M.limitN >= 0 && M.n >= M.limitN && attackingRestart(M)) { M.lateN = M.n; M.lastAttack = R.side; }
     switch (R.type) {
