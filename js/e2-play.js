@@ -69,6 +69,7 @@
   const PARRY_OUT = 0.6; // a parry wide of the middle: this often round the post
   const CROSS_BLK_R = 2.5; const CROSS_BLK = 0.4; // a cross blocked by a man this close in front: up to CROSS_BLK
   const HEAD_OUT = 0.25;
+  const HEAD_MIN = 0.08; // ground xG from where he meets it: a header at goal from here (0.04 gave a third of all shots in headers)
   const BLK_BODY = 1.8; const BLK_K = 0.75; // shot blocks (doShot)
   const MISS_MIN = 0.25; const MISS_POW = 1.3; const MISS_SPAN = 3.9; // m wide of the post a miss goes // a ball headed clear within 12 m of his own line: this often behind
   // first touch: below CTRL_P passing, a pass runs under the receiver's foot CTRL_K more often a
@@ -717,8 +718,8 @@
     const dir = dirOf(side);
     const depth = side === 'home' ? b.x : W - b.x;
     const inBox = depth > W - 16.5 && b.y > 13.84 && b.y < 54.16;
-    if (inBox && Rules.xg(b.x, b.y, 0) >= 0.04) {
-      // met first time: a header at goal
+    if (inBox && Rules.xg(b.x, b.y, 0) >= HEAD_MIN) {
+      // met first time: a header at goal (from a poor angle or far out he brings it down instead)
       // (heading is mostly strength in the air: a centre-back who cannot finish with his feet can
       // still head one in)
       const e = w.entry[p];
