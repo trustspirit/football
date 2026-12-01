@@ -1595,26 +1595,36 @@ test('late on, a side behind pushes up and a side ahead sits deeper and takes it
 });
 
 test('one man on each opponent: no two defenders mark the same man, nobody marks two', () => {
-  const m = Engine.create(strong, weaker, 3);
-  let ticks = 0; let marks = 0;
-  while (!m.done) {
-    m.advance(m.t + 0.1);
-    const br = m.world.brain;
-    if (!br || !m.world.ball.live) continue;
-    for (let k = 0; k < 2; k++) {
-      if (br.markT[k] < m.world.t - 0.15) continue; // (marks made this tick)
-      const lo = k ? 0 : 11; const seen = new Set();
-      for (let q = lo; q < lo + 11; q++) {
-        const d = br.markBy[q];
-        if (d < 0) continue;
-        assert.ok((d < 11) === (k === 0), `marker ${d} is on the defending side`);
-        assert.ok(!seen.has(d), `defender ${d} marks two men at ${m.t.toFixed(1)}`);
-        seen.add(d); marks++;
+  // Defenders decide at different ticks (every 0.5-1 s, staggered), so a man's mark is the one he
+  // chose at his last decision and holds until the next: on how many live ticks do two men of a side
+  // hold the same opponent? (Cleared each tick, the claims de-duplicated only men deciding together: 41 %.)
+  let ticks = 0; let dupTicks = 0; let marked = 0;
+  for (const s of [1, 2, 3]) {
+    const m = Engine.create(strong, weaker, s);
+    const w = m.world; const cur = new Int8Array(22).fill(-1); const prevNext = new Float64Array(22);
+    while (!m.done) {
+      m.advance(m.t + 0.1);
+      const br = w.brain;
+      if (!br || !w.ball.live) continue;
+      for (let p = 0; p < 22; p++) {
+        if (br.nextOff[p] === prevNext[p]) continue;
+        prevNext[p] = br.nextOff[p];
+        let q0 = -1; const k = p < 11 ? 0 : 1;
+        if (w.t - br.markT[k] < 0.15) for (let q = 0; q < 22; q++) if (br.markBy[q] === p) { assert.equal(q0, -1, `${p} marks two men`); q0 = q; }
+        cur[p] = q0; if (q0 >= 0) marked++;
       }
+      ticks++;
+      let dup = false;
+      for (let a = 0; a < 22 && !dup; a++) {
+        for (let b = a + 1; b < 22; b++) {
+          if (cur[a] >= 0 && cur[a] === cur[b] && (a < 11) === (b < 11) && w.on[a] && w.on[b]) { dup = true; break; }
+        }
+      }
+      if (dup) dupTicks++;
     }
-    ticks++;
   }
-  assert.ok(marks / ticks > 0.2, `${(marks / ticks).toFixed(2)} men marked a tick`);
+  assert.ok(marked > 1000, `${marked} marks taken`);
+  assert.ok(dupTicks / ticks <= 0.05, `an opponent marked by two men on ${(100 * dupTicks / ticks).toFixed(1)} % of live ticks`);
 });
 
 test('a man substituted at a corner does not walk to the corner flag, and the change is made', () => {

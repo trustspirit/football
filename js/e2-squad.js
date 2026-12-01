@@ -84,6 +84,14 @@
     Play.steerTo(M, p, ex, ey, World.topSpeed(w, p) * WALK_OFF);
   }
 
+  // a man leaving gives up his mark (Brain.defend)
+  function releaseMark(br, p) {
+    if (!br.markOf) return;
+    const q = br.markOf[p];
+    if (q >= 0 && br.markBy[q] === p) br.markBy[q] = -1;
+    br.markOf[p] = -1;
+  }
+
   function change(M, si) {
     const w = M.world; const p = M.subP[si]; const inP = M.subIn[si];
     const side = sideOf(p);
@@ -93,11 +101,12 @@
     M.subs[side]++;
     M.booked[p] = 0; // the booking leaves with the player
     w.brain.run[p] = 0; w.brain.nextOff[p] = w.t;
+    releaseMark(w.brain, p);
     World.place(w, p, w.px[p], w.py[p]); // he starts from a standstill where the other went off
     M.emit({ type: 'sub', side, i: idxOf(p), out: old.player.id, in: inP.id });
   }
 
-  const api = { tire, halfTime, trySubs, pending, leaving, walkOff };
+  const api = { tire, halfTime, trySubs, pending, leaving, walkOff, releaseMark };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Squad = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -58,7 +58,7 @@
   // back into it from more than ZONE_RUN m off (otherwise he shuffles, easing in over ZONE_EASE s).
   // A defender presses or covers only with the ball within DEF_STEP m in front of the line. The
   // block is at most BLOCK_LEN m long: the line steps up behind a high front.
-  const COMPACT = 0.8; const BLOCK_Y = 0.1; const ZONE_PULL = 4; const ZONE_R = 10;
+  const COMPACT = 0.8; const BLOCK_Y = 0.1; const ZONE_PULL = 4; const ZONE_R = 10; const MARK_KEEP = 1.5;
   const ZONE_RUN = 8; const ZONE_EASE = 0.25; const DEF_STEP = 4; const ZONE_CLEAR = 16; const DANGER = 35;
   const BLOCK_LEN = 40; const LINE_BALL = 6; const LINE_MEET = 99; const PRESS_SWAP = 1;
   const BACK_RUN = 6; // m: further than this in front of his zone, he runs back into the block
@@ -158,8 +158,9 @@
       // the defending block of each side (0 home, 1 away), worked out once a tick (block()):
       // its back line (m from its own goal line), the presser and the cover man
       blkT: new Float64Array([-1, -1]), lineD: new Float64Array(2), presser: new Int8Array([-1, -1]), cover: new Int8Array([-1, -1]),
-      // who marks whom this tick (defend): by opponent, the man on him (-1 none); one man each
-      markT: new Float64Array([-1, -1]), markBy: new Int8Array(22).fill(-1),
+      // who marks whom (defend), kept from one decision to the next: by opponent the man on him and
+      // by defender his man (-1 none), one man each; markT: when a side last chose (tests)
+      markT: new Float64Array([-1, -1]), markBy: new Int8Array(22).fill(-1), markOf: new Int8Array(22).fill(-1),
       owner: -2, // ball owner last seen by the brain
     };
     for (let p = 0; p < 22; p++) {
@@ -182,6 +183,9 @@
     const br = world.brain || init(world);
     const o = world.ball.owner;
     if (o >= 0 && sideOf(o) !== br.possSide) {
+      // (the side that has won it is no longer marking anyone)
+      const lo = firstOf(sideOf(o));
+      for (let q = lo; q < lo + 11; q++) unmark(br, q);
       // (a counter needs the ball won from the other side: not the first touch of the match)
       br.ctrT = br.possSide && world.ball.live && counterChance(world, o) ? world.t : -1e9;
       br.possSide = sideOf(o); br.possT = world.t;
@@ -212,6 +216,14 @@
   function counterOn(world, side) {
     const br = world.brain;
     return br.possSide === side && world.t - br.ctrT < CTR_T;
+  }
+
+  // He gives up his man (and the man is free for another to take).
+  function unmark(br, p) {
+    const q = br.markOf[p];
+    if (q < 0) return;
+    if (br.markBy[q] === p) br.markBy[q] = -1;
+    br.markOf[p] = -1;
   }
 
   function dueOnBall(world, p) {
@@ -835,6 +847,8 @@
       if (d < d1) { p2 = p1; d2 = d1; p1 = q; d1 = d; } else if (d < d2) { p2 = q; d2 = d; }
     }
     br.presser[k] = p1; br.cover[k] = p2;
+    if (p1 >= 0) unmark(br, p1); // (the men going to the ball leave their marks)
+    if (p2 >= 0) unmark(br, p2);
     return k;
   }
 
@@ -884,16 +898,23 @@
     const danger = depthOf(b.x) < DANGER;
     // an opponent in his zone (ZONE_R m of it): goal side of him, but no more than ZONE_PULL m out
     // of the zone; a defender keeps the line's x unless the man is through (beyond the line)
-    // (one man on each opponent: a man someone else has already taken this tick is left to him)
+    // (one man on each opponent: he keeps his man until the man leaves his zone, MARK_KEEP x ZONE_R
+    // m from it, or gets the ball; a man another has taken is left to him)
     const olo = side === 'home' ? 11 : 0;
-    if (br.markT[k] !== world.t) { br.markT[k] = world.t; for (let q = olo; q < olo + 11; q++) br.markBy[q] = -1; }
-    let mk = -1; let md = ZONE_R;
-    for (let q = olo; q < olo + 11; q++) {
-      if (!world.on[q] || q === b.owner || world.entry[q].slot.role === 'GK' || (br.markBy[q] >= 0 && br.markBy[q] !== p)) continue;
-      const d = hypot(world.px[q] - zx, world.py[q] - zy);
-      if (d < md) { md = d; mk = q; }
+    br.markT[k] = world.t;
+    let mk = br.markOf[p];
+    if (mk >= 0 && (!world.on[mk] || mk === b.owner || hypot(world.px[mk] - zx, world.py[mk] - zy) > ZONE_R * MARK_KEEP)) { unmark(br, p); mk = -1; }
+    if (mk < 0) {
+      let md = ZONE_R;
+      for (let q = olo; q < olo + 11; q++) {
+        if (!world.on[q] || q === b.owner || world.entry[q].slot.role === 'GK') continue;
+        const by = br.markBy[q];
+        if (by >= 0 && by !== p && world.on[by] && br.markOf[by] === q) continue;
+        const d = hypot(world.px[q] - zx, world.py[q] - zy);
+        if (d < md) { md = d; mk = q; }
+      }
+      if (mk >= 0) { br.markOf[p] = mk; br.markBy[mk] = p; }
     }
-    if (mk >= 0) br.markBy[mk] = p;
     if (mk >= 0) {
       const ox = world.px[mk]; const oy = world.py[mk];
       let ux = ownGx - ox; let uy = GOAL_Y - oy;

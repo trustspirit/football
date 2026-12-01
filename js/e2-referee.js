@@ -74,6 +74,11 @@
     M.booked[p] = 0;
     M.sentOff[side].push(idxOf(p));
     w.brain.run[p] = 0;
+    if (w.brain.markOf && w.brain.markOf[p] >= 0) { // (his man is free for another to take)
+      const q = w.brain.markOf[p];
+      if (w.brain.markBy[q] === p) w.brain.markBy[q] = -1;
+      w.brain.markOf[p] = -1;
+    }
     if (wasKeeper) standIn(M, side);
   }
 
