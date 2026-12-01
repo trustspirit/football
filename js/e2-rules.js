@@ -42,10 +42,10 @@
   const GOAL_K = 0.96;
   const SHO_REF = 82; const PLACE_REF = 0.67; const SPEED_REF = 26.4; // (a reference finisher's placement and pace: Brain.shoot)
   const ON0 = 0.54; const ON_D = 0.012; const ON_Q = 0; // on target: ON0 + ON_Q x xG - ON_D a m past 11 m, + finishing
-  const PEN_GOAL = 0.85; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
+  const PEN_GOAL = 0.8; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
   const GK_W = 50; const GK_REF = 87; // ...(GK_REF - keeper) / GK_W + (sho - SHO_REF) / SHO_W, plus placement and pace
   // (an elite finisher beats xG by a little, a poor one falls well short of it)
-  const SHO_W = 200; const SHO_W_LO = 125;
+  const SHO_W = 200; const SHO_W_LO = 110;
   const shoEdge = (sho) => (sho - SHO_REF) / (sho < SHO_REF ? SHO_W_LO : SHO_W);
   // from distance the shooter's edge over the keeper counts for less: in full up to LONG_D0 m, down
   // to LONG_MIN of it at LONG_D1 m (not for free kicks: a specialist's dead ball is his own art)

@@ -210,10 +210,11 @@
   // From the 70th (full effect at 88') it shows in the shape too: the side behind pushes up GS_PUSH m
   // and goes for it harder, the side ahead drops GS_DROP m deeper and takes its time over restarts
   // (waste, 0..1: Engine restarts, Brain on the ball).
-  const GS_PUSH = 14; const GS_DROP = 6; const GS_LEVEL = 4;
-  // ...and both sides' legs go: off the ball, a man getting back or closing down runs up to LEGS
-  // slower by 88' (tired defending lets more in than tired attacking misses)
-  const LEGS = 0.2;
+  const GS_PUSH = 14; const GS_DROP = 9; const GS_LEVEL = 4;
+  // ...and legs go: off the ball, a man getting back or closing down runs up to LEGS slower by 88'
+  // on a side behind (committed forward, caught on the break), LEGS_LEVEL on a side level (tired
+  // defending lets more in than tired attacking misses)
+  const LEGS = 0.2; const LEGS_LEVEL = 0.1;
   function gameState(M) {
     const w = M.world;
     const min = 45 + ((M.n - M.kN) * 45) / HALF_T;
@@ -224,9 +225,9 @@
       const goals = Math.min(2, Math.abs(diff));
       const late = clamp((min - 55) / 35, 0, 1) * goals;
       const g = w.gs[side];
-      g.legs = 1 - LEGS * end;
+      g.legs = 1 - (diff < 0 ? LEGS : diff === 0 ? LEGS_LEVEL : 0) * end;
       if (diff < 0) {
-        g.shoot = 1 + 0.15 * late + 0.15 * end; g.forward = 1 + 0.45 * late + 0.6 * end;
+        g.shoot = 1 + 0.15 * late + 0.15 * end; g.forward = 1 + 0.5 * late + 0.8 * end;
         g.shift = GS_PUSH * end; g.waste = 0;
       } else if (diff > 0) {
         g.shoot = 1 - 0.1 * late; g.forward = 1 - 0.15 * late; // (still breaking on a side committed forward)

@@ -44,7 +44,7 @@
   // time to spare, a slow one is caught by a ball into space
   const NOMINAL = 7;
   const TAKE_ON = 0.4; // taking a man on scores this share of a free run: the last resort
-  const TAKE_POW = 0.3; // ...times his chance of beating the man to this power (a poor dribbler still tries now and then)
+  const TAKE_POW = 0.22; // ...times his chance of beating the man to this power (a poor dribbler still tries now and then)
   // in the 1v1 zone (final third, or wide past halfway: ZONE_WIDE m off centre) a man with dribbling
   // over TAKE_DRI0 (full at + TAKE_DRI_W) tries it TRY_ZONE more often and rates it 1 + TAKE_ZONE x higher
   const ZONE_WIDE = 18; const TAKE_DRI0 = 30; const TAKE_DRI_W = 45; const TRY_ZONE = 0.3; const TAKE_ZONE = 2.0;

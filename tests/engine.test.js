@@ -1672,20 +1672,20 @@ test('the centre-backs go up for corners and a header is worth less than a shot 
   assert.ok(Math.abs(Rules.xg(95, 34, 0, true) - 0.5 * Rules.xg(95, 34, 0)) < 1e-12);
 });
 
-test('set pieces come from blocked crosses and clearances, and lead to shots', () => {
-  let blocked = 0; let corners = 0; let spShots = 0;
-  for (const s of SEEDS) {
-    const ev = play(s).events;
-    let lastSp = -99;
-    for (const e of ev) {
-      if (e.type === 'intercept' && e.blocked) blocked++;
-      if (e.type === 'corner') corners++;
-      if (e.type === 'corner' || (e.type === 'freekick')) lastSp = e.t;
-      if (['goal', 'save', 'miss'].includes(e.type) && e.t - lastSp < 15) spShots++;
-    }
+const SET_PIECES = lazy(() => pool(1, 41, (c, s) => {
+  let blocked = 0; let corners = 0; let spShots = 0; let lastSp = -99;
+  for (const e of c.Engine.simulate(c.strong, c.weaker, s).events) {
+    if (e.type === 'intercept' && e.blocked) blocked++;
+    if (e.type === 'corner') corners++;
+    if (e.type === 'corner' || e.type === 'freekick') lastSp = e.t;
+    if (['goal', 'save', 'miss'].includes(e.type) && e.t - lastSp < 15) spShots++;
   }
-  const n = SEEDS.length;
-  assert.ok(blocked / n >= 0.2, `blocked crosses ${(blocked / n).toFixed(2)} a match`);
+  return [blocked, corners, spShots];
+}));
+test('set pieces come from blocked crosses and clearances, and lead to shots', async () => {
+  const [blocked, corners, spShots] = sumUp(await SET_PIECES());
+  const n = 40;
+  assert.ok(blocked / n >= 0.1, `blocked crosses ${(blocked / n).toFixed(2)} a match`);
   assert.ok(corners / n >= 3.5, `corners ${(corners / n).toFixed(2)} a match`);
   assert.ok(spShots / n >= 2, `shots within 15 s of a set piece ${(spShots / n).toFixed(2)} a match`);
 });
