@@ -178,7 +178,7 @@
     const fouledHome = sideOf(foulerPid) === 'away';
     const depth = fouledHome ? x : W - x;
     // (a strict referee reaches for his pocket more than in proportion: strict^1.3)
-    const yellowP = (0.15 + (depth >= 0.7 * W ? 0.05 : 0)) * Math.pow(strict, 1.3) * (booked ? 0.3 : 1);
+    const yellowP = (0.14 + (depth >= 0.7 * W ? 0.05 : 0)) * Math.pow(strict, 1.3) * (booked ? 0.3 : 1);
     const redP = 0.003 * strict;
     const r = world.rng();
     if (r < redP) return 'red';

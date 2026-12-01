@@ -1728,3 +1728,18 @@ test('the keeper reads the flight of the ball: goals follow xG', async () => {
   const [goals, xg] = sumUp(await GXG());
   assert.ok(goals / xg >= 0.8 && goals / xg <= 1.25, `goals ${goals} for xG ${xg.toFixed(1)}`);
 });
+
+// (late on legs go, the side behind throws men forward: the last quarter of an hour is not quieter)
+const LATE_GOALS = lazy(() => pool(1, 61, (c, s) => {
+  let all = 0; let late = 0;
+  for (const e of c.Engine.simulate(c.strong, c.weaker, s).events) {
+    if (e.type !== 'goal') continue;
+    all++;
+    if (e.minute >= 76) late++;
+  }
+  return [all, late];
+}));
+test('the last quarter of an hour brings its share of goals', async () => {
+  const [all, late] = sumUp(await LATE_GOALS());
+  assert.ok(late / all >= 0.13, `${late} of ${all} goals from 76'`);
+});

@@ -77,7 +77,7 @@
       away: { lineup: away, tactic: tac.away, bench: benchOf('away') },
     });
     world.tac = tac;
-    world.gs = { home: { shoot: 1, forward: 1, shift: 0, waste: 0 }, away: { shoot: 1, forward: 1, shift: 0, waste: 0 } };
+    world.gs = { home: { shoot: 1, forward: 1, shift: 0, waste: 0, legs: 1 }, away: { shoot: 1, forward: 1, shift: 0, waste: 0, legs: 1 } };
     world.referee = Sim.pickReferee(s);
     world.poss = 'home';
     Brain.init(world);
@@ -210,7 +210,10 @@
   // From the 70th (full effect at 88') it shows in the shape too: the side behind pushes up GS_PUSH m
   // and goes for it harder, the side ahead drops GS_DROP m deeper and takes its time over restarts
   // (waste, 0..1: Engine restarts, Brain on the ball).
-  const GS_PUSH = 10; const GS_DROP = 6; const GS_LEVEL = 4;
+  const GS_PUSH = 14; const GS_DROP = 6; const GS_LEVEL = 4;
+  // ...and both sides' legs go: off the ball, a man getting back or closing down runs up to LEGS
+  // slower by 88' (tired defending lets more in than tired attacking misses)
+  const LEGS = 0.2;
   function gameState(M) {
     const w = M.world;
     const min = 45 + ((M.n - M.kN) * 45) / HALF_T;
@@ -221,11 +224,12 @@
       const goals = Math.min(2, Math.abs(diff));
       const late = clamp((min - 55) / 35, 0, 1) * goals;
       const g = w.gs[side];
+      g.legs = 1 - LEGS * end;
       if (diff < 0) {
-        g.shoot = 1 + 0.3 * late + 0.35 * end; g.forward = 1 + 0.35 * late + 0.4 * end;
+        g.shoot = 1 + 0.15 * late + 0.15 * end; g.forward = 1 + 0.45 * late + 0.6 * end;
         g.shift = GS_PUSH * end; g.waste = 0;
       } else if (diff > 0) {
-        g.shoot = 1 - 0.25 * late; g.forward = 1 - 0.3 * late;
+        g.shoot = 1 - 0.1 * late; g.forward = 1 - 0.15 * late; // (still breaking on a side committed forward)
         g.shift = -GS_DROP * end * (goals > 1 ? 0.6 : 1); g.waste = end; // (two up, less need to sit deep)
       } else { // (level: both go for the winner in the last minutes)
         const win = clamp((min - 80) / 8, 0, 1);
