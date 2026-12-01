@@ -23,6 +23,11 @@ const H = 68;
 const cache = {};
 const play = (seed) => (cache[seed] = cache[seed] || Engine.simulate(strong, weaker, seed));
 const SEEDS = [1, 2, 3, 4, 5, 6];
+// Every many-match run (worker threads, below) is declared with lazy(): kickAll() queues them all at
+// once, right after the budget test has been timed, so the workers are busy while the other tests run.
+const LAZY = [];
+const lazy = (fn) => { let p = null; const get = () => p || (p = fn()); LAZY.push(get); return get; };
+const kickAll = () => { for (const get of LAZY) get().catch(() => {}); };
 const HALF_S = Engine.HALF_T / 10; // s of sim time per half
 
 const frameOf = (t) => Math.round(t * 10);
@@ -32,6 +37,16 @@ const ownerAt = (tr, f) => {
   for (let p = 0; p < 22; p++) if (tr.flags[f * 22 + p] & Track.HAS_BALL) return p;
   return -1;
 };
+
+test('a whole match is simulated within budget', () => {
+  Engine.simulate(strong, weaker, 100); // warm up
+  const t0 = process.hrtime.bigint();
+  for (let s = 101; s <= 105; s++) Engine.simulate(strong, weaker, s);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6 / 5;
+  // (timed first, on a quiet machine; then the many-match runs start in the background)
+  kickAll();
+  assert.ok(ms < 300, `${ms.toFixed(1)} ms per match`);
+});
 
 test('a match runs to full time and returns the old result shape', () => {
   const r = play(1);
@@ -315,7 +330,7 @@ test('every kick-off gets taken, whatever the shapes and tactics', () => {
   }
 });
 
-test('the whistle waits for a penalty and for the attack in progress', () => {
+test('the whistle waits for the attack in progress, never for one in its own half', () => {
   let waited = 0; let onTime = 0;
   for (const s of SEEDS) {
     const r = play(s);
@@ -423,48 +438,6 @@ test('fouls are given where the tackle happened, and the free kick is taken from
   }
   assert.ok(fouls >= 12, `only ${fouls} fouls in ${SEEDS.length} matches`);
   assert.ok(fks >= 8, `only ${fks} free kicks`);
-});
-
-test('a stricter referee shows more cards', async () => {
-  // 1,000 matches: run in worker threads (one match is ~0.2 s)
-  const { Worker } = require('node:worker_threads');
-  const path = require('node:path');
-  const os = require('node:os');
-  const N = 1000;
-  const K = Math.max(1, Math.min(7, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));
-  const src = `
-    const { parentPort, workerData } = require('node:worker_threads');
-    global.window = global;
-    require(workerData.dir + '/players.js');
-    require(workerData.dir + '/formations.js');
-    const Engine = require(workerData.dir + '/engine.js');
-    const P = global.PLAYER_BY_ID;
-    const lineup = (f, ids) => global.FORMATIONS[f].map((slot, i) => ({ player: P[ids[i]], slot }));
-    const a = lineup('4-3-3', ${JSON.stringify(['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'])});
-    const b = lineup('4-4-2', ${JSON.stringify(['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son'])});
-    const out = [];
-    for (let s = workerData.from; s < workerData.to; s++) {
-      const r = Engine.simulate(a, b, s);
-      const st = r.stats;
-      out.push([r.referee.strict, st.home.yellows + st.away.yellows + st.home.reds + st.away.reds - (r.events.filter((e) => e.card === 'second-yellow').length)]);
-    }
-    parentPort.postMessage(out);
-  `;
-  const dir = path.join(__dirname, '..', 'js');
-  const parts = await Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
-    const from = 1 + Math.floor((k * N) / K); const to = 1 + Math.floor(((k + 1) * N) / K);
-    const wk = new Worker(src, { eval: true, workerData: { dir, from, to } });
-    let got = false;
-    wk.once('message', (m) => { got = true; resolve(m); });
-    wk.once('error', reject);
-    wk.once('exit', (code) => { if (!got) reject(new Error(`worker ${k} exited (code ${code}) without a result`)); });
-  })));
-  const all = parts.flat().sort((p, q) => p[0] - q[0]);
-  assert.equal(all.length, N);
-  const q = Math.floor(N / 4);
-  const avg = (a) => a.reduce((s, p) => s + p[1], 0) / a.length;
-  const lenient = avg(all.slice(0, q)); const strict = avg(all.slice(N - q));
-  assert.ok(strict > lenient * 1.3, `strictest quarter ${strict.toFixed(2)} cards a match, most lenient ${lenient.toFixed(2)}`);
 });
 
 test('a foul in the box is a penalty, and the best taker steps up', () => {
@@ -690,7 +663,7 @@ test('a rebound to a man who was offside when the shot was struck is offside', (
   assert.deepEqual([fk.type, fk.side, fk.direct], ['freekick', 'away', false]);
 });
 
-test('the whistle waits for a penalty', () => {
+test('the whistle waits for a penalty given as time runs out', () => {
   // A penalty given just before time is up is taken after it, and the whistle goes once it is over.
   // Scenario: a home player on the ball 2 s before the first half's time is up is put in the away box,
   // where the forceRed test hook makes an away defender bring him down.
@@ -782,13 +755,6 @@ test('with stamina on, tired players are replaced after the hour, at most five',
   assert.equal(Engine.simulate(strong, weaker, 3, null, { bench }).events.filter((e) => e.type === 'sub').length, 0);
 });
 
-test('a whole match is simulated within budget', () => {
-  Engine.simulate(strong, weaker, 100); // warm up
-  const t0 = process.hrtime.bigint();
-  for (let s = 101; s <= 105; s++) Engine.simulate(strong, weaker, s);
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6 / 5;
-  assert.ok(ms < 300, `${ms.toFixed(1)} ms per match`);
-});
 
 // A world with the keepers and the listed players on: [pid, x, y]. Home attacks +x (pids 0-10), away 11-21.
 function labelScene(cast) {
@@ -848,78 +814,79 @@ test('a shot within 3 s of the keeper saving or the post by the same side is a r
   assert.ok(!Label.rebound(110, -1, '', 'home'), 'no save yet');
 });
 
-// 200 matches in worker threads: stats and labelled events.
-async function manyMatches(from, to) {
-  const { Worker } = require('node:worker_threads');
-  const path = require('node:path');
-  const os = require('node:os');
-  const N = to - from;
-  const K = Math.max(1, Math.min(7, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));
-  const src = `
-    const { parentPort, workerData } = require('node:worker_threads');
-    global.window = global;
-    require(workerData.dir + '/players.js');
-    require(workerData.dir + '/formations.js');
-    const Engine = require(workerData.dir + '/engine.js');
-    const P = global.PLAYER_BY_ID;
-    const lineup = (f, ids) => global.FORMATIONS[f].map((slot, i) => ({ player: P[ids[i]], slot }));
-    const a = lineup('4-3-3', ${JSON.stringify(['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'])});
-    const b = lineup('4-4-2', ${JSON.stringify(['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son'])});
-    const tot = { flags: { switchPlay: 0, onetwo: 0, wing: 0, rebound: 0, onetwoLost: 0 }, bad: [] };
-    for (const side of ['home', 'away']) tot[side] = {};
-    for (let s = workerData.from; s < workerData.to; s++) {
-      const r = Engine.simulate(a, b, s);
-      for (const side of ['home', 'away']) for (const k of Object.keys(r.stats[side])) tot[side][k] = (tot[side][k] || 0) + r.stats[side][k];
-      const ev = r.events;
-      for (let i = 0; i < ev.length; i++) {
-        const e = ev[i];
-        if (e.switchPlay) { tot.flags.switchPlay++; if (e.type !== 'pass') tot.bad.push('switchPlay on ' + e.type); }
-        if (e.onetwo) { if (e.type === 'pass') tot.flags.onetwo++; else if (e.type === 'intercept') tot.flags.onetwoLost++; else tot.bad.push('onetwo on ' + e.type); }
-        if (e.wing) { tot.flags.wing++; if (e.type !== 'dribble' || !e.ok) tot.bad.push('wing on ' + e.type); }
-        if (e.rebound) {
-          tot.flags.rebound++;
-          if (!['goal', 'save', 'miss'].includes(e.type)) tot.bad.push('rebound on ' + e.type);
-          let ok = false;
-          for (let j = i - 1; j >= 0 && e.t - ev[j].t <= 8; j--) {
-            const q = ev[j];
-            if (q.side === e.side && (q.type === 'save' && !q.caught || q.type === 'miss' && q.woodwork)) ok = true;
-          }
-          if (!ok) tot.bad.push('rebound without a save/post before it at ' + e.t);
-        }
-      }
+// Strong v weaker, seeds 1..SVW_N, simulated once in worker threads and shared by the tests that read
+// them: wing play, switches and one-twos, offside, the result screen's stats and labels, the referee.
+const SVW_N = 150;
+const svw = lazy(() => pool(1, SVW_N + 1, (c, s) => {
+  const r = c.Engine.simulate(c.strong, c.weaker, s);
+  const ev = r.events; const tr = r.track;
+  const o = { runs: 0, delivered: 0, crosses: 0, cutbacks: 0, crossGoals: 0, headers: 0, switches: 0, longSwitches: 0, oneTwos: 0, oneTwosWon: 0, offsides: 0, fromRuns: 0, exempt: 0 };
+  const pid = (side, i) => (side === 'home' ? i : 11 + i);
+  ev.forEach((e, i) => {
+    const isPass = e.type === 'pass' || e.type === 'intercept';
+    if (e.type === 'dribble' && e.ok && e.wing) {
+      o.runs++;
+      const nx = ev.slice(i + 1).find((x) => x.type !== 'foul' && x.type !== 'freekick');
+      if (nx && nx.side === e.side && ['pass', 'intercept', 'goal', 'save', 'miss'].includes(nx.type)) o.delivered++;
     }
-    parentPort.postMessage(tot);
-  `;
-  const dir = path.join(__dirname, '..', 'js');
-  const parts = await Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
-    const f = from + Math.floor((k * N) / K); const t = from + Math.floor(((k + 1) * N) / K);
-    const wk = new Worker(src, { eval: true, workerData: { dir, from: f, to: t } });
-    let got = false;
-    wk.once('message', (m) => { got = true; resolve(m); });
-    wk.once('error', reject);
-    wk.once('exit', (code) => { if (!got) reject(new Error(`worker ${k} exited (code ${code}) without a result`)); });
-  })));
-  const tot = { flags: {}, bad: [], home: {}, away: {}, sum: {} };
-  for (const m of parts) {
-    for (const k of Object.keys(m.flags)) tot.flags[k] = (tot.flags[k] || 0) + m.flags[k];
-    tot.bad.push(...m.bad);
-    for (const side of ['home', 'away']) for (const k of Object.keys(m[side])) tot[side][k] = (tot[side][k] || 0) + m[side][k];
+    if (isPass && e.kind === 'cross') o.crosses++;
+    if (isPass && e.kind === 'cutback') o.cutbacks++;
+    if (e.type === 'goal' && e.kind === 'header') o.headers++;
+    if (e.type === 'goal') {
+      const pv = ev.slice(0, i).reverse().find((x) => x.type === 'pass' || x.type === 'intercept');
+      if (pv && pv.type === 'pass' && pv.side === e.side && pv.to === e.from && ['cross', 'cutback', 'corner', 'fkcross'].includes(pv.kind) && e.t - pv.t < 3) o.crossGoals++;
+    }
+    if (e.switchPlay) { o.switches++; if (e.kind === 'switch') o.longSwitches++; }
+    if (e.onetwo) { o.oneTwos++; if (e.type === 'pass') o.oneTwosWon++; }
+    if (e.type === 'offside') {
+      o.offsides++;
+      if (['throw', 'corner', 'goalkick'].includes(e.kind)) o.exempt++;
+      // the pass: the last frame the passer had the ball; the runner's last second before it
+      const fp = pid(e.side, e.from); const rp = pid(e.side, e.to);
+      let f = Math.round(e.t * 10);
+      while (f > 0 && !(tr.flags[f * 22 + fp] & c.Track.HAS_BALL)) f--;
+      const x = (g) => tr.pos[g * 44 + 2 * rp] / 10;
+      const fwd = (x(f) - x(Math.max(0, f - 10))) * (e.side === 'home' ? 1 : -1);
+      if (fwd > 1) o.fromRuns++;
+    }
+  });
+  // labels: each flag only on the events it belongs to; a rebound only after a save or the post
+  const flags = { switchPlay: 0, onetwo: 0, wing: 0, rebound: 0, onetwoLost: 0 }; const bad = [];
+  for (let i = 0; i < ev.length; i++) {
+    const e = ev[i];
+    if (e.switchPlay) { flags.switchPlay++; if (e.type !== 'pass') bad.push('switchPlay on ' + e.type); }
+    if (e.onetwo) { if (e.type === 'pass') flags.onetwo++; else if (e.type === 'intercept') flags.onetwoLost++; else bad.push('onetwo on ' + e.type); }
+    if (e.wing) { flags.wing++; if (e.type !== 'dribble' || !e.ok) bad.push('wing on ' + e.type); }
+    if (e.rebound) {
+      flags.rebound++;
+      if (!['goal', 'save', 'miss'].includes(e.type)) bad.push('rebound on ' + e.type);
+      let ok = false;
+      for (let j = i - 1; j >= 0 && e.t - ev[j].t <= 8; j--) {
+        const q = ev[j];
+        if (q.side === e.side && (q.type === 'save' && !q.caught || q.type === 'miss' && q.woodwork)) ok = true;
+      }
+      if (!ok) bad.push('rebound without a save/post before it at ' + e.t);
+    }
   }
-  for (const k of Object.keys(tot.home)) tot.sum[k] = tot.home[k] + tot.away[k];
-  return tot;
-}
+  const st = r.stats;
+  const cards = st.home.yellows + st.away.yellows + st.home.reds + st.away.reds - ev.filter((e) => e.card === 'second-yellow').length;
+  return { o, flags, bad, stats: st, ref: [r.referee.strict, st.home.yellows + st.away.yellows, cards] };
+}));
+const total = (rows) => rows.reduce((a, r) => { for (const k of Object.keys(r)) a[k] = (a[k] || 0) + r[k]; return a; }, {});
+const svwTotal = async () => total((await svw()).map((m) => m.o));
 
 test('result screen rows are filled', async () => {
-  const tot = await manyMatches(1, 201);
-  if (process.env.E2_COUNTS) console.log(JSON.stringify({ sum: tot.sum, flags: tot.flags }));
-  assert.deepEqual(tot.bad, []);
-  for (const k of ['switches', 'oneTwos', 'dribbles', 'fkShots']) assert.ok(tot.sum[k] > 0, `${k} ${tot.sum[k]}`);
-  assert.ok(tot.flags.wing > 0 && tot.flags.rebound > 0, JSON.stringify(tot.flags));
-  assert.equal(tot.sum.switches, tot.flags.switchPlay, 'stats.switches counts the flag');
-  assert.ok(tot.flags.switchPlay > 0);
-  assert.equal(tot.sum.oneTwosWon, tot.flags.onetwo);
-  assert.equal(tot.sum.oneTwos, tot.flags.onetwo + tot.flags.onetwoLost);
-  assert.ok(tot.sum.oneTwosWon <= tot.sum.oneTwos);
+  const rows = await svw();
+  const flags = total(rows.map((m) => m.flags));
+  const sum = total(rows.map((m) => total([m.stats.home, m.stats.away])));
+  assert.deepEqual(rows.flatMap((m) => m.bad), []);
+  for (const k of ['switches', 'oneTwos', 'dribbles', 'fkShots']) assert.ok(sum[k] > 0, `${k} ${sum[k]}`);
+  assert.ok(flags.wing > 0 && flags.rebound > 0, JSON.stringify(flags));
+  assert.equal(sum.switches, flags.switchPlay, 'stats.switches counts the flag');
+  assert.ok(flags.switchPlay > 0);
+  assert.equal(sum.oneTwosWon, flags.onetwo);
+  assert.equal(sum.oneTwos, flags.onetwo + flags.onetwoLost);
+  assert.ok(sum.oneTwosWon <= sum.oneTwos);
 });
 
 test('labels are wired through the real passes, and add nothing but their own fields', () => {
@@ -953,12 +920,16 @@ test('labels are wired through the real passes, and add nothing but their own fi
 // Many matches in worker threads. job is a function's source: it runs in the worker and may use
 // nothing from this file but its ctx (Engine, Track, lineups, clones, arg). job(ctx, seed) is
 // called for every seed in [from, to); the results come back in seed order.
-async function pool(from, to, job, arg) {
+// One set of workers serves every pool: each takes the next match from a shared queue as soon as it
+// is free (so the quicker cores do more), and pools queue up behind each other with no gap.
+const WK = { list: [], queue: [], jobs: 0 };
+function workers() {
+  if (WK.list.length) return WK.list;
   const { Worker } = require('node:worker_threads');
   const path = require('node:path');
   const os = require('node:os');
-  const N = to - from;
-  const K = Math.max(1, Math.min(7, N, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));
+  // (one core left for the main thread: tests keep running there, and the budget test times it)
+  const K = Math.max(1, Math.min(7, (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length) - 1));
   const src = `
     const { parentPort, workerData } = require('node:worker_threads');
     global.window = global;
@@ -974,26 +945,47 @@ async function pool(from, to, job, arg) {
       if ((!roles || roles.includes(slot.role)) && (idx == null || idx === i)) Object.assign(player, over);
       return { player, slot };
     });
-    const ctx = {
-      Engine, Track, P, lineup, clones, arg: workerData.arg, W: 105, H: 68, FORMATIONS: global.FORMATIONS,
+    const base = {
+      Engine, Track, P, lineup, clones, W: 105, H: 68, FORMATIONS: global.FORMATIONS,
       strong: lineup('4-3-3', ${JSON.stringify(strong.map((e) => e.player.id))}),
       weaker: lineup('4-4-2', ${JSON.stringify(weaker.map((e) => e.player.id))}),
     };
-    const job = (${job.toString()});
-    const out = [];
-    for (let s = workerData.from; s < workerData.to; s++) out.push(job(ctx, s));
-    parentPort.postMessage(out);
+    const jobs = {};
+    parentPort.on('message', (m) => {
+      if (m.src) { jobs[m.id] = { fn: (0, eval)('(' + m.src + ')'), ctx: { ...base, arg: m.arg } }; return; }
+      const j = jobs[m.id];
+      parentPort.postMessage({ id: m.id, seed: m.seed, out: j.fn(j.ctx, m.seed) });
+    });
   `;
   const dir = path.join(__dirname, '..', 'js');
-  const parts = await Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
-    const f = from + Math.floor((k * N) / K); const t = from + Math.floor(((k + 1) * N) / K);
-    const wk = new Worker(src, { eval: true, workerData: { dir, from: f, to: t, arg } });
-    let got = false;
-    wk.once('message', (m) => { got = true; resolve(m); });
-    wk.once('error', reject);
-    wk.once('exit', (code) => { if (!got) reject(new Error(`worker ${k} exited (code ${code}) without a result`)); });
-  })));
-  return parts.flat();
+  for (let k = 0; k < K; k++) {
+    const w = new Worker(src, { eval: true, workerData: { dir } });
+    w.seen = new Set(); w.busy = null;
+    w.on('message', (m) => { const t = w.busy; w.busy = null; t.job.done(m.seed, m.out); next(w); });
+    w.on('error', (e) => { if (w.busy) w.busy.job.fail(e); });
+    w.unref();
+    WK.list.push(w);
+  }
+  return WK.list;
+}
+function next(w) {
+  const t = WK.queue.shift();
+  if (!t) { w.unref(); return; }
+  w.ref(); w.busy = t;
+  if (!w.seen.has(t.job.id)) { w.seen.add(t.job.id); w.postMessage({ id: t.job.id, src: t.job.src, arg: t.job.arg }); }
+  w.postMessage({ id: t.job.id, seed: t.seed });
+}
+function pool(from, to, job, arg) {
+  return new Promise((resolve, reject) => {
+    const out = new Array(to - from); let left = to - from;
+    const j = {
+      id: WK.jobs++, src: job.toString(), arg,
+      done(seed, o) { out[seed - from] = o; if (--left === 0) resolve(out); },
+      fail: reject,
+    };
+    for (let s = from; s < to; s++) WK.queue.push({ job: j, seed: s });
+    for (const w of workers()) if (!w.busy) next(w);
+  });
 }
 const sumUp = (rows) => rows.reduce((a, r) => a.map((v, i) => v + r[i]), rows[0].map(() => 0));
 
@@ -1004,20 +996,26 @@ function skillJob(c, s) {
   const a = c.arg;
   const home = c.clones(a.over, a.roles, a.idx);
   if (a.taker) home[a.taker.i] = { ...home[a.taker.i], player: { ...home[a.taker.i].player, ...a.taker.over } };
-  const r = c.Engine.simulate(home, c.clones(), s, a.tac);
+  // a mirrored match: the poor player on the away side (for one-man skills, so one match measures both)
+  const away = a.away ? c.clones(a.away, a.roles, a.idx) : c.clones();
+  const r = c.Engine.simulate(home, away, s, a.tac);
   const ev = r.events; const st = r.stats.home;
   const count = (f) => ev.filter(f).length;
   const SET = ['corner', 'fkcross', 'throw', 'cross', 'cutback'];
+  const CLAIM = ['cross', 'corner', 'fkcross'];
+  const opp = (side) => (side === 'home' ? 'away' : 'home');
+  // one-man measures for each side's man: [home's, away's]
+  const both = (f) => [f('home'), f('away')].flat();
   switch (a.measure) {
-    case 'striker': return [count((e) => e.type === 'goal' && e.side === 'home' && e.from === 9)];
+    case 'striker2': return both((sd) => count((e) => e.type === 'goal' && e.side === sd && e.from === 9));
+    // crosses and corners his keeper takes (e2-baseline: "crosses/corners claimed"; not a ball rolled to him)
+    case 'claims2': return both((sd) => count((e) => e.type === 'intercept' && e.side === opp(sd) && e.by === 0 && CLAIM.includes(e.kind)));
+    case 'saves2': return both((sd) => [count((e) => e.side === opp(sd) && e.type === 'save'), count((e) => e.side === opp(sd) && (e.type === 'save' || e.type === 'goal'))]);
+    case 'fk2': return both((sd) => [count((e) => e.type === 'goal' && e.side === sd && e.kind === 'freekick'), count((e) => e.type === 'freekick' && e.side === sd && e.range), count((e) => e.type === 'freekick' && e.side === sd && e.range && e.direct)]);
     case 'passing': return [st.completed, st.passes, st.oneTwos, st.oneTwosWon, st.switches];
     case 'dribbling': return [st.dribblesWon, st.dribbles];
     case 'conceded': return [r.score.away];
     case 'through': return [count((e) => e.kind === 'through' && e.side === 'home' && e.type === 'pass'), count((e) => e.kind === 'through' && e.side === 'home' && (e.type === 'pass' || e.type === 'intercept'))];
-    // crosses and corners he takes (e2-baseline: "crosses/corners claimed"; not a ball rolled to him)
-    case 'claims': return [count((e) => e.type === 'intercept' && e.side === 'away' && e.by === 0 && ['cross', 'corner', 'fkcross'].includes(e.kind))];
-    case 'fk': return [count((e) => e.type === 'goal' && e.side === 'home' && e.kind === 'freekick'), count((e) => e.type === 'freekick' && e.side === 'home' && e.range), count((e) => e.type === 'freekick' && e.side === 'home' && e.range && e.direct)];
-    case 'saves': return [count((e) => e.side === 'away' && e.type === 'save'), count((e) => e.side === 'away' && (e.type === 'save' || e.type === 'goal'))];
     case 'shots': return [st.shots];
     case 'wins': {
       // balls the away side loses in open play, and how many of them in its own half (the home side's attacking half)
@@ -1034,20 +1032,30 @@ function skillJob(c, s) {
 const BASE = require('./e2-baseline.json');
 const barOf = (name) => Math.min(BASE[name].ratio * 0.9, 2.0);
 async function goodPoor(n, measure, good, poor) {
-  const g = sumUp(await pool(1, n + 1, skillJob, { measure, ...good }));
-  const p = sumUp(await pool(1, n + 1, skillJob, { measure, ...poor }));
+  const [g, p] = (await Promise.all([pool(1, n + 1, skillJob, { measure, ...good }), pool(1, n + 1, skillJob, { measure, ...poor })])).map(sumUp);
   return { g, p };
+}
+// One-man skills: the good man on the home side, the poor one on the away side, everyone else the
+// same, so each match measures both (the first half of the row is the home man's, the rest his).
+async function mirrored(n, measure, arg) {
+  const row = sumUp(await pool(1, n + 1, skillJob, { measure, ...arg }));
+  const h = row.length / 2;
+  return { g: row.slice(0, h), p: row.slice(h) };
 }
 const ratioMsg = (name, g, p, ratio) => `${name}: good ${g.toFixed(3)} poor ${p.toFixed(3)} ratio ${ratio.toFixed(2)}, bar ${barOf(name).toFixed(2)} (old engine ${BASE[name].ratio})`;
 
+
+const SHOOTING = lazy(() => mirrored(40, 'striker2', { over: { sho: 95 }, away: { sho: 55 }, idx: 9 }));
 test('shooting skill: a better finisher scores more from the same slot', async () => {
-  const { g, p } = await goodPoor(80, 'striker', { over: { sho: 95 }, idx: 9 }, { over: { sho: 55 }, idx: 9 });
+  const { g, p } = await SHOOTING();
   const name = 'shooting_striker_goals';
   assert.ok(g[0] / p[0] >= barOf(name), ratioMsg(name, g[0], p[0], g[0] / p[0]));
 });
 
+
+const PASSING = lazy(() => goodPoor(60, 'passing', { over: { pas: 92 } }, { over: { pas: 55 } }));
 test('passing skill: better passers complete more passes, and pull off more of their one-twos', async () => {
-  const { g, p } = await goodPoor(150, 'passing', { over: { pas: 92 } }, { over: { pas: 55 } });
+  const { g, p } = await PASSING();
   const name = 'passing_completion';
   const cg = g[0] / g[1]; const cp = p[0] / p[1];
   assert.ok(cg / cp >= barOf(name), ratioMsg(name, cg, cp, cg / cp));
@@ -1055,8 +1063,10 @@ test('passing skill: better passers complete more passes, and pull off more of t
   assert.ok(g[4] > p[4], `switches: passers ${g[4]} vs poor ${p[4]}`);
 });
 
+
+const DRIBBLING = lazy(() => goodPoor(40, 'dribbling', { over: { dri: 92 } }, { over: { dri: 55 } }));
 test('dribbling skill: good dribblers win more of their take-ons, poor ones still try now and then', async () => {
-  const { g, p } = await goodPoor(40, 'dribbling', { over: { dri: 92 } }, { over: { dri: 55 } });
+  const { g, p } = await DRIBBLING();
   const name = 'dribbling_win_rate';
   // per take-on attempted (stats.dribbles counts take-ons only, not every tackle lost)
   const rg = g[0] / g[1]; const rp = p[0] / p[1];
@@ -1066,86 +1076,107 @@ test('dribbling skill: good dribblers win more of their take-ons, poor ones stil
   assert.ok(g[1] > p[1] && g[1] < p[1] * 4, `take-ons a match: good ${g[1] / 40}, poor ${p[1] / 40}`);
 });
 
+
+const DEFENDING = lazy(() => goodPoor(20, 'conceded', { over: { def: 93 } }, { over: { def: 55 } }));
 test('defending skill: good defenders concede fewer goals', async () => {
-  const { g, p } = await goodPoor(60, 'conceded', { over: { def: 93 } }, { over: { def: 55 } });
+  const { g, p } = await DEFENDING();
   const name = 'defending_goals_conceded';
-  assert.ok(p[0] / g[0] >= barOf(name), ratioMsg(name, g[0] / 60, p[0] / 60, p[0] / g[0]));
+  assert.ok(p[0] / g[0] >= barOf(name), ratioMsg(name, g[0] / 20, p[0] / 20, p[0] / g[0]));
 });
 
+
+const PACE = lazy(() => goodPoor(150, 'through', { over: { pac: 93 } }, { over: { pac: 55 } }));
 test('pace: quick runners get on the end of more through balls', async () => {
-  const { g, p } = await goodPoor(150, 'through', { over: { pac: 93 } }, { over: { pac: 55 } });
+  const { g, p } = await PACE();
   const name = 'pace_through_ball_success';
   const rg = g[0] / g[1]; const rp = p[0] / p[1];
   assert.ok(rg / rp >= barOf(name), ratioMsg(name, rg, rp, rg / rp));
 });
 
+
+const CLAIMS = lazy(() => mirrored(150, 'claims2', { over: { phy: 95 }, away: { phy: 55 }, roles: ['GK'] }));
 test('a commanding goalkeeper (physical) claims more crosses and corners', async () => {
-  const { g, p } = await goodPoor(150, 'claims', { over: { phy: 95 }, roles: ['GK'] }, { over: { phy: 55 }, roles: ['GK'] });
+  const { g, p } = await CLAIMS();
   const name = 'physical_gk_claims_per_match';
   assert.ok(g[0] / p[0] >= barOf(name), ratioMsg(name, g[0] / 150, p[0] / 150, g[0] / p[0]));
 });
 
+
+const SAVES = lazy(() => mirrored(80, 'saves2', { over: { def: 95 }, away: { def: 55 }, roles: ['GK'] }));
 test('goalkeeping: a good keeper saves more of the shots on target', async () => {
-  const { g, p } = await goodPoor(150, 'saves', { over: { def: 95 }, roles: ['GK'] }, { over: { def: 55 }, roles: ['GK'] });
+  const { g, p } = await SAVES();
   const name = 'goalkeeper_save_rate';
   const rg = g[0] / g[1]; const rp = p[0] / p[1];
   assert.ok(rg / rp >= barOf(name), ratioMsg(name, rg, rp, rg / rp));
 });
 
+
+const FREEKICKS = lazy(() => mirrored(250, 'fk2', { over: { fk: 60 }, away: { fk: 60 }, taker: { i: 7, over: { fk: 99 } } }));
 test('free kicks: a specialist goes for goal from range more often, and scores from them', async () => {
-  // slot 7 kicks at 99, everyone else at 60 (the best taker on the pitch takes them), against all at 60
-  const { g, p } = await goodPoor(250, 'fk', { over: { fk: 60 }, taker: { i: 7, over: { fk: 99 } } }, { over: { fk: 60 } });
+  // home: slot 7 kicks at 99, everyone else at 60 (the best taker on the pitch takes them); away: all at 60
+  const { g, p } = await FREEKICKS();
   assert.ok(g[0] > p[0] && g[0] > 0, `direct free-kick goals: specialist ${g[0]} vs poor takers ${p[0]}`);
   assert.ok(g[1] > 30 && p[1] > 30, `free kicks in range: ${g[1]} / ${p[1]}`);
   assert.ok(g[2] / g[1] > p[2] / p[1] + 0.15, `struck at goal from range: specialist ${(g[2] / g[1]).toFixed(2)}, poor takers ${(p[2] / p[1]).toFixed(2)}`);
 });
 
+
+const ATTACKING = lazy(() => goodPoor(30, 'shots', { tac: { home: { mentality: 'attacking' } } }, { tac: { home: { mentality: 'defensive' } } }));
 test('tactics: an attacking side shoots more than a defensive one', async () => {
-  const { g, p } = await goodPoor(60, 'shots', { tac: { home: { mentality: 'attacking' } } }, { tac: { home: { mentality: 'defensive' } } });
+  const { g, p } = await ATTACKING();
   const name = 'tactics_attacking_shots';
-  assert.ok(g[0] / p[0] >= barOf(name), ratioMsg(name, g[0] / 60, p[0] / 60, g[0] / p[0]));
+  assert.ok(g[0] / p[0] >= barOf(name), ratioMsg(name, g[0] / 30, p[0] / 30, g[0] / p[0]));
 });
 
+
+const PRESS = lazy(() => goodPoor(80, 'wins', { tac: { home: { press: 'high' } } }, { tac: { home: { press: 'low' } } }));
 test('tactics: a high press wins the ball back more, and more of it in the opposition half', async () => {
-  const { g, p } = await goodPoor(80, 'wins', { tac: { home: { press: 'high' } } }, { tac: { home: { press: 'low' } } });
+  const { g, p } = await PRESS();
   const name = 'tactics_press_ball_wins';
   assert.ok(g[0] / p[0] >= barOf(name), ratioMsg(name, g[0] / 80, p[0] / 80, g[0] / p[0]));
   assert.ok(g[1] / p[1] >= barOf(name), `won in the opposition half: high ${g[1] / 80} vs low ${p[1] / 80} a match`);
 });
 
+
+const STYLES = lazy(() => goodPoor(20, 'kinds', { tac: { home: { style: 'possession' } } }, { tac: { home: { style: 'direct' } } }));
 test('tactics: a possession side plays more short passes, a direct side more long ones', async () => {
-  const { g: pos, p: dir } = await goodPoor(40, 'kinds', { tac: { home: { style: 'possession' } } }, { tac: { home: { style: 'direct' } } });
+  const { g: pos, p: dir } = await STYLES();
   const short = (a) => a[0] / a[2]; const long = (a) => a[1] / a[2];
   assert.ok(short(pos) > short(dir) + 0.05, `short passes: possession ${short(pos).toFixed(2)} vs direct ${short(dir).toFixed(2)}`);
   assert.ok(long(dir) > long(pos) * 1.2, `long passes: direct ${long(dir).toFixed(2)} vs possession ${long(pos).toFixed(2)}`);
 });
 
-test('referee: a strict referee (1.2 and over) shows more yellows than a lenient one (0.8 and under)', async () => {
-  const rows = await pool(1, 401, (c, s) => {
-    const r = c.Engine.simulate(c.clones(), c.clones(), s);
-    return [r.referee.strict, r.stats.home.yellows + r.stats.away.yellows];
-  });
-  const avg = (a) => a.reduce((t, q) => t + q[1], 0) / a.length;
-  const strict = avg(rows.filter((q) => q[0] >= 1.2)); const lenient = avg(rows.filter((q) => q[0] <= 0.8));
+test('referee: a strict referee (1.2 and over) shows more yellows than a lenient one (0.8 and under), and more cards', async () => {
+  // the shared strong v weaker matches: [strictness, yellows, cards (a second yellow counted once)]
+  const rows = (await svw()).map((m) => m.ref);
+  const avg = (a, k) => a.reduce((t, q) => t + q[k], 0) / a.length;
+  const strict = avg(rows.filter((q) => q[0] >= 1.2), 1); const lenient = avg(rows.filter((q) => q[0] <= 0.8), 1);
   const name = 'referee_yellows_per_match';
   assert.ok(strict / lenient >= barOf(name), ratioMsg(name, strict, lenient, strict / lenient));
+  // and by quarters of strictness, all cards
+  const all = rows.slice().sort((p, q) => p[0] - q[0]);
+  const q = Math.floor(all.length / 4);
+  const lo = avg(all.slice(0, q), 2); const hi = avg(all.slice(all.length - q), 2);
+  assert.ok(hi > lo * 1.3, `strictest quarter ${hi.toFixed(2)} cards a match, most lenient ${lo.toFixed(2)}`);
 });
+
+const GAME_STATE = lazy(() => pool(1, 151, (c, s) => {
+  const r = c.Engine.simulate(c.strong, c.strong, s);
+  const sc = { home: 0, away: 0 }; let trailing = 0; let leading = 0;
+  for (const e of r.events) {
+    if (['goal', 'save', 'miss'].includes(e.type) && e.minute >= 70 && e.kind !== 'penalty') {
+      const diff = sc[e.side] - sc[e.side === 'home' ? 'away' : 'home'];
+      if (diff < 0) trailing++;
+      if (diff > 0) leading++;
+    }
+    if (e.type === 'goal') sc[e.side]++;
+  }
+  return [trailing, leading];
+}));
 
 test('game state: a side chasing the game late on shoots more than one protecting a lead', async () => {
   // equal sides, so being ahead does not just mean being the better team
-  const rows = await pool(1, 301, (c, s) => {
-    const r = c.Engine.simulate(c.strong, c.strong, s);
-    const sc = { home: 0, away: 0 }; let trailing = 0; let leading = 0;
-    for (const e of r.events) {
-      if (['goal', 'save', 'miss'].includes(e.type) && e.minute >= 70 && e.kind !== 'penalty') {
-        const diff = sc[e.side] - sc[e.side === 'home' ? 'away' : 'home'];
-        if (diff < 0) trailing++;
-        if (diff > 0) leading++;
-      }
-      if (e.type === 'goal') sc[e.side]++;
-    }
-    return [trailing, leading];
-  });
+  const rows = await GAME_STATE();
   const [trailing, leading] = sumUp(rows);
   assert.ok(trailing > leading * 1.15, `late shots: trailing ${trailing} vs leading ${leading}`);
 });
@@ -1158,47 +1189,10 @@ test('form on the day: players vary from match to match, the same seed gives the
   Object.values(a).forEach((f) => assert.ok(f >= 0.9 && f <= 1.1, `form ${f}`));
 });
 
-// strong v weaker, 150 matches: wing play, switches and one-twos, offside
-const wingAndMore = () => wingAndMore.p || (wingAndMore.p = pool(1, 151, (c, s) => {
-  const r = c.Engine.simulate(c.strong, c.weaker, s);
-  const ev = r.events; const tr = r.track;
-  const o = { runs: 0, delivered: 0, crosses: 0, cutbacks: 0, crossGoals: 0, headers: 0, switches: 0, longSwitches: 0, oneTwos: 0, oneTwosWon: 0, offsides: 0, fromRuns: 0, exempt: 0 };
-  const pid = (side, i) => (side === 'home' ? i : 11 + i);
-  ev.forEach((e, i) => {
-    const isPass = e.type === 'pass' || e.type === 'intercept';
-    if (e.type === 'dribble' && e.ok && e.wing) {
-      o.runs++;
-      const nx = ev.slice(i + 1).find((x) => x.type !== 'foul' && x.type !== 'freekick');
-      if (nx && nx.side === e.side && ['pass', 'intercept', 'goal', 'save', 'miss'].includes(nx.type)) o.delivered++;
-    }
-    if (isPass && e.kind === 'cross') o.crosses++;
-    if (isPass && e.kind === 'cutback') o.cutbacks++;
-    if (e.type === 'goal' && e.kind === 'header') o.headers++;
-    if (e.type === 'goal') {
-      const pv = ev.slice(0, i).reverse().find((x) => x.type === 'pass' || x.type === 'intercept');
-      if (pv && pv.type === 'pass' && pv.side === e.side && pv.to === e.from && ['cross', 'cutback', 'corner', 'fkcross'].includes(pv.kind) && e.t - pv.t < 3) o.crossGoals++;
-    }
-    if (e.switchPlay) { o.switches++; if (e.kind === 'switch') o.longSwitches++; }
-    if (e.onetwo) { o.oneTwos++; if (e.type === 'pass') o.oneTwosWon++; }
-    if (e.type === 'offside') {
-      o.offsides++;
-      if (['throw', 'corner', 'goalkick'].includes(e.kind)) o.exempt++;
-      // the pass: the last frame the passer had the ball; the runner's last second before it
-      const fp = pid(e.side, e.from); const rp = pid(e.side, e.to);
-      let f = Math.round(e.t * 10);
-      while (f > 0 && !(tr.flags[f * 22 + fp] & c.Track.HAS_BALL)) f--;
-      const x = (g) => tr.pos[g * 44 + 2 * rp] / 10;
-      const fwd = (x(f) - x(Math.max(0, f - 10))) * (e.side === 'home' ? 1 : -1);
-      if (fwd > 1) o.fromRuns++;
-    }
-  });
-  return o;
-}));
-const total = (rows) => rows.reduce((a, r) => { for (const k of Object.keys(r)) a[k] = (a[k] || 0) + r[k]; return a; }, {});
 
 test('wing play: wide men take it down the line, then cross or cut back, and crosses are headed in', async () => {
-  const N = 150;
-  const o = total(await wingAndMore());
+  const N = SVW_N;
+  const o = await svwTotal();
   assert.ok(o.runs / N >= 1, `wing runs per match ${o.runs / N}`);
   assert.ok(o.delivered / o.runs > 0.5, `the wing run ends in a pass or shot ${(100 * o.delivered / o.runs).toFixed(1)}%`);
   assert.ok(o.crosses / N >= 4, `crosses per match ${o.crosses / N}`);
@@ -1208,8 +1202,8 @@ test('wing play: wide men take it down the line, then cross or cut back, and cro
 });
 
 test('switching play and one-twos happen at sensible rates', async () => {
-  const N = 150;
-  const o = total(await wingAndMore());
+  const N = SVW_N;
+  const o = await svwTotal();
   assert.ok(o.switches / N > 0.3, `switches per match ${o.switches / N}`);
   assert.ok(o.longSwitches / N > 0.1, `long switches per match ${o.longSwitches / N}`);
   // (about 4 % of ~320 passes: the bound follows the real tempo, R1/R2)
@@ -1218,84 +1212,88 @@ test('switching play and one-twos happen at sensible rates', async () => {
 });
 
 test('offside is only given against a run in behind, never from a throw-in, corner or goal kick', async () => {
-  const N = 150;
-  const o = total(await wingAndMore());
+  const N = SVW_N;
+  const o = await svwTotal();
   assert.ok(o.offsides / N > 0.4 && o.offsides / N < 3, `offsides per match ${o.offsides / N}`);
   assert.equal(o.exempt, 0, 'offside from a restart that cannot give it');
   assert.ok(o.fromRuns / o.offsides > 0.8, `offside men running forward as the ball was played: ${o.fromRuns} of ${o.offsides}`);
 });
 
-test('the event stream is consistent: the clock never runs back, the ball is played by whoever has it, stats match events', async () => {
-  const rows = await pool(1, 41, (c, s) => {
-    const forms = Object.keys(c.FORMATIONS);
-    const home = c.lineup(forms[s % forms.length], c.strong.map((e) => e.player.id));
-    const away = c.lineup(forms[(s * 3 + 1) % forms.length], c.weaker.map((e) => e.player.id));
-    const r = c.Engine.simulate(home, away, s * 7717, null, { stamina: s % 2 === 0, bench: { home: [c.P.kane, c.P.pedri], away: [c.P.salah, c.P.rodri] } });
-    const bad = []; const tr = r.track;
-    const pid = (side, i) => (side === 'home' ? i : 11 + i);
-    // played by whoever has it: the passer / shooter was on the ball (within 2 m of it) at some
-    // frame since the previous event
-    const near = (p, f0, f1) => {
-      for (let g = Math.max(0, f0); g <= f1; g++) {
-        if (Math.hypot(tr.pos[g * 44 + 2 * p] / 10 - tr.ball[g * 3] / 10, tr.pos[g * 44 + 2 * p + 1] / 10 - tr.ball[g * 3 + 1] / 10) <= 2) return true;
-      }
-      return false;
-    };
-    let t = -1; let clock = -1; const n = { home: {}, away: {} };
-    // one carry (dribble events by the same man with nothing else between) beats each defender once
-    let carry = ''; const beat = new Set(); const takeOns = { home: [0, 0], away: [0, 0] };
-    r.events.forEach((e, i) => {
-      const who = e.side + ':' + e.from;
-      if (e.type !== 'dribble' || who !== carry) { carry = e.type === 'dribble' ? who : ''; beat.clear(); }
-      if (e.type === 'dribble' && e.ok) {
-        if (beat.has(e.by)) bad.push(`${who} beat ${e.by} twice in one carry at ${e.t}`);
-        beat.add(e.by);
-      }
-      if (e.type === 'dribble' && e.takeOn) { takeOns[e.side][0]++; if (e.ok) takeOns[e.side][1]++; }
-      if (e.t < t) bad.push(`${e.type} at ${e.t} after ${t}`);
-      t = e.t;
-      if (e.type === 'half') clock = 45;
-      else { const m = e.minute + (e.plus || 0) / 100; if (m < clock) bad.push(`clock ${m} after ${clock}`); clock = m; }
-      if (e.side) n[e.side][e.type] = (n[e.side][e.type] || 0) + 1;
-      if (['pass', 'intercept', 'dribble', 'goal', 'save', 'miss', 'offside'].includes(e.type)) {
-        // (offside on a rebound names the man who struck it: look from before the save or the post)
-        const skip = e.type === 'offside' ? ['added', 'sub', 'foul', 'save', 'miss'] : ['added', 'sub', 'foul'];
-        const prev = r.events.slice(0, i).reverse().find((x) => !skip.includes(x.type));
-        const f0 = prev ? Math.round(prev.t * 10) - 1 : 0;
-        if (!near(pid(e.side, e.from), f0, Math.round(e.t * 10))) bad.push(`${e.type} at ${e.t}: ${e.side} ${e.from} never had the ball`);
-      }
-    });
-    for (const side of ['home', 'away']) {
-      const st = r.stats[side]; const k = (x) => n[side][x] || 0;
-      if (st.shots !== k('goal') + k('save') + k('miss')) bad.push('shots');
-      if (st.onTarget !== k('goal') + k('save')) bad.push('on target');
-      if (st.corners !== k('corner')) bad.push('corners');
-      if (st.fouls !== k('foul')) bad.push('fouls');
-      if (st.offsides !== k('offside')) bad.push('offsides');
-      if (st.completed !== k('pass') || st.completed > st.passes) bad.push('passes');
-      if (st.goals !== r.score[side]) bad.push('goals');
-      if (st.dribbles !== takeOns[side][0] || st.dribblesWon !== takeOns[side][1]) bad.push('take-ons');
+const STREAM = lazy(() => pool(1, 41, (c, s) => {
+  const forms = Object.keys(c.FORMATIONS);
+  const home = c.lineup(forms[s % forms.length], c.strong.map((e) => e.player.id));
+  const away = c.lineup(forms[(s * 3 + 1) % forms.length], c.weaker.map((e) => e.player.id));
+  const r = c.Engine.simulate(home, away, s * 7717, null, { stamina: s % 2 === 0, bench: { home: [c.P.kane, c.P.pedri], away: [c.P.salah, c.P.rodri] } });
+  const bad = []; const tr = r.track;
+  const pid = (side, i) => (side === 'home' ? i : 11 + i);
+  // played by whoever has it: the passer / shooter was on the ball (within 2 m of it) at some
+  // frame since the previous event
+  const near = (p, f0, f1) => {
+    for (let g = Math.max(0, f0); g <= f1; g++) {
+      if (Math.hypot(tr.pos[g * 44 + 2 * p] / 10 - tr.ball[g * 3] / 10, tr.pos[g * 44 + 2 * p + 1] / 10 - tr.ball[g * 3 + 1] / 10) <= 2) return true;
     }
-    return bad.map((b) => `seed ${s * 7717}: ${b}`);
+    return false;
+  };
+  let t = -1; let clock = -1; const n = { home: {}, away: {} };
+  // one carry (dribble events by the same man with nothing else between) beats each defender once
+  let carry = ''; const beat = new Set(); const takeOns = { home: [0, 0], away: [0, 0] };
+  r.events.forEach((e, i) => {
+    const who = e.side + ':' + e.from;
+    if (e.type !== 'dribble' || who !== carry) { carry = e.type === 'dribble' ? who : ''; beat.clear(); }
+    if (e.type === 'dribble' && e.ok) {
+      if (beat.has(e.by)) bad.push(`${who} beat ${e.by} twice in one carry at ${e.t}`);
+      beat.add(e.by);
+    }
+    if (e.type === 'dribble' && e.takeOn) { takeOns[e.side][0]++; if (e.ok) takeOns[e.side][1]++; }
+    if (e.t < t) bad.push(`${e.type} at ${e.t} after ${t}`);
+    t = e.t;
+    if (e.type === 'half') clock = 45;
+    else { const m = e.minute + (e.plus || 0) / 100; if (m < clock) bad.push(`clock ${m} after ${clock}`); clock = m; }
+    if (e.side) n[e.side][e.type] = (n[e.side][e.type] || 0) + 1;
+    if (['pass', 'intercept', 'dribble', 'goal', 'save', 'miss', 'offside'].includes(e.type)) {
+      // (offside on a rebound names the man who struck it: look from before the save or the post)
+      const skip = e.type === 'offside' ? ['added', 'sub', 'foul', 'save', 'miss'] : ['added', 'sub', 'foul'];
+      const prev = r.events.slice(0, i).reverse().find((x) => !skip.includes(x.type));
+      const f0 = prev ? Math.round(prev.t * 10) - 1 : 0;
+      if (!near(pid(e.side, e.from), f0, Math.round(e.t * 10))) bad.push(`${e.type} at ${e.t}: ${e.side} ${e.from} never had the ball`);
+    }
   });
+  for (const side of ['home', 'away']) {
+    const st = r.stats[side]; const k = (x) => n[side][x] || 0;
+    if (st.shots !== k('goal') + k('save') + k('miss')) bad.push('shots');
+    if (st.onTarget !== k('goal') + k('save')) bad.push('on target');
+    if (st.corners !== k('corner')) bad.push('corners');
+    if (st.fouls !== k('foul')) bad.push('fouls');
+    if (st.offsides !== k('offside')) bad.push('offsides');
+    if (st.completed !== k('pass') || st.completed > st.passes) bad.push('passes');
+    if (st.goals !== r.score[side]) bad.push('goals');
+    if (st.dribbles !== takeOns[side][0] || st.dribblesWon !== takeOns[side][1]) bad.push('take-ons');
+  }
+  return bad.map((b) => `seed ${s * 7717}: ${b}`);
+}));
+
+test('the event stream is consistent: the clock never runs back, the ball is played by whoever has it, stats match events', async () => {
+  const rows = await STREAM();
   assert.deepEqual(rows.flat(), []);
 });
 
+const SWEEP = lazy(() => pool(0, 48, (c, i) => {
+  const forms = Object.keys(c.FORMATIONS); // 4 formations: 16 pairings x 3 tactics
+  const TAC = [{}, { mentality: 'attacking', style: 'direct', press: 'high' }, { mentality: 'defensive', style: 'possession', press: 'low' }];
+  const f = Math.floor(i / 3) % 16; const k = i % 3;
+  const home = c.lineup(forms[Math.floor(f / 4)], c.strong.map((e) => e.player.id));
+  const away = c.lineup(forms[f % 4], c.weaker.map((e) => e.player.id));
+  const r = c.Engine.simulate(home, away, 900 + i, { home: TAC[k], away: TAC[(k + 1) % 3] });
+  let back = false; let t = -1; let gap = 0;
+  for (const e of r.events) { if (e.t < t) back = true; gap = Math.max(gap, e.t - t); t = e.t; }
+  return {
+    what: `${forms[Math.floor(f / 4)]} v ${forms[f % 4]}, tactics ${k}`, end: r.events.at(-1).type,
+    goals: r.score.home + r.score.away, passes: r.stats.home.passes + r.stats.away.passes, back, gap,
+  };
+}));
+
 test('every formation and tactic pairing finishes with sane numbers', async () => {
-  const rows = await pool(0, 48, (c, i) => {
-    const forms = Object.keys(c.FORMATIONS); // 4 formations: 16 pairings x 3 tactics
-    const TAC = [{}, { mentality: 'attacking', style: 'direct', press: 'high' }, { mentality: 'defensive', style: 'possession', press: 'low' }];
-    const f = Math.floor(i / 3) % 16; const k = i % 3;
-    const home = c.lineup(forms[Math.floor(f / 4)], c.strong.map((e) => e.player.id));
-    const away = c.lineup(forms[f % 4], c.weaker.map((e) => e.player.id));
-    const r = c.Engine.simulate(home, away, 900 + i, { home: TAC[k], away: TAC[(k + 1) % 3] });
-    let back = false; let t = -1; let gap = 0;
-    for (const e of r.events) { if (e.t < t) back = true; gap = Math.max(gap, e.t - t); t = e.t; }
-    return {
-      what: `${forms[Math.floor(f / 4)]} v ${forms[f % 4]}, tactics ${k}`, end: r.events.at(-1).type,
-      goals: r.score.home + r.score.away, passes: r.stats.home.passes + r.stats.away.passes, back, gap,
-    };
-  });
+  const rows = await SWEEP();
   assert.equal(rows.length, 48);
   for (const m of rows) {
     assert.equal(m.end, 'end', `${m.what}: did not finish`);

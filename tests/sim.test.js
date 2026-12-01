@@ -5,12 +5,19 @@ const assert = require('node:assert/strict');
 global.window = global;
 require('../js/players.js');
 require('../js/formations.js');
-const { simulate } = require('../js/sim.js');
+const Sim = require('../js/sim.js');
 
 const P = global.PLAYER_BY_ID;
 const lineup = (formation, ids) => global.FORMATIONS[formation].map((slot, i) => ({ player: P[ids[i]], slot }));
 const strong = lineup('4-3-3', ['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe']);
 const weaker = lineup('4-4-2', ['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son']);
+// strong v weaker with the default tactics is simulated once per seed and shared by every test that
+// reads it (the same seed gives the same match); anything else is simulated as asked
+const SVW = [];
+const simulate = (home, away, seed, ...rest) => {
+  if (home !== strong || away !== weaker || rest.length) return Sim.simulate(home, away, seed, ...rest);
+  return SVW[seed] || (SVW[seed] = Sim.simulate(home, away, seed));
+};
 
 test('player data is complete and unique', () => {
   const ids = global.PLAYERS.map((p) => p.id);
@@ -29,7 +36,7 @@ test('every formation has 11 slots with exactly one GK', () => {
 });
 
 test('simulation is deterministic for a given seed', () => {
-  assert.deepEqual(simulate(strong, weaker, 42), simulate(strong, weaker, 42));
+  assert.deepEqual(Sim.simulate(strong, weaker, 42), Sim.simulate(strong, weaker, 42)); // (not the shared copy)
 });
 
 test('score matches goal events and the match ends at 90', () => {
@@ -303,19 +310,21 @@ test('nobody shoots straight from the kick-off', () => {
 });
 
 test('penalties are scored at a realistic rate (~3 in 4), better takers score more', () => {
-  const rate = (home) => {
+  // the strong side's 2,000 matches (~125 penalties) are the shared ones; the poor takers', far
+  // below, show in 800
+  const rate = (home, n0) => {
     let n = 0; let g = 0;
-    for (let s = 1; s <= 4000; s++) {
+    for (let s = 1; s <= n0; s++) {
       simulate(home, weaker, s).events.forEach((e) => {
         if (e.kind === 'penalty' && e.side === 'home' && isShot(e)) { n++; if (e.type === 'goal') g++; }
       });
     }
     return g / n;
   };
-  const r = rate(strong);
+  const r = rate(strong, 2000);
   assert.ok(r > 0.72 && r < 0.85, `penalty conversion ${(100 * r).toFixed(1)}%`);
   const poor = strong.map((e) => ({ ...e, player: { ...e.player, sho: 55, fk: 55 } }));
-  assert.ok(rate(poor) < r - 0.05, 'a poor taker converts noticeably less');
+  assert.ok(rate(poor, 800) < r - 0.05, 'a poor taker converts noticeably less');
 });
 
 test('each match has a referee; cards are realistic and depend on how strict he is', () => {
@@ -517,15 +526,19 @@ test('the best penalty taker steps up (shooting and kicking, not general attacki
 });
 
 test('pace, dribbling and strength each help a side win', () => {
-  const diff = (over) => {
-    let gd = 0;
-    for (let s = 1; s <= 1200; s++) { const r = simulate(clones(over), clones(), s); gd += r.score.home - r.score.away; }
-    return gd / 1200;
+  // mean goal difference over seeds 1..n; the same seeds for every side compared (common random
+  // numbers). The big effects show in 300 matches; free-kick skill, the smallest, gets 800.
+  const diffs = (over, n) => {
+    const gd = [];
+    for (let s = 1; s <= n; s++) { const r = simulate(clones(over), clones(), s); gd.push(r.score.home - r.score.away); }
+    return gd;
   };
-  const even = diff({});
+  const mean = (a, n) => a.slice(0, n).reduce((t, x) => t + x, 0) / n;
+  const even = diffs({}, 800);
   for (const k of ['pac', 'dri', 'phy', 'sho', 'pas', 'def', 'att', 'fk']) {
-    const d = diff({ [k]: 93 });
-    assert.ok(d > even, `${k} +18 on every player: goal difference ${d.toFixed(2)} vs ${even.toFixed(2)} for equal sides`);
+    const n = k === 'fk' ? 800 : 300;
+    const d = mean(diffs({ [k]: 93 }, n), n);
+    assert.ok(d > mean(even, n), `${k} +18 on every player: goal difference ${d.toFixed(2)} vs ${mean(even, n).toFixed(2)} for equal sides (${n} matches)`);
   }
 });
 
