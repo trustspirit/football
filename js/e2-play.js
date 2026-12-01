@@ -64,6 +64,8 @@
   const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
   const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
   const PARRY_OUT = 0.6; // a parry wide of the middle: this often round the post
+  const CROSS_BLK_R = 2.5; const CROSS_BLK = 0.6; // a cross blocked by a man this close in front: up to CROSS_BLK
+  const HEAD_OUT = 0.35; // a ball headed clear within 12 m of his own line: this often behind
   // first touch: below CTRL_P passing, a pass runs under the receiver's foot CTRL_K more often a
   // point (for a ball arriving at 10 m/s; a quicker one more), but he keeps CTRL_MIN of them at least
   const CTRL_P = 85; const CTRL_K = 0.006; const CTRL_MIN = 0.6;
@@ -237,6 +239,25 @@
         if (!w.on[q]) continue;
         const d = hypot(w.px[q] - w.px[p], w.py[q] - w.py[p]);
         if (d < near) near = d;
+      }
+    }
+    // a cross into a man closing him down (CROSS_BLK_R m, in front of the ball): blocked, often
+    // behind for a corner
+    if (kind === 'cross' && !restart && near < CROSS_BLK_R) {
+      const olo = firstOf(other(side));
+      for (let q = olo; q < olo + 11; q++) {
+        if (!w.on[q] || w.entry[q].slot.role === 'GK') continue;
+        const qx = w.px[q] - b.x; const qy = w.py[q] - b.y;
+        const qd = hypot(qx, qy);
+        if (qd >= CROSS_BLK_R || (qx * (tx - b.x) + qy * (ty - b.y)) <= 0) continue;
+        if (w.rng() < CROSS_BLK * (1 - qd / CROSS_BLK_R)) {
+          M.emit({ type: 'intercept', kind, side, from: idxOf(p), to: idxOf(to), by: idxOf(q), blocked: true });
+          const dir = dirOf(side); const gx = side === 'home' ? W : 0;
+          b.owner = -1; b.last = q;
+          kickLoose(M, q, gx + dir * 3, clamp(b.y + (b.y < GOAL_Y ? -3 : 3) * w.rng(), 0.5, H - 0.5), 8 + w.rng() * 6, w.rng() < 0.5 ? 0.6 : 0);
+          return;
+        }
+        break;
       }
     }
     const sig = (len * Math.pow(len / LEN_REF, LEN_POW) * (0.02 + dk * PASS_ERR + dk * dk * PASS_ERR2) + (loft > 0 ? 0.5 : 0.15)) * (1 + PRESS_ERR * clamp((PRESS_R - near) / PRESS_RAMP, 0, 1));
@@ -653,8 +674,11 @@
     } else if (depth < 35) {
       // a defender heads it away; close to his own line it may go behind
       const gx = side === 'home' ? 0 : W;
-      if (depth < 10 && w.rng() < 0.2) kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
-      else {
+      if (depth < 12 && w.rng() < HEAD_OUT) kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
+      else if (crossIn) {
+        // a cross headed out under pressure: a second ball, 10-20 m out, around the edge of the box
+        kickLoose(M, p, b.x + dir * (10 + w.rng() * 10), clamp(b.y + (w.rng() - 0.5) * 24, 6, 62), 13, 0.9);
+      } else {
         // headed away towards a team-mate's area (a second ball to fight for, not into empty grass)
         Brain.clearTo(w, side, b.x + dir * 22, b.y + (w.rng() - 0.5) * 20, XY2);
         kickLoose(M, p, XY2.x, XY2.y, 16, 0.9);

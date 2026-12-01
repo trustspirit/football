@@ -1671,3 +1671,21 @@ test('the centre-backs go up for corners and a header is worth less than a shot 
   assert.ok(all >= 10 && toDef / all >= 0.25, `deliveries met by a defender: ${toDef} of ${all}`);
   assert.ok(Math.abs(Rules.xg(95, 34, 0, true) - 0.5 * Rules.xg(95, 34, 0)) < 1e-12);
 });
+
+test('set pieces come from blocked crosses and clearances, and lead to shots', () => {
+  let blocked = 0; let corners = 0; let spShots = 0;
+  for (const s of SEEDS) {
+    const ev = play(s).events;
+    let lastSp = -99;
+    for (const e of ev) {
+      if (e.type === 'intercept' && e.blocked) blocked++;
+      if (e.type === 'corner') corners++;
+      if (e.type === 'corner' || (e.type === 'freekick')) lastSp = e.t;
+      if (['goal', 'save', 'miss'].includes(e.type) && e.t - lastSp < 15) spShots++;
+    }
+  }
+  const n = SEEDS.length;
+  assert.ok(blocked / n >= 0.2, `blocked crosses ${(blocked / n).toFixed(2)} a match`);
+  assert.ok(corners / n >= 3.5, `corners ${(corners / n).toFixed(2)} a match`);
+  assert.ok(spShots / n >= 2, `shots within 15 s of a set piece ${(spShots / n).toFixed(2)} a match`);
+});
