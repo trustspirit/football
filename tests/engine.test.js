@@ -1689,3 +1689,20 @@ test('set pieces come from blocked crosses and clearances, and lead to shots', (
   assert.ok(corners / n >= 3.5, `corners ${(corners / n).toFixed(2)} a match`);
   assert.ok(spShots / n >= 2, `shots within 15 s of a set piece ${(spShots / n).toFixed(2)} a match`);
 });
+
+test('shots are blocked by the men in the way, misses are often narrow, the woodwork is rare', () => {
+  let shots = 0; let blocked = 0; let wood = 0; let narrow = 0;
+  for (const s of SEEDS) {
+    for (const e of play(s).events) {
+      if (!['goal', 'save', 'miss'].includes(e.type) || e.kind === 'penalty') continue;
+      shots++;
+      if (e.deflected) blocked++;
+      if (e.woodwork) wood++;
+      if (e.type === 'miss' && !e.over && !e.woodwork && !e.deflected && Math.abs(e.aimY - 50) <= 15.3) narrow++;
+    }
+  }
+  const n = SEEDS.length;
+  assert.ok(blocked / shots >= 0.1 && blocked / shots <= 0.35, `blocked ${blocked} of ${shots}`);
+  assert.ok(wood / n <= 1.5, `woodwork ${(wood / n).toFixed(2)} a match`);
+  assert.ok(narrow / n >= 1, `near misses ${(narrow / n).toFixed(2)} a match`);
+});

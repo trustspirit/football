@@ -39,7 +39,7 @@
   // xG is the chance a shot (any shot, before it is blocked or goes wide) ends up in the net. On target
   // the chance it goes in is therefore xG over the chance it is on target at all (for a reference
   // finisher, SHO_REF, PLACE_REF), times GOAL_K, plus shooter against keeper...
-  const GOAL_K = 0.9;
+  const GOAL_K = 0.96;
   const SHO_REF = 82; const PLACE_REF = 0.67; const SPEED_REF = 26.4; // (a reference finisher's placement and pace: Brain.shoot)
   const ON0 = 0.54; const ON_D = 0.012; const ON_Q = 0; // on target: ON0 + ON_Q x xG - ON_D a m past 11 m, + finishing
   const PEN_GOAL = 0.85; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
@@ -227,11 +227,12 @@
     const gx = shot.x > W / 2 ? W : 0;
     const dist = Math.sqrt((gx - shot.x) * (gx - shot.x) + (shot.y - 34) * (shot.y - 34));
     // blocked on its way: more likely through a crowd (shot.blockers: outfield men in the cone)
-    const pBlock = shot.blockers == null ? 0.06 : clamp(BLOCK0 + BLOCK1 * shot.blockers, 0, 0.3);
+    // (shot.blockP: from where the men in the way stand, Play.doShot)
+    const pBlock = shot.blockP != null ? clamp(shot.blockP, 0, 0.55) : shot.blockers == null ? 0.06 : clamp(BLOCK0 + BLOCK1 * shot.blockers, 0, 0.3);
     if (rng() < pBlock) { out.deflected = true; return out; }
     const pOn = onTargetP(q, dist, sho, placement, shot.kind);
-    if (rng() >= pOn) { out.woodwork = rng() < 0.07; return out; }
-    if (rng() < 0.03) { out.woodwork = true; return out; } // post or bar: not on target
+    if (rng() >= pOn) { out.woodwork = rng() < 0.02; return out; }
+    if (rng() < 0.012) { out.woodwork = true; return out; } // post or bar: not on target
     out.onTarget = true;
     const edge = shot.kind === 'freekick' ? 1 : clamp((LONG_D1 - dist) / (LONG_D1 - LONG_D0), LONG_MIN, 1);
     // (xG, with the men in the way, as the shot's reported xG: over the reference chance of getting

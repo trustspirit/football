@@ -64,8 +64,10 @@
   const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
   const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
   const PARRY_OUT = 0.6; // a parry wide of the middle: this often round the post
-  const CROSS_BLK_R = 2.5; const CROSS_BLK = 0.6; // a cross blocked by a man this close in front: up to CROSS_BLK
-  const HEAD_OUT = 0.35; // a ball headed clear within 12 m of his own line: this often behind
+  const CROSS_BLK_R = 2.5; const CROSS_BLK = 0.4; // a cross blocked by a man this close in front: up to CROSS_BLK
+  const HEAD_OUT = 0.25;
+  const BLK_BODY = 1.8; const BLK_K = 0.75; // shot blocks (doShot)
+  const MISS_MIN = 0.25; const MISS_POW = 1.3; const MISS_SPAN = 3.9; // m wide of the post a miss goes // a ball headed clear within 12 m of his own line: this often behind
   // first touch: below CTRL_P passing, a pass runs under the receiver's foot CTRL_K more often a
   // point (for a ball arriving at 10 m/s; a quicker one more), but he keeps CTRL_MIN of them at least
   const CTRL_P = 85; const CTRL_K = 0.006; const CTRL_MIN = 0.6;
@@ -103,7 +105,7 @@
   const CAND = [];
   const KICK = { x0: 0, y0: 0, tx: 0, ty: 0, loft: 0, restart: null };
   const KOPT = { speed: 0, loft: 0 };
-  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null, blockers: 0 };
+  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null, blockers: 0, blockP: null };
   const IP = { x: 0, y: 0, ok: false };
   const XY2 = { x: 0, y: 0 };
   const SEG = { x: 0, y: 0, t: 0 };
@@ -296,14 +298,21 @@
     const gk = keeperOf(w, opp);
     const bx = b.x; const by = b.y;
     const olo = firstOf(opp);
-    let blockers = 0;
+    // the men in the way: each covers the share of the shooting cone his body (and a lunge, BLK_BODY
+    // m) spans where he stands, and throws himself in front of it BLK_K of the time
+    let blockers = 0; let open = 1;
     for (let q = olo; q < olo + 11; q++) {
-      if (w.on[q] && w.entry[q].slot.role !== 'GK' && inShotCone(bx, by, gx, w.px[q], w.py[q])) blockers++;
+      if (!w.on[q] || w.entry[q].slot.role === 'GK' || !inShotCone(bx, by, gx, w.px[q], w.py[q])) continue;
+      blockers++;
+      const u = (w.px[q] - bx) / (gx - bx);
+      const cov = clamp(BLK_BODY / ((POST_HI - POST_LO + 1) * u + 1), 0, 1);
+      open *= 1 - BLK_K * cov;
     }
     const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers, kind === 'header');
     SHOT.x = bx; SHOT.y = by; SHOT.speed = speed; SHOT.placement = placement;
     SHOT.skill = skill != null ? skill : null; SHOT.kind = kind || null;
     SHOT.blockers = kind === 'penalty' ? 0 : blockers;
+    SHOT.blockP = kind === 'penalty' || kind === 'freekick' ? null : 1 - open;
     const res = Rules.shotOutcome(w, p, gk, SHOT);
     const S = M.sh;
     const saved = res.save || res.caught; // (a catch is a save too)
@@ -326,7 +335,7 @@
       }
       if (defl >= 0) { S.deflected = true; y = rng() < 0.5 ? POST_LO - 1 - rng() * 6 : POST_HI + 1 + rng() * 6; }
       else if (rng() < 0.35) { S.over = true; y = POST_LO + 1 + rng() * 5.3; }
-      else y = rng() < 0.5 ? POST_LO - 0.6 - rng() * 3.5 : POST_HI + 0.6 + rng() * 3.5;
+      else { const off = MISS_MIN + Math.pow(rng(), MISS_POW) * MISS_SPAN; y = rng() < 0.5 ? POST_LO - off : POST_HI + off; } // (most misses are narrow)
     }
     // Can the keeper get across to it at all? The draw (Rules.shotOutcome) knows nothing of where
     // he stands, so the pitch has the last word. A save drawn for a shot aimed beyond his reach is
@@ -347,7 +356,7 @@
       if (S.save && !S.reach) {
         S.save = false; S.caught = false; S.reach = true;
         const post = y < GOAL_Y ? POST_LO : POST_HI;
-        if (rng() < 0.4) { S.woodwork = true; y = post; } else y = post + (y < GOAL_Y ? -1 : 1) * (0.6 + rng() * 0.6);
+        if (rng() < 0.2) { S.woodwork = true; y = post; } else y = post + (y < GOAL_Y ? -1 : 1) * (0.3 + rng() * 0.6);
       }
       const oi = opp === 'home' ? 0 : 1;
       // (not from a penalty: the spot kick is its own draw, PEN_GOAL)
