@@ -6,6 +6,7 @@
   const isNode = typeof module !== 'undefined' && module.exports;
   const Sim = isNode ? require('./sim.js') : root.Sim;
   const Shape = isNode ? require('./shape.js') : root.Shape;
+  const hypot = Shape.hypot; // (Math.hypot to the bit, without allocating)
   const World = isNode ? require('./e2-world.js') : root.E2.World;
   const Rules = isNode ? require('./e2-rules.js') : root.E2.Rules;
   const Brain = isNode ? require('./e2-brain.js') : root.E2.Brain;
@@ -138,7 +139,7 @@
     const w = M.world; const b = w.ball;
     let ok = M.rcvP === p;
     if (ok) {
-      const sp = Math.hypot(b.vx, b.vy);
+      const sp = hypot(b.vx, b.vy);
       if (sp < 0.5) ok = false;
       else {
         const ux = b.vx / sp; const uy = b.vy / sp;
@@ -202,7 +203,7 @@
     KICK.x0 = b.x; KICK.y0 = b.y; KICK.tx = tx; KICK.ty = ty; KICK.loft = loft; KICK.restart = restart;
     const kind = Label.pass(w, p, to, KICK);
     markOffside(M, p, kind, noOffside || restart === 'throw' || restart === 'corner');
-    const len = Math.hypot(tx - b.x, ty - b.y);
+    const len = hypot(tx - b.x, ty - b.y);
     const sk = skill != null ? skill : eff(w.entry[p], 'pas');
     const dk = Math.max(0, 95 - sk);
     // closed down, he gets less on it (not at a restart)
@@ -211,7 +212,7 @@
       const olo = firstOf(other(side));
       for (let q = olo; q < olo + 11; q++) {
         if (!w.on[q]) continue;
-        const d = Math.hypot(w.px[q] - w.px[p], w.py[q] - w.py[p]);
+        const d = hypot(w.px[q] - w.px[p], w.py[q] - w.py[p]);
         if (d < near) near = d;
       }
     }
@@ -275,7 +276,7 @@
         let dd = 12;
         for (let q = olo; q < olo + 11; q++) {
           if (!w.on[q] || w.entry[q].slot.role === 'GK') continue;
-          const d = Math.hypot(w.px[q] - bx, w.py[q] - by);
+          const d = hypot(w.px[q] - bx, w.py[q] - by);
           if (d < dd) { dd = d; defl = q; }
         }
       }
@@ -312,7 +313,7 @@
     const span = Math.abs(gx - bx) > 0.3 ? gx - bx : 0.3 * dir;
     KOPT.speed = speed; KOPT.loft = 0;
     World.kick(w, p, gx + dir * 1.5, by + ((y - by) * (span + dir * 1.5)) / span, KOPT);
-    const tl = Math.hypot(span, y - by) / speed;
+    const tl = hypot(span, y - by) / speed;
     if (S.over || S.bar) {
       // rising so that it is over (or on) the bar when it reaches the line
       const hl = S.bar ? 2.35 : 2.9 + rng() * 1.5;
@@ -323,7 +324,7 @@
       b.h = 1e-6; b.vh = (hl + 0.5 * G * tl * tl) / Math.max(tl, 0.05);
     }
     if (defl >= 0) b.last = defl; // off a defender: a corner if it goes out
-    const dist = Math.hypot(gx - bx, GOAL_Y - by);
+    const dist = hypot(gx - bx, GOAL_Y - by);
     S.on = true; S.shooter = p; S.side = side; S.kind = kind || (dist > 20 ? 'long' : 'shot');
     S.x = Math.round(World.frameD(side, bx));
     const yt = side === 'home' ? y : H - y;
@@ -423,7 +424,7 @@
   function diveStep(M) {
     const w = M.world; const k = M.sh.gk;
     const dx = M.dtx - M.dkx; const dy = M.dty - M.dky;
-    const d = Math.hypot(dx, dy);
+    const d = hypot(dx, dy);
     const s = d > DIVE_STEP ? DIVE_STEP / d : 1;
     w.px[k] = M.dkx + dx * s; w.py[k] = M.dky + dy * s;
     w.vx[k] = 0; w.vy[k] = 0;
@@ -495,7 +496,7 @@
   function resolve(M) {
     const w = M.world; const b = w.ball;
     if (M.sh.on) shotTick(M);
-    if (M.fl.type === PASS && (M.n - M.kickN > PASS_LIFE || (M.n - M.kickN > 25 && Math.hypot(b.vx, b.vy) < 0.2))) {
+    if (M.fl.type === PASS && (M.n - M.kickN > PASS_LIFE || (M.n - M.kickN > 25 && hypot(b.vx, b.vy) < 0.2))) {
       M.fl.type = LOOSE; M.roll.fill(0); // nobody got to it: a loose ball, not a pass any more
     }
     if (b.owner < 0) {
@@ -509,7 +510,7 @@
   // Players within reach of a loose ball try to take it; several at once contest it.
   function pickup(M) {
     const w = M.world; const b = w.ball; const fl = M.fl; const rng = w.rng;
-    const speed = Math.hypot(b.vx, b.vy);
+    const speed = hypot(b.vx, b.vy);
     let air = true; // won in the air: everyone who gets to it touches it above AIR_TOUCH
     CAND.length = 0;
     for (let p = 0; p < 22; p++) {
@@ -593,7 +594,7 @@
     fl.type = NONE; M.rcvP = -1;
     b.owner = p; b.last = p; b.h = 0; b.vh = 0;
     const dx = b.x - w.px[p]; const dy = b.y - w.py[p];
-    const d = Math.hypot(dx, dy);
+    const d = hypot(dx, dy);
     if (d > 0.05) { w.fx[p] = dx / d; w.fy[p] = dy / d; }
     // it stays where he touched it (no more than 1.3 m off him: the track's 0.1 m rounding stays
     // inside 1.5); the next step brings it to his feet
@@ -604,7 +605,7 @@
     w.poss = side;
     M.toAtt = -1;
     // (only from where a shot is on: a free kick laid back out of range he just plays on)
-    if (ot === p && !air && Math.hypot((side === 'home' ? W : 0) - b.x, GOAL_Y - b.y) <= SHOOT_MAX) { firstTime(M, p); return; }
+    if (ot === p && !air && hypot((side === 'home' ? W : 0) - b.x, GOAL_Y - b.y) <= SHOOT_MAX) { firstTime(M, p); return; }
     if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < CROSS_OUT) {
       // stretching to cut out a ball across his box: he turns it behind
       const dir = dirOf(side); const gx = side === 'home' ? 0 : W;
@@ -648,7 +649,7 @@
     if (M.toAtt === o) {
       const d = M.toDef;
       if (!w.on[d] || M.n - M.toN > 30 || w.brain.beat[d]) M.toAtt = -1;
-      else if (Math.hypot(w.px[d] - b.x, w.py[d] - b.y) < DUEL_R) {
+      else if (hypot(w.px[d] - b.x, w.py[d] - b.y) < DUEL_R) {
         M.toAtt = -1;
         M.nextTk[d] = M.n + TACKLE_GAP;
         const r = Rules.duel(w, d, o);
@@ -667,7 +668,7 @@
     for (let q = olo; q < olo + 11; q++) {
       if (!w.on[q] || M.n < M.nextTk[q]) continue;
       if (w.entry[q].slot.role === 'GK' && !inOwnBox(w, q)) continue;
-      const d = Math.hypot(w.px[q] - b.x, w.py[q] - b.y);
+      const d = hypot(w.px[q] - b.x, w.py[q] - b.y);
       if (d < bd) { bd = d; best = q; }
     }
     if (best < 0) return;
@@ -710,7 +711,7 @@
     for (let q = olo; q < olo + 11; q++) {
       if (!w.on[q]) continue;
       if (w.entry[q].slot.role === 'GK' && !inOwnBox(w, q)) continue;
-      const d = Math.hypot(w.px[q] - b.x, w.py[q] - b.y);
+      const d = hypot(w.px[q] - b.x, w.py[q] - b.y);
       if (d < bd || (q === M.toDef && M.toAtt === o)) { if (d < bd) bd = d; best = q; }
     }
     if (best < 0) return;
@@ -747,7 +748,7 @@
     let best = -1; let bd = Infinity;
     for (let p = lo; p < lo + 11; p++) {
       if (!w.on[p] || (!gk && w.entry[p].slot.role === 'GK')) continue;
-      const d = Math.hypot(w.px[p] - x, w.py[p] - y);
+      const d = hypot(w.px[p] - x, w.py[p] - y);
       if (d < bd) { bd = d; best = p; }
     }
     return best >= 0 ? best : keeperOf(w, side);
@@ -779,7 +780,7 @@
   // it) and brake as World.stepPlayers does (trapezoid profile, capped at top speed).
   function moveTime(w, p, x, y) {
     const dx = x - w.px[p]; const dy = y - w.py[p];
-    let d = Math.hypot(dx, dy);
+    let d = hypot(dx, dy);
     if (d < 0.05) return 0;
     const top = World.topSpeed(w, p);
     let v0 = (w.vx[p] * dx + w.vy[p] * dy) / d;
@@ -803,7 +804,7 @@
   // Time for p to get to (x, y) running through it (no braking): for the soonest touch on a ball.
   function runTime(w, p, x, y) {
     const dx = x - w.px[p]; const dy = y - w.py[p];
-    let d = Math.hypot(dx, dy);
+    let d = hypot(dx, dy);
     if (d < 0.05) return 0;
     const top = World.topSpeed(w, p);
     let v0 = (w.vx[p] * dx + w.vy[p] * dy) / d;
@@ -822,6 +823,14 @@
     if (dAcc >= d) return t + (Math.sqrt(v0 * v0 + 2 * ACC * d) - v0) / ACC;
     return t + (top - v0) / ACC + (d - dAcc) / top;
   }
+  // A lower bound on runTime from (px, py) to (x, y): the distance at top speed (0 within 0.06 m,
+  // where runTime may return 0).
+  const LB = 1 - 1e-9;
+  function runBound(px, py, x, y, top) {
+    const dx = x - px; const dy = y - py;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    return d < 0.06 ? 0 : (d * LB) / top - 1e-9;
+  }
   // from a standstill after the turn: accelerate and brake over d (no second reaction)
   function moveRest(d, v0, top) {
     let vp = Math.sqrt((2 * ACC * BRAKE * d) / (ACC + BRAKE));
@@ -838,7 +847,7 @@
     let t = l2 > 1e-9 ? ((x - ax) * sx + (y - ay) * sy) / l2 : 1;
     if (t < 0) t = 0; else if (t > 1) t = 1;
     SEG.x = ax + sx * t; SEG.y = ay + sy * t; SEG.t = t;
-    return Math.hypot(x - SEG.x, y - SEG.y);
+    return hypot(x - SEG.x, y - SEG.y);
   }
 
   // The ball's path as World.stepBall flies, bounces (LAND_KEEP of its pace, BOUNCE of its drop
@@ -846,7 +855,7 @@
   function predSetup(b) {
     if (PR.kx === b.x && PR.ky === b.y && PR.kh === b.h && PR.kvx === b.vx && PR.kvy === b.vy && PR.kvh === b.vh) return;
     PR.kx = b.x; PR.ky = b.y; PR.kh = b.h; PR.kvx = b.vx; PR.kvy = b.vy; PR.kvh = b.vh;
-    let s = Math.hypot(b.vx, b.vy);
+    let s = hypot(b.vx, b.vy);
     PR.ux = s > 0 ? b.vx / s : 0; PR.uy = s > 0 ? b.vy / s : 0;
     let t = 0; let x = b.x; let y = b.y; let h = b.h; let vh = b.vh;
     let n = 0;
@@ -888,6 +897,9 @@
     const hmax = gk ? gkReachH(w, p) : REACH_H;
     predSetup(b);
     const px = w.px[p]; const py = w.py[p];
+    // runTime never beats a straight run at top speed: a point that bound puts out of time is not
+    // timed exactly (the bound is shaded by LB and TIE so rounding cannot make it wrong)
+    const top = World.topSpeed(w, p);
     let lx = b.x; let ly = b.y; let lh = b.h; // previous sample
     for (let k = 0; k <= NS; k++) {
       const tb = k * 0.2;
@@ -902,19 +914,23 @@
       else if (k > 0 && plh <= hmax) {
         // the ball moves metres between samples: the closest it comes to him on the way there
         const dc = segDist(plx, ply, bx, by, px, py);
-        const seg = Math.hypot(bx - plx, by - ply);
-        const tc = tb - 0.2 + (seg > 1e-6 ? (0.2 * Math.hypot(SEG.x - plx, SEG.y - ply)) / seg : 0.2);
+        const seg = hypot(bx - plx, by - ply);
+        const tc = tb - 0.2 + (seg > 1e-6 ? (0.2 * hypot(SEG.x - plx, SEG.y - ply)) / seg : 0.2);
         const f = dc > reach ? (dc - reach) / dc : 0;
-        const tcm = runTime(w, p, px + (SEG.x - px) * f, py + (SEG.y - py) * f);
-        if (tcm <= tc) { IP.x = SEG.x; IP.y = SEG.y; IP.ok = true; return tc; }
-        const dd = Math.hypot(bx - px, by - py);
+        const cx = px + (SEG.x - px) * f; const cy = py + (SEG.y - py) * f;
+        if (!(runBound(px, py, cx, cy, top) > tc) && runTime(w, p, cx, cy) <= tc) { IP.x = SEG.x; IP.y = SEG.y; IP.ok = true; return tc; }
+        const dd = hypot(bx - px, by - py);
         const g = dd > reach ? (dd - reach) / dd : 0;
-        tp = runTime(w, p, px + (bx - px) * g, py + (by - py) * g);
+        const gx = px + (bx - px) * g; const gy = py + (by - py) * g;
+        if (!last && runBound(px, py, gx, gy, top) > tb) continue;
+        tp = runTime(w, p, gx, gy);
       } else {
         // to within reach of it: the point `reach` short of the ball on his line
-        const dd = Math.hypot(bx - px, by - py);
+        const dd = hypot(bx - px, by - py);
         const f = dd > reach ? (dd - reach) / dd : 0;
-        tp = runTime(w, p, px + (bx - px) * f, py + (by - py) * f);
+        const gx = px + (bx - px) * f; const gy = py + (by - py) * f;
+        if (!last && runBound(px, py, gx, gy, top) > tb) continue;
+        tp = runTime(w, p, gx, gy);
       }
       if (tp <= tb || last) {
         IP.x = bx; IP.y = by; IP.ok = tp <= tb;
@@ -957,7 +973,7 @@
     let best = -1; let bs = -Infinity; let near = -1; let nd = Infinity;
     for (let q = lo; q < lo + 11; q++) {
       if (!w.on[q] || q === p || w.entry[q].slot.role === 'GK') continue;
-      const len = Math.hypot(w.px[q] - b.x, w.py[q] - b.y);
+      const len = hypot(w.px[q] - b.x, w.py[q] - b.y);
       if (len < nd) { nd = len; near = q; }
       if (len < minL || len > maxL) continue;
       const s = Shape.passSafetyXY(b.x, b.y, w.px[q], w.py[q], OX, OY, OS, n, false) + 0.15 * w.rng();

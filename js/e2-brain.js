@@ -11,6 +11,7 @@
   const isNode = typeof module !== 'undefined' && module.exports;
   const Sim = isNode ? require('./sim.js') : root.Sim;
   const Shape = isNode ? require('./shape.js') : root.Shape;
+  const hypot = Shape.hypot; // (Math.hypot to the bit, without allocating)
   const World = isNode ? require('./e2-world.js') : root.E2.World;
   const Rules = isNode ? require('./e2-rules.js') : root.E2.Rules;
 
@@ -181,7 +182,7 @@
   function nearestOpp(x, y) {
     let m = 99;
     for (let i = 0; i < nOpp; i++) {
-      const d = Math.hypot(OX[i] - x, OY[i] - y);
+      const d = hypot(OX[i] - x, OY[i] - y);
       if (d < m) m = d;
     }
     return m;
@@ -198,9 +199,9 @@
     const ment = Sim.MENTALITY[tac.mentality] || Sim.MENTALITY.balanced;
     const gx = goalX(side);
     const adv = (x - bx) * dir;
-    const gain = Math.hypot(gx - bx, GOAL_Y - by) - Math.hypot(gx - x, GOAL_Y - y);
+    const gain = hypot(gx - bx, GOAL_Y - by) - hypot(gx - x, GOAL_Y - y);
     const room = clamp(nearestOpp(x, y) / 8, 0, 1);
-    const len = Math.hypot(x - bx, y - by);
+    const len = hypot(x - bx, y - by);
     let v = 1 + 0.03 * adv * (1 + (ment.forward - 1) * MENT_K) * gsOf(world, side).forward * sty.through + 0.03 * gain + 0.4 * room;
     if (adv > 3) v *= DIRECTNESS; else v /= DIRECTNESS; // square or back
     // style: possession keeps it short, direct goes long, through balls by the style's taste
@@ -263,7 +264,7 @@
         let y = world.py[q];
         if (k === 0) {
           // to a man on the move: where he will be when it gets there
-          const tl = clamp(0.2 + Math.hypot(x - bx, y - by) / 15, 0, 1.2);
+          const tl = clamp(0.2 + hypot(x - bx, y - by) / 15, 0, 1.2);
           // (judged by eye: as if he ran at an average pace, so a quick man gets there with time to spare)
           const ks = NOMINAL / World.topSpeed(world, q);
           x = clamp(x + world.vx[q] * tl * ks, 1, W - 1); y = clamp(y + world.vy[q] * tl * ks, 1, H - 1);
@@ -274,7 +275,7 @@
           x = clamp(x, 2, W - 2); y = clamp(y, 2, H - 2);
           if ((x - world.px[q]) * dir < 2) continue; // no room in front of him
         }
-        const len = Math.hypot(x - bx, y - by);
+        const len = hypot(x - bx, y - by);
         if (len < 4 || len > 50) continue;
         const adv = (x - bx) * dir;
         // pre-filter by distance and direction: forward balls of a sensible length first
@@ -301,7 +302,7 @@
     for (let i = 0; i < m; i++) {
       const c = PICK[i];
       const x = CX[c]; const y = CY[c];
-      const len = Math.hypot(x - bx, y - by);
+      const len = hypot(x - bx, y - by);
       let s = Shape.passSafetyXY(bx, by, x, y, OX, OY, OS, nOpp, false);
       let air = 0;
       if (len > AIR_MIN) {
@@ -311,7 +312,7 @@
       if (CAH[c]) {
         // into space: the receiver has to get there too (he is already moving, so a short reaction)
         const q = CT[c];
-        const tRecv = 0.3 + Math.hypot(x - world.px[q], y - world.py[q]) / NOMINAL; // (he judges the run by eye, not by the man's pace)
+        const tRecv = 0.3 + hypot(x - world.px[q], y - world.py[q]) / NOMINAL; // (he judges the run by eye, not by the man's pace)
         const tBall = (air ? 0.6 : 0.15) + len / (air ? 19 : 17);
         s *= Shape.first(tRecv, tBall + 0.3);
       }
@@ -323,7 +324,7 @@
       CK[c] = sc;
       if (sc > bestScore) bestScore = sc;
       const gx = goalX(side);
-      if (Math.hypot(gx - x, GOAL_Y - y) <= SHOOT_MAX) {
+      if (hypot(gx - x, GOAL_Y - y) <= SHOOT_MAX) {
         const ch = s * Rules.xg(x, y, 0) * 0.8;
         if (ch > bestChance) bestChance = ch;
       }
@@ -331,7 +332,7 @@
 
     // ---- shot ----
     const gx = goalX(side);
-    const gdist = Math.hypot(gx - bx, GOAL_Y - by);
+    const gdist = hypot(gx - bx, GOAL_Y - by);
     if (gdist <= SHOOT_MAX) {
       let blockers = 0;
       for (let i = 0; i < nOpp; i++) {
@@ -361,11 +362,11 @@
     let closeD = 2.5;
     for (let i = 0; i < nOpp; i++) {
       if (br.beat[OP[i]] || (OX[i] - bx) * dir < -0.5) continue;
-      const d = Math.hypot(OX[i] - bx, OY[i] - by);
+      const d = hypot(OX[i] - bx, OY[i] - by);
       if (d < closeD) { closeD = d; closeOpp = i; }
     }
     // a long solo carry gets less and less tempting (none past CARRY_MAX): look for the pass
-    const carried = Math.hypot(world.px[p] - br.carryX, world.py[p] - br.carryY);
+    const carried = hypot(world.px[p] - br.carryX, world.py[p] - br.carryY);
     const tired = clamp(1 - (carried - CARRY_FREE) / (CARRY_MAX - CARRY_FREE), 0, 1);
     const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp(TRY0 + (dri - 75) / TRY_K, 0.25, 0.8));
     let bestRoom = -Infinity;
@@ -373,12 +374,12 @@
       for (let k = 0; k < DRIB.length; k++) {
         const x = clamp(bx + dir * DRIB[k][0] * DRIB_LEN, 3, W - 3);
         const y = clamp(by + DRIB[k][1] * DRIB_LEN, 3, H - 3);
-        if (Math.hypot(x - bx, y - by) < 2) continue; // (into the corner flag: nowhere to go)
+        if (hypot(x - bx, y - by) < 2) continue; // (into the corner flag: nowhere to go)
         let room = 12;
         for (let i = 0; i < nOpp; i++) {
-          if (Math.hypot(OX[i] - bx, OY[i] - by) > 16) continue;
-          const a = Math.hypot(OX[i] - x, OY[i] - y);
-          const mid = Math.hypot(OX[i] - (bx + x) / 2, OY[i] - (by + y) / 2) + 1;
+          if (hypot(OX[i] - bx, OY[i] - by) > 16) continue;
+          const a = hypot(OX[i] - x, OY[i] - y);
+          const mid = hypot(OX[i] - (bx + x) / 2, OY[i] - (by + y) / 2) + 1;
           if (a < room) room = a;
           if (mid < room) room = mid;
         }
@@ -412,7 +413,7 @@
       const c = PICK[i];
       r -= Math.exp((SOFT * (CK[c] - top)) / T);
       if (r <= 0) {
-        const len = Math.hypot(CX[c] - bx, CY[c] - by);
+        const len = hypot(CX[c] - bx, CY[c] - by);
         const loft = CA[c] ? clamp(len / 45, 0.5, 1) : 0;
         // on the ground it should still be moving at ~10 m/s when it gets there
         const speed = CA[c] ? 20 : World.passSpeed(len);
@@ -571,16 +572,16 @@
     const ownGx = side === 'home' ? 0 : W;
     const lo = firstOf(side);
     // rank by distance to the ball (outfield only)
-    const dMe = Math.hypot(world.px[p] - b.x, world.py[p] - b.y);
+    const dMe = hypot(world.px[p] - b.x, world.py[p] - b.y);
     let rank = 0;
     for (let q = lo; q < lo + 11; q++) {
       if (q === p || !world.on[q] || world.entry[q].slot.role === 'GK') continue;
-      const d = Math.hypot(world.px[q] - b.x, world.py[q] - b.y);
+      const d = hypot(world.px[q] - b.x, world.py[q] - b.y);
       if (d < dMe || (d === dMe && q < p)) rank++;
     }
     // unit vector from the ball to the middle of our goal
     let gx = ownGx - b.x; let gy = GOAL_Y - b.y;
-    const gl = Math.hypot(gx, gy) || 1;
+    const gl = hypot(gx, gy) || 1;
     gx /= gl; gy /= gl;
     const pk = PRESS_DIST[tac.press] != null ? tac.press : 'mid';
     if (rank === 0) {
@@ -603,17 +604,17 @@
     let mk = -1; let md = 15;
     for (let q = olo; q < olo + 11; q++) {
       if (!world.on[q] || q === b.owner || world.entry[q].slot.role === 'GK') continue;
-      const d = Math.hypot(world.px[q] - tx, world.py[q] - ty);
+      const d = hypot(world.px[q] - tx, world.py[q] - ty);
       if (d < md) { md = d; mk = q; }
     }
     if (mk >= 0) {
       const ox = world.px[mk]; const oy = world.py[mk];
       let ux = ownGx - ox; let uy = GOAL_Y - oy;
-      const ul = Math.hypot(ux, uy) || 1;
+      const ul = hypot(ux, uy) || 1;
       let vx = b.x - ox; let vy = b.y - oy;
-      const vl = Math.hypot(vx, vy) || 1;
+      const vl = hypot(vx, vy) || 1;
       ux = (ux / ul) * 0.7 + (vx / vl) * 0.3; uy = (uy / ul) * 0.7 + (vy / vl) * 0.3;
-      const k = (1.5 + vl / 15) / (Math.hypot(ux, uy) || 1);
+      const k = (1.5 + vl / 15) / (hypot(ux, uy) || 1);
       tx = ox + ux * k; ty = oy + uy * k;
     }
     if (role === 'DEF') tx = defLine(world, side); // the back line holds one x
@@ -649,7 +650,7 @@
       // (one dropping just behind his line, under the bar, he takes on the line)
       if (ld > -3 && ld < BOX_X && ly > BOX_Y0 && ly < BOX_Y1) {
         const kx = ld > 0.5 ? lx : gx + dir * 0.5;
-        const reach = 0.3 + Math.hypot(kx - world.px[p], ly - world.py[p]) / top;
+        const reach = 0.3 + hypot(kx - world.px[p], ly - world.py[p]) / top;
         if (reach < tl + 0.4 + (eff(world.entry[p], 'phy') - 75) * GK_COME) { // a commanding keeper comes for more
           world.tx[p] = kx; world.ty[p] = ly; world.want[p] = top;
           return;
@@ -658,7 +659,7 @@
     }
     // on the line from the middle of the goal to the ball, 1..6 m out (further when the ball is far)
     const ux = b.x - gx; const uy = b.y - GOAL_Y;
-    const ul = Math.hypot(ux, uy) || 1;
+    const ul = hypot(ux, uy) || 1;
     const out = clamp(1 + (ul - 8) * 0.12, 1, 6); // meters off the goal line
     const ax = Math.abs(ux) / ul; // x share of the unit vector
     let k = ax > 0.05 ? out / ax : out;
@@ -672,7 +673,7 @@
     world.tx[p] = tx;
     world.ty[p] = ty;
     // quick across when he is out of position, then settles
-    const far = Math.hypot(tx - world.px[p], ty - world.py[p]);
+    const far = hypot(tx - world.px[p], ty - world.py[p]);
     world.want[p] = far > 1 ? top : top * 0.8;
   }
 

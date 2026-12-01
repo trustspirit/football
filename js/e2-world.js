@@ -54,6 +54,7 @@
       ball: { x: W / 2, y: H / 2, h: 0, vx: 0, vy: 0, vh: 0, owner: -1, last: -1, live: true },
       t: 0,
       rng,
+      tsC: { entry: new Array(22).fill(null), en: new Float64Array(22), has: new Uint8Array(22), v: new Float64Array(22) }, // topSpeed memo
     };
     for (const side of ['home', 'away']) {
       const lu = opts[side].lineup;
@@ -79,9 +80,19 @@
     if (world.ball.owner === p) syncBall(world);
   }
 
-  // m/s: pace, form on the day and tiredness; with the ball the dribbling stat sets a cap
+  // m/s: pace, form on the day and tiredness; with the ball the dribbling stat sets a cap.
+  // Remembered per player until his entry (a substitution), his energy or his having the ball changes.
   function topSpeed(world, p) {
     const entry = world.entry[p];
+    const has = world.ball.owner === p ? 1 : 0;
+    const en = entry.energy == null ? -1 : entry.energy;
+    const c = world.tsC;
+    if (c.entry[p] === entry && c.en[p] === en && c.has[p] === has) return c.v[p];
+    const v = speedOf(world, p, entry);
+    c.entry[p] = entry; c.en[p] = en; c.has[p] = has; c.v[p] = v;
+    return v;
+  }
+  function speedOf(world, p, entry) {
     let v = Shape.topSpeed(Sim.eff(entry, 'pac'));
     if (world.ball.owner === p) {
       const dri = (entry.player.dri ?? 60) * Sim.fatigueOf(entry);
@@ -117,11 +128,14 @@
     sx.fill(0); sy.fill(0);
     for (let a = 0; a < 22; a++) {
       if (!on[a]) continue;
+      const ax = px[a]; const ay = py[a]; const ga = group[a];
       for (let b = a + 1; b < 22; b++) {
-        if (!on[b] || (group[a] && group[a] === group[b])) continue;
-        let dx = px[b] - px[a];
-        let dy = py[b] - py[a];
-        let d = Math.sqrt(dx * dx + dy * dy);
+        if (!on[b] || (ga && ga === group[b])) continue;
+        let dx = px[b] - ax;
+        let dy = py[b] - ay;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= PERSONAL * PERSONAL) continue; // (sqrt is monotonic: d >= PERSONAL, no push)
+        let d = Math.sqrt(d2);
         let len = d;
         if (d < 1e-6) { dx = 1; dy = 0; d = 0; len = 1; } // stacked: lower pid goes -x, higher +x
         if (d < PERSONAL) {

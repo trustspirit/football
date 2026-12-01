@@ -8,6 +8,18 @@
   const W = 105;
   const H = 68;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  // Math.hypot(x, y) to the bit (V8's algorithm: scale by the larger, sum the squares, sqrt), but
+  // inlined: V8's Math.hypot takes boxed arguments and allocates on every call, which in Engine 2's
+  // hot loops was most of a match's garbage (about 200 MB) and a fifth of its time.
+  function hypot(x, y) {
+    const a = Math.abs(x); const b = Math.abs(y);
+    if (a === Infinity || b === Infinity) return Infinity;
+    if (a !== a || b !== b) return NaN;
+    const m = a > b ? a : b;
+    if (m === 0) return 0;
+    const p = a / m; const q = b / m;
+    return Math.sqrt(p * p + q * q) * m;
+  }
   const MENT_SHIFT = { defensive: -4, balanced: 0, attacking: 4 };
   const PRESS_SHIFT = { low: -7, mid: 0, high: 6 };
 
@@ -43,7 +55,7 @@
   const topSpeed = (pac) => 5.8 + (((pac ?? 75) - 50) / 50) * 2.8;
 
   // Seconds for a player at `p` to get to `q` (a short reaction, then flat out).
-  const arrival = (p, q, speed, react = 0.6) => react + Math.hypot(q.x - p.x, q.y - p.y) / speed;
+  const arrival = (p, q, speed, react = 0.6) => react + hypot(q.x - p.x, q.y - p.y) / speed;
 
   // Probability that the side whose time is tA gets there before the side whose time is tB
   // (logistic in the time difference; sigma 0.45 s as in Spearman's model).
@@ -55,10 +67,10 @@
   // get across the line of the pass first. Returns 0..1, plus the defender most likely to win it.
   function passSafety(from, spot, defs, air) {
     // the receiver comes towards the ball to take it (in front of his marker): a couple of meters
-    const L0 = Math.hypot(spot.x - from.x, spot.y - from.y) || 1;
+    const L0 = hypot(spot.x - from.x, spot.y - from.y) || 1;
     const show = air ? 0 : Math.min(2.5, L0 * 0.15);
     const to = { x: spot.x - ((spot.x - from.x) / L0) * show, y: spot.y - ((spot.y - from.y) / L0) * show };
-    const len = Math.hypot(to.x - from.x, to.y - from.y);
+    const len = hypot(to.x - from.x, to.y - from.y);
     const v = air ? 19 : 17; // m/s: a driven pass along the ground, a lofted ball
     const tBall = (air ? 0.6 : 0.15) + len / v;
     let safe = 1;
@@ -86,7 +98,7 @@
         let m = 0;
         defs.forEach((o) => {
           // he only has to get a foot to it: the last meter is a lunge, not a run
-          const reach = Math.max(0, Math.hypot(q.x - o.p.x, q.y - o.p.y) - 1.2);
+          const reach = Math.max(0, hypot(q.x - o.p.x, q.y - o.p.y) - 1.2);
           const risk = first(0.35 + reach / o.speed, tq);
           if (risk > m) m = risk;
           if (risk > worst) { worst = risk; threat = o; }
@@ -98,15 +110,19 @@
     return { safe, threat };
   }
 
+  const TA = new Float64Array(32); // passSafetyXY scratch: each defender's time
+  const LB = 1 - 1e-12; // sqrt(x * x + y * y) * LB never exceeds hypot(x, y)
+  const TIE = 1e-9; // s: times this close are both put through exp
+
   // Same as passSafety, but on plain coordinates and typed arrays so it can run in a hot loop
   // without allocating. The defender most likely to win the ball is left in Shape.lastThreat
   // (an index into the arrays, -1 if none).
   function passSafetyXY(fx, fy, tx, ty, defX, defY, defSpd, nDef, air) {
-    const L0 = Math.hypot(tx - fx, ty - fy) || 1;
+    const L0 = hypot(tx - fx, ty - fy) || 1;
     const show = air ? 0 : Math.min(2.5, L0 * 0.15);
     const bx = tx - ((tx - fx) / L0) * show;
     const by = ty - ((ty - fy) / L0) * show;
-    const len = Math.hypot(bx - fx, by - fy);
+    const len = hypot(bx - fx, by - fy);
     const v = air ? 19 : 17;
     const tBall = (air ? 0.6 : 0.15) + len / v;
     const ux = (bx - fx) / (len || 1);
@@ -114,11 +130,25 @@
     let safe = 1;
     let threat = -1;
     let worst = 0;
+    // first() falls as the defender's time rises, so the most dangerous defender is the one who
+    // gets there soonest: only his time (and any within TIE of it, so the pick is exactly the
+    // per-defender maximum, first index on a tie) goes through exp. A defender whose time cannot
+    // beat the best so far (a lower bound from the plain square root) is not timed exactly.
+    let tMin = Infinity;
     for (let i = 0; i < nDef; i++) {
+      const dx = bx - defX[i]; const dy = by - defY[i];
       const behind = (defX[i] - bx) * ux + (defY[i] - by) * uy > 0 ? 0.7 : 0;
-      const risk = 0.85 * first(0.5 + Math.hypot(bx - defX[i], by - defY[i]) / defSpd[i] + 0.25 + behind, tBall);
+      if (0.5 + (Math.sqrt(dx * dx + dy * dy) * LB) / defSpd[i] + 0.25 + behind > tMin + TIE) { TA[i] = Infinity; continue; }
+      const tA = 0.5 + hypot(dx, dy) / defSpd[i] + 0.25 + behind;
+      TA[i] = tA;
+      if (tA < tMin) { tMin = tA; threat = i; }
+    }
+    for (let i = 0; i < nDef; i++) {
+      if (!(TA[i] - tMin <= TIE)) continue;
+      const risk = 0.85 * first(TA[i], tBall);
       if (risk > worst) { worst = risk; threat = i; }
     }
+    if (!(worst > 0)) threat = -1;
     safe *= 1 - worst;
     if (!air && len > 6) {
       let lane = 0;
@@ -127,10 +157,18 @@
         const qx = fx + (bx - fx) * u;
         const qy = fy + (by - fy) * u;
         const tq = 0.15 + (len * u) / v;
+        let tm = Infinity;
+        for (let i = 0; i < nDef; i++) {
+          const dx = qx - defX[i]; const dy = qy - defY[i];
+          if (0.35 + Math.max(0, Math.sqrt(dx * dx + dy * dy) * LB - 1.2) / defSpd[i] > tm + TIE) { TA[i] = Infinity; continue; }
+          const tA = 0.35 + Math.max(0, hypot(dx, dy) - 1.2) / defSpd[i];
+          TA[i] = tA;
+          if (tA < tm) tm = tA;
+        }
         let m = 0;
         for (let i = 0; i < nDef; i++) {
-          const reach = Math.max(0, Math.hypot(qx - defX[i], qy - defY[i]) - 1.2);
-          const risk = first(0.35 + reach / defSpd[i], tq);
+          if (!(TA[i] - tm <= TIE)) continue;
+          const risk = first(TA[i], tq);
           if (risk > m) m = risk;
           if (risk > worst) { worst = risk; threat = i; }
         }
@@ -142,7 +180,7 @@
     return safe;
   }
 
-  const api = { W, H, MENT_SHIFT, PRESS_SHIFT, shapeSpot, topSpeed, arrival, first, passSafety, passSafetyXY, lastThreat: -1 };
+  const api = { W, H, hypot, MENT_SHIFT, PRESS_SHIFT, shapeSpot, topSpeed, arrival, first, passSafety, passSafetyXY, lastThreat: -1 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Shape = api;
 })(typeof window !== 'undefined' ? window : globalThis);

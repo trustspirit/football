@@ -22,6 +22,7 @@
   const isNode = typeof module !== 'undefined' && module.exports;
   const Sim = isNode ? require('./sim.js') : root.Sim;
   const Shape = isNode ? require('./shape.js') : root.Shape;
+  const hypot = Shape.hypot; // (Math.hypot to the bit, without allocating)
   const World = isNode ? require('./e2-world.js') : root.E2.World;
   const Track = isNode ? require('./e2-track.js') : root.E2.Track;
   const Brain = isNode ? require('./e2-brain.js') : root.E2.Brain;
@@ -302,7 +303,7 @@
     if (M.phase === CELEB) {
       const s = M.cel.scorer; const lo = firstOf(M.cel.side);
       for (let p = lo; p < lo + 11; p++) {
-        if (w.on[p] && Math.hypot(w.px[p] - w.px[s], w.py[p] - w.py[s]) < 6) f[p] |= Track.CELEBRATE;
+        if (w.on[p] && hypot(w.px[p] - w.px[s], w.py[p] - w.py[s]) < 6) f[p] |= Track.CELEBRATE;
       }
     }
     // the referee keeps up with play from a few meters away, off the ball's line
@@ -386,7 +387,7 @@
         x = side === 'home' ? Math.min(x, W / 2 - 1) : Math.max(x, W / 2 + 1);
         if (side !== kickSide) {
           const dx = x - W / 2; const dy = y - GOAL_Y;
-          const d = Math.hypot(dx, dy);
+          const d = hypot(dx, dy);
           if (d < 10.5) { x = W / 2 + (dx / d) * 10.5; y = GOAL_Y + (dy / d) * 10.5; }
         }
       }
@@ -398,11 +399,11 @@
       for (let p = 0; p < 22; p++) {
         if (!w.on[p] || p === R.taker) continue;
         for (let q = 0; q < p; q++) {
-          if (!w.on[q] || Math.hypot(M.KX[p] - M.KX[q], M.KY[p] - M.KY[q]) >= 2.6) continue;
+          if (!w.on[q] || hypot(M.KX[p] - M.KX[q], M.KY[p] - M.KY[q]) >= 2.6) continue;
           M.KY[p] = clamp(M.KY[p] + (M.KY[p] >= M.KY[q] ? 3 : -3), 2, H - 2);
           if (sideOf(p) !== kickSide) {
             const dx = M.KX[p] - W / 2; const dy = M.KY[p] - GOAL_Y;
-            const d = Math.hypot(dx, dy);
+            const d = hypot(dx, dy);
             if (d < 10.5) { M.KX[p] = W / 2 + (dx / d) * 10.5; M.KY[p] = GOAL_Y + (dy / d) * 10.5; }
           }
         }
@@ -416,8 +417,8 @@
       if (!w.on[p]) continue;
       const home = p < 11;
       if (home ? w.px[p] > W / 2 : w.px[p] < W / 2) return false;
-      if (sideOf(p) !== R.side && Math.hypot(w.px[p] - W / 2, w.py[p] - GOAL_Y) < 9.25) return false;
-      const d = Math.hypot(w.px[p] - M.KX[p], w.py[p] - M.KY[p]);
+      if (sideOf(p) !== R.side && hypot(w.px[p] - W / 2, w.py[p] - GOAL_Y) < 9.25) return false;
+      const d = hypot(w.px[p] - M.KX[p], w.py[p] - M.KY[p]);
       if (d > (p === R.taker ? 0.5 : 8)) return false; // roughly in shape will do
     }
     return true;
@@ -436,11 +437,11 @@
         }
         Play.steerTo(M, p, M.KX[p], M.KY[p] + side, World.topSpeed(w, p));
       }
-      const set = Math.hypot(b.x - R.x, b.y - R.y) < 0.05 && linedUp(M);
+      const set = hypot(b.x - R.x, b.y - R.y) < 0.05 && linedUp(M);
       if (set) { if (R.setN < 0) R.setN = M.n; } else if (!R.forced) R.setN = -1;
       // guard: nobody can get stuck out of place for ever (in practice they are set in a few seconds):
       // after 15 s everyone is put on his spot and the whistle follows
-      if (R.setN < 0 && M.n - R.n0 > 150 && Math.hypot(b.x - R.x, b.y - R.y) < 0.05) {
+      if (R.setN < 0 && M.n - R.n0 > 150 && hypot(b.x - R.x, b.y - R.y) < 0.05) {
         for (let p = 0; p < 22; p++) if (w.on[p]) World.place(w, p, M.KX[p], M.KY[p]);
         R.setN = M.n; R.forced = true;
       }
@@ -464,8 +465,8 @@
       Brain.offBall(w, p);
       if (R.type === 'freekick') Setpiece.keepAway(M, p);
     }
-    const ready = M.n - R.n0 >= (sp ? M.fk.prep : PREP[R.type]) && Math.hypot(b.x - R.x, b.y - R.y) < 0.05
-      && Math.hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) < 0.8
+    const ready = M.n - R.n0 >= (sp ? M.fk.prep : PREP[R.type]) && hypot(b.x - R.x, b.y - R.y) < 0.05
+      && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) < 0.8
       && !Squad.pending(M) && (!sp || Setpiece.ready(M));
     if (ready) takeRestart(M);
   }
@@ -483,14 +484,14 @@
         }
         emit(M, { type: 'kickoff', side: R.side, holder: idxOf(t) });
         const q = R.partner !== t ? R.partner : Play.pickMate(M, t, 3, 30);
-        const len = Math.hypot(w.px[q] - b.x, w.py[q] - b.y);
+        const len = hypot(w.px[q] - b.x, w.py[q] - b.y);
         Play.doPass(M, t, q, w.px[q], w.py[q], Play.groundSpeed(len), 0, null);
         break;
       }
       case 'throwin': {
         emit(M, { type: 'throwin', side: R.side, holder: idxOf(t), x: Math.round(World.frameD(R.side, R.x)), y: Math.round(World.frameW(R.side, R.y)) });
         const q = Play.pickMate(M, t, 4, 25);
-        const len = Math.hypot(w.px[q] - b.x, w.py[q] - b.y);
+        const len = hypot(w.px[q] - b.x, w.py[q] - b.y);
         M.throwN[t] = 5;
         Play.doPass(M, t, q, w.px[q], w.py[q], clamp(Math.sqrt(2 * World.ROLL_DEC * len + 49), 8, 16), 0.3, 'throw');
         break;
@@ -556,7 +557,7 @@
       tx = W / 2; ty = GOAL_Y;
     } else { tx = M.rs.x; ty = M.rs.y; }
     const dx = tx - b.x; const dy = ty - b.y;
-    const d = Math.hypot(dx, dy);
+    const d = hypot(dx, dy);
     if (d <= FETCH) { b.x = tx; b.y = ty; } else { b.x += (dx / d) * FETCH; b.y += (dy / d) * FETCH; }
     b.h = Math.max(0, b.h - 0.5);
     b.vx = 0; b.vy = 0; b.vh = 0;

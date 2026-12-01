@@ -56,3 +56,31 @@ test('the array version of pass safety matches the object version', () => {
     assert.ok(Math.abs(a - b) < 1e-9, `${air}: ${a} vs ${b}`);
   }
 });
+
+test('Shape.hypot is Math.hypot to the bit', () => {
+  let s = 7;
+  const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const edge = [0, -0, 5e-324, 1e-300, 0.1, 3, -4, 1e300, 1.7e308, Infinity, -Infinity, NaN];
+  for (const a of edge) for (const b of edge) assert.ok(Object.is(Shape.hypot(a, b), Math.hypot(a, b)), `${a}, ${b}`);
+  for (let i = 0; i < 200000; i++) {
+    const a = (r() - 0.5) * 10 ** ((r() * 8 - 4) | 0); const b = (r() - 0.5) * 10 ** ((r() * 8 - 4) | 0);
+    assert.ok(Object.is(Shape.hypot(a, b), Math.hypot(a, b)), `${a}, ${b}`);
+  }
+});
+
+test('passSafetyXY: the same safety and threat as a defender-by-defender maximum', () => {
+  let s = 11;
+  const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const dx = new Float64Array(11); const dy = new Float64Array(11); const ds = new Float64Array(11);
+  for (let k = 0; k < 3000; k++) {
+    const n = 1 + Math.floor(r() * 11);
+    const defs = [];
+    for (let i = 0; i < n; i++) { dx[i] = r() * 105; dy[i] = r() * 68; ds[i] = 5.8 + r() * 2.6; defs.push(def(dx[i], dy[i], ds[i])); }
+    const f = { x: r() * 105, y: r() * 68 }; const t = { x: r() * 105, y: r() * 68 };
+    const air = k % 3 === 0;
+    const a = Shape.passSafety(f, t, defs, air);
+    const b = Shape.passSafetyXY(f.x, f.y, t.x, t.y, dx, dy, ds, n, air);
+    assert.ok(Math.abs(a.safe - b) < 1e-9, `${a.safe} vs ${b}`);
+    assert.equal(Shape.lastThreat, a.threat ? defs.indexOf(a.threat) : -1);
+  }
+});
