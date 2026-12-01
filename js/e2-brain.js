@@ -48,6 +48,7 @@
   const TRY0 = 0.45; const TRY_K = 200; // with a man close, he thinks of taking him on in TRY0 + (dri - 75) / TRY_K of looks
   const HOLD_FREE = 4; const HOLD_FADE = 4; // s on the ball before holding it loses its appeal, gone after another HOLD_FADE
   const GK_COME = 0.025; // s of extra reach per point of keeper physical over 75 when coming for a high ball
+  const GK_SLACK = 0.8; // s he may be late to a dropping ball and still come for it
   const PRESS_DIST = { high: 2.8, mid: 5.2, low: 7 }; // stand-off of the man pressing
   const COVER = { high: 4, mid: 9, low: 9 }; // m: the second man stands this much behind the first (a high press: close behind)
   const COVER_FAR = 8;
@@ -104,7 +105,7 @@
   // ahead), getting up with the play (PUSH_RUN m or more behind his spot), a recovery when the ball
   // is behind him in his own third (RECOVER of top speed; a defender caught upfield of the ball goes
   // flat out), or when he is FAR m or more out of position (RUN).
-  const JOG = 0.5; const JOG_MAX = 3.8; const RUN = 0.68; const RECOVER = 0.85; const EASE = 0.25;
+  const JOG = 0.5; const JOG_MAX = 3.8; const RUN = 0.68; const RUN_FAST = 0.9; const RECOVER = 0.85; const EASE = 0.25;
   const FAR = 20; const COUNTER_T = 4; const COUNTER_D = 12;
   const jogOf = (top) => (top * JOG < JOG_MAX ? top * JOG : JOG_MAX); // m/s
   // on the ball with a man within CONTROL_R m (and not taking him on): close control at CONTROL of
@@ -153,6 +154,7 @@
       beat: new Uint8Array(22), // 1 = beaten by the current owner on this carry (e2-play)
       carryX: 0, carryY: 0, gotT: 0, // where and when the current owner got the ball
       possSide: '', possT: 0, // the side last seen in possession and since when
+      ctrT: -1e9, // when that side won it back in a counter position (counterOn)
       // the defending block of each side (0 home, 1 away), worked out once a tick (block()):
       // its back line (m from its own goal line), the presser and the cover man
       blkT: new Float64Array([-1, -1]), lineD: new Float64Array(2), presser: new Int8Array([-1, -1]), cover: new Int8Array([-1, -1]),
@@ -177,7 +179,10 @@
   function sync(world) {
     const br = world.brain || init(world);
     const o = world.ball.owner;
-    if (o >= 0 && sideOf(o) !== br.possSide) { br.possSide = sideOf(o); br.possT = world.t; }
+    if (o >= 0 && sideOf(o) !== br.possSide) {
+      br.possSide = sideOf(o); br.possT = world.t;
+      br.ctrT = world.ball.live && counterChance(world, o) ? world.t : -1e9;
+    }
     if (o !== br.owner) {
       br.owner = o;
       if (o >= 0) {
@@ -186,6 +191,24 @@
         br.beat.fill(0);
       }
     }
+  }
+
+  // A counter: won back in open play in his own CTR_D m, with no more than CTR_BEHIND outfield
+  // opponents goal side of the ball. For CTR_T s the side then plays forward fast (onBall, attack).
+  const CTR_D = 60; const CTR_BEHIND = 8; const CTR_T = 12;
+  const CTR_FWD = 2.5; const CTR_SHOOT = 1.3; const CTR_CAUTION = 0.8; const CTR_DRIVE = 1.4; const CTR_RUN = 16;
+  function counterChance(world, o) {
+    const side = sideOf(o); const dir = dirOf(side);
+    const bx = world.ball.x;
+    if ((side === 'home' ? bx : W - bx) > CTR_D) return false;
+    const lo = side === 'home' ? 11 : 0;
+    let n = 0;
+    for (let q = lo; q < lo + 11; q++) if (world.on[q] && world.entry[q].slot.role !== 'GK' && (world.px[q] - bx) * dir > 0) n++;
+    return n <= CTR_BEHIND;
+  }
+  function counterOn(world, side) {
+    const br = world.brain;
+    return br.possSide === side && world.t - br.ctrT < CTR_T;
   }
 
   function dueOnBall(world, p) {
@@ -248,7 +271,8 @@
     const gain = hypot(gx - bx, GOAL_Y - by) - hypot(gx - x, GOAL_Y - y);
     const room = clamp(nearestOpp(x, y) / 8, 0, 1);
     const len = hypot(x - bx, y - by);
-    let v = 1 + 0.03 * adv * (1 + (ment.forward - 1) * MENT_K) * gsOf(world, side).forward * sty.through + 0.03 * gain + 0.4 * room;
+    const ctr = world.brain && counterOn(world, side) ? CTR_FWD : 1; // (on the counter: forward, fast)
+    let v = 1 + 0.03 * adv * (1 + (ment.forward - 1) * MENT_K) * gsOf(world, side).forward * sty.through * ctr + 0.03 * gain + 0.4 * room;
     if (adv > 3) v *= DIRECTNESS; else v /= DIRECTNESS; // square or back
     // style: possession keeps it short, direct goes long, through balls by the style's taste
     if (kind !== 2) {
@@ -339,7 +363,8 @@
     }
 
     // ---- pitch control and value ----
-    const caution = cautionAt(side, bx);
+    const counter = counterOn(world, side);
+    const caution = cautionAt(side, bx) - (counter ? CTR_CAUTION : 0);
     const judge = JUDGE * clamp((95 - eff(e, 'pas')) / 40, 0, 1.2);
     let bestScore = -1;
     let bestChance = 0; // best pass, as the chance of a goal it sets up
@@ -385,7 +410,7 @@
     const gx = goalX(side);
     const gdist = hypot(gx - bx, GOAL_Y - by);
     const sho = eff(e, 'sho');
-    const shootK = (1 + (ment.shoot - 1) * MENT_K) * gsOf(world, side).shoot;
+    const shootK = (1 + (ment.shoot - 1) * MENT_K) * gsOf(world, side).shoot * (counter ? CTR_SHOOT : 1); // (a counter is there to be finished)
     if (gdist <= SHOOT_MAX) {
       let blockers = 0;
       for (let i = 0; i < nOpp; i++) {
@@ -443,7 +468,7 @@
         // poor dribbler still tries now and then), and a last resort
         takeOn = OP[closeOpp];
         dScore *= Math.pow(Rules.beatP(world, p, takeOn), TAKE_POW) * TAKE_ON;
-      } else dScore *= Math.pow(clamp(room / 8, 0.25, 1), caution);
+      } else dScore *= Math.pow(clamp(room / 8, 0.25, 1), caution) * (counter && (dX - bx) * dir > 3 ? CTR_DRIVE : 1); // (driving into space on the counter)
     }
     // hold: shield it and wait
     // (not for ever: after HOLD_FREE s on the ball he has to do something with it)
@@ -683,6 +708,12 @@
       }
       // nobody but a runner goes beyond the line
       if ((tx - (line - dir)) * dir > 0) tx = line - dir;
+      // on the counter the forwards and the midfielders not holding break past the ball
+      if (role !== 'DEF' && mateOwns && counterOn(world, side) && p !== holder(world, side)) {
+        const bx = b.x + dir * CTR_RUN;
+        if ((bx - tx) * dir > 0) tx = (bx - (line - dir)) * dir > 0 ? line - dir : bx; // (onside: the run in behind is the forward's own)
+        want = top * RUN_FAST; ease = 0;
+      }
       if (ease > 0) {
         // a counter: just won it and his spot is well ahead, he gets up the pitch; far out of
         // position, he runs; otherwise he jogs into it
@@ -894,7 +925,9 @@
     // (getting back goal side into the block, or a defender rejoining the line, is urgent)
     const back = depthOf(world.tx[p]) < depthOf(world.px[p]) - 4;
     if (role === 'DEF' && away > LINE_RUN && (world.px[p] - b.x) * dir > 0) { world.want[p] = top; world.ease[p] = 0; } // caught upfield: flat out
-    else if ((behind && away > 4) || (role === 'DEF' && away > LINE_RUN)) { world.want[p] = top * RECOVER; world.ease[p] = 0; }
+    // (and against a counter anyone caught upfield of the ball gets back at once)
+    else if ((behind && away > 4) || (role === 'DEF' && away > LINE_RUN)
+      || (away > 4 && (world.px[p] - b.x) * dir > 0 && counterOn(world, side === 'home' ? 'away' : 'home'))) { world.want[p] = top * RECOVER; world.ease[p] = 0; }
     else if (away > (role === 'DEF' ? LINE_RUN : back ? BACK_RUN : ZONE_RUN)
       || (!danger && role !== 'DEF' && away > 1 && hypot(world.px[p] - b.x, world.py[p] - b.y) < ZONE_CLEAR)) { world.want[p] = top * RUN; world.ease[p] = 0; } // (out of the presser's way at once)
     else { world.want[p] = jogOf(top); world.ease[p] = ZONE_EASE; }
@@ -928,7 +961,7 @@
       if (ld > -3 && ld < BOX_X && ly > BOX_Y0 && ly < BOX_Y1) {
         const kx = ld > 0.5 ? lx : gx + dir * 0.5;
         const reach = 0.3 + hypot(kx - world.px[p], ly - world.py[p]) / top;
-        if (reach < tl + 0.4 + (eff(world.entry[p], 'phy') - 75) * GK_COME) { // a commanding keeper comes for more
+        if (reach < tl + GK_SLACK + (eff(world.entry[p], 'phy') - 75) * GK_COME) { // a commanding keeper comes for more
           world.tx[p] = kx; world.ty[p] = ly; world.want[p] = top; world.ease[p] = 0;
           return;
         }

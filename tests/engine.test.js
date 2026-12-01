@@ -1548,3 +1548,29 @@ test('midfielders arrive to shoot: the forwards do not take every shot, and some
   assert.ok(role.FWD / n <= 0.78, `forwards ${role.FWD} of ${n} shots`);
   assert.ok(low / n >= 0.15, `xG under 0.05: ${low} of ${n} shots`);
 });
+
+test('a side that wins it back in its own half breaks fast: some shots come on the counter', () => {
+  // a counter shot (as tests/drama.js): the ball won in open play in the shooting side's own 60 m,
+  // the shot within 15 s of it and more than 25 m further up
+  let counters = 0; const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
+  for (const s of seeds) {
+    const m = Engine.create(strong, weaker, s);
+    const live = [0];
+    while (!m.done) { m.advance(m.t + 0.1); live.push(m.world.ball.live ? 1 : 0); }
+    const r = m.result(); const tr = r.track;
+    for (const e of r.events) {
+      if (!['goal', 'save', 'miss'].includes(e.type) || e.kind === 'penalty' || e.kind === 'freekick') continue;
+      const home = e.side === 'home'; const depth = (x) => (home ? x : W - x);
+      const f = frameOf(e.t);
+      for (let k = f - 1; k >= 0 && f - k <= 150 && live[k]; k--) {
+        const o = ownerAt(tr, k);
+        if (o >= 0 && (o < 11) !== home) {
+          const won = depth(ballAt(tr, k + 1).x);
+          if (won < 60 && depth(ballAt(tr, f).x) - won > 25) counters++;
+          break;
+        }
+      }
+    }
+  }
+  assert.ok(counters / seeds.length >= 0.5, `counter shots ${(counters / seeds.length).toFixed(2)} a match`);
+});
