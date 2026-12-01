@@ -235,7 +235,7 @@
     const pBlock = shot.blockP != null ? clamp(shot.blockP, 0, 0.55) : shot.blockers == null ? 0.06 : clamp(BLOCK0 + BLOCK1 * shot.blockers, 0, 0.3);
     if (rng() < pBlock) { out.deflected = true; return out; }
     const pOn = onTargetP(q, dist, sho, placement, shot.kind);
-    if (rng() >= pOn) { out.woodwork = rng() < 0.02; return out; }
+    if (rng() >= pOn) { out.woodwork = rng() < 0.035; return out; }
     if (rng() < 0.012) { out.woodwork = true; return out; } // post or bar: not on target
     out.onTarget = true;
     const edge = shot.kind === 'freekick' ? 1 : clamp((LONG_D1 - dist) / (LONG_D1 - LONG_D0), LONG_MIN, 1);
