@@ -25,9 +25,11 @@
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const pressMul = (tac) => (tac.press === 'high' ? 1.2 : tac.press === 'low' ? 0.85 : 1);
 
-  // Without the stamina option, a milder fade for everyone: from FADE_FROM' up to FADE slower by
-  // 90', scaled by the work he has done (m run above HI_V of his own top speed a minute, against
-  // WORK_REF) and his physique. With it, the energy model below (through Sim.eff) and no fade on top.
+  // Without the stamina option, a milder fade for everyone: from FADE_FROM minutes on the pitch
+  // (first-half stoppage time counts, so about 52' of the clock), FADE slower by his 90th minute for
+  // an average man, times the work he has done (m run above HI_V of his own top speed a minute,
+  // against WORK_REF: 0.6..1.4) and his physique (1.2 at phy 50 down to 0.8): 3-8.4 %, about 4-5 %
+  // for most. With stamina on, the energy model below (through Sim.eff) and no fade on top.
   const FADE = 0.05; const FADE_FROM = 55; const HI_V = 0.75; const WORK_REF = 12;
   function fadeTick(w, dm, dt) {
     for (let p = 0; p < 22; p++) {
