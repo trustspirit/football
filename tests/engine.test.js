@@ -1533,3 +1533,18 @@ test('players are steered round each other, never shoved: position follows veloc
   const perMin = off / ((ticks * 22) / 600);
   assert.ok(perMin <= 0.5, `${perMin.toFixed(2)} off-velocity jumps per player-minute`);
 });
+
+test('midfielders arrive to shoot: the forwards do not take every shot, and some are speculative', () => {
+  const role = {}; let n = 0; let low = 0;
+  for (const s of SEEDS) {
+    for (const e of play(s).events) {
+      if (!['goal', 'save', 'miss'].includes(e.type) || e.kind === 'penalty') continue;
+      const r = (e.side === 'home' ? strong : weaker)[e.from].slot.role;
+      role[r] = (role[r] || 0) + 1; n++;
+      if (e.xg < 0.05) low++;
+    }
+  }
+  assert.ok((role.MID || 0) / n >= 0.14, `midfielders ${role.MID} of ${n} shots`);
+  assert.ok(role.FWD / n <= 0.78, `forwards ${role.FWD} of ${n} shots`);
+  assert.ok(low / n >= 0.15, `xG under 0.05: ${low} of ${n} shots`);
+});

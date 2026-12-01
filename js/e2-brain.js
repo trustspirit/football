@@ -77,10 +77,15 @@
   const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
   const CARRY_MAX = 25; // ...and from here he looks for anything but another carry
   const SHOOT_ALT_MAX = 22; // m: shooting only because no pass beats it is for inside this
-  // a strike from distance (MID_MIN..MID_MAX m, at most one man in the way): an option weighed with
-  // the passes, worth MID_V x xG / 0.04, scaled by shooting from MID_SHO0 (none) to +MID_SHO_W (full)
-  const MID_MIN = 16; const MID_MAX = 30;
-  const MID_V = 0.6; const MID_SHO0 = 75; const MID_SHO_W = 12;
+  // a strike from the edge of the box or the cut-back zone (MID_MIN..MID_MAX m, at most MID_BLOCK men
+  // in the way, nobody tight on him): taken in STRIKE_K x xG / MID_XG of his looks (at most
+  // STRIKE_MAX), scaled by shooting from MID_SHO0 (none) to +MID_SHO_W (full) and by his role
+  // (midfielders arrive to shoot; a forward is meant to get closer)
+  const MID_MIN = 11; const MID_MAX = 30;
+  const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
+  const STRIKE_K = 0.22; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 1.2, DEF: 0.7 };
+  const LAY_V = 0; // a ball to a man in a shooting position is worth LAY_V x his strike chance more
+  const MID_BLOCK = 3; // men in the way at most (each one more cuts its xG and may block it)
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
@@ -90,7 +95,7 @@
   // runner), and in MISREAD of his decisions (less for good passers) does not see one running in
   // behind up to MISREAD_M m past the line; a man drifting back from offside he always sees.
   const LAG = 1.1;
-  const MISREAD = 0.4;
+  const MISREAD = 0.5;
   const MISREAD_M = 3;
   const JUDGE = 0.4; // safety misjudged by up to this much (pas 55; none at 95)
   // Movement intensity: off the ball a man walks or jogs into his spot (JOG of his top speed, easing
@@ -359,7 +364,13 @@
       CS[c] = s; CA[c] = air;
       // how safe he judges it: a poor passer misreads the lane (up to +-JUDGE at pas 55)
       s = clamp(s + (rng() - 0.5) * 2 * judge, 0.01, 1);
-      const v = valueAt(world, side, bx, by, x, y, CAH[c]);
+      let v = valueAt(world, side, bx, by, x, y, CAH[c]);
+      // a ball to a man in a shooting position is worth his strike (LAY_V x xG / MID_XG, by his shooting)
+      const rq = world.entry[CT[c]];
+      if (rq.slot.role !== 'GK') {
+        const xq = Rules.xg(x, y, 0);
+        if (xq > 0.02) v += LAY_V * (xq / MID_XG) * clamp((eff(rq, 'sho') - MID_SHO0) / MID_SHO_W, 0, 1.5);
+      }
       const sc = v * Math.pow(s, caution);
       CK[c] = sc;
       if (sc > bestScore) bestScore = sc;
@@ -375,7 +386,6 @@
     const gdist = hypot(gx - bx, GOAL_Y - by);
     const sho = eff(e, 'sho');
     const shootK = (1 + (ment.shoot - 1) * MENT_K) * gsOf(world, side).shoot;
-    let mScore = 0; // a strike from distance, weighed with the passes below
     if (gdist <= SHOOT_MAX) {
       let blockers = 0;
       for (let i = 0; i < nOpp; i++) {
@@ -386,8 +396,9 @@
       const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3)) / shootK;
       if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) return shoot(world, out, bx, by, gx, sho);
       // (in front of goal: no more than 45 degrees off the line through the middle of it)
-      if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= 1 && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= Math.abs(gx - bx)) {
-        mScore = MID_V * (xg / 0.04) * clamp((sho - MID_SHO0) / MID_SHO_W, 0, 1.5) * shootK;
+      if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= MID_BLOCK && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= Math.abs(gx - bx)) {
+        const pk = STRIKE_K * (xg / MID_XG) * clamp((sho - MID_SHO0) / MID_SHO_W, 0, 1.5) * shootK * (STRIKE_ROLE[e.slot.role] || 1);
+        if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho);
       }
     }
 
@@ -442,16 +453,10 @@
     const T = clamp(T0 - (eff(e, 'pas') - 60) / T1, 0.3, 2.2);
     let top = hScore > dScore ? hScore : dScore;
     if (bestScore > top) top = bestScore;
-    if (mScore > top) top = mScore;
     let sum = Math.exp((SOFT * (hScore - top)) / T);
     if (dScore > 0) sum += Math.exp((SOFT * (dScore - top)) / T);
-    if (mScore > 0) sum += Math.exp((SOFT * (mScore - top)) / T);
     for (let i = 0; i < m; i++) sum += Math.exp((SOFT * (CK[PICK[i]] - top)) / T);
     let r = rng() * sum;
-    if (mScore > 0) {
-      r -= Math.exp((SOFT * (mScore - top)) / T);
-      if (r <= 0) return shoot(world, out, bx, by, gx, sho);
-    }
     for (let i = 0; i < m; i++) {
       const c = PICK[i];
       r -= Math.exp((SOFT * (CK[c] - top)) / T);
@@ -649,12 +654,21 @@
       ty = clamp(ty + (GOAL_Y - ty) * 0.3, 4, H - 4);
       want = top; ease = 0;
     } else {
-      // box runs: ball wide in the final third, the striker and one midfielder attack the box
-      if (depth > (2 * W) / 3 && wideBall && (role === 'FWD' || role === 'MID') && boxRunner(world, p, side, role)) {
-        const gx = goalX(side);
-        if (role === 'FWD') { tx = gx - dir * 6; ty = GOAL_Y + (b.y > GOAL_Y ? 3 : -3); } // near post
-        else { tx = gx - dir * 12; ty = GOAL_Y; } // penalty spot area
+      const late = role === 'MID' && mateOwns && depth > LATE_D ? lateMid(world, p, side) : -1;
+      // box runs: ball wide in the final third, the striker attacks the near post
+      if (depth > (2 * W) / 3 && wideBall && role === 'FWD' && boxRunner(world, p, side, role)) {
+        tx = goalX(side) - dir * 6; ty = GOAL_Y + (b.y > GOAL_Y ? 3 : -3); // near post
         want = top * 0.9; ease = 0;
+      } else if (late >= 0) {
+        // midfielders arrive late: the first into the cut-back zone with the ball wide (to the edge
+        // of the box with it central, off the ball's line), the second to the edge of the box
+        const gx = goalX(side);
+        const away = b.y > GOAL_Y ? -1 : 1;
+        if (late === 0 && wideBall) { tx = gx - dir * LATE_CUT; ty = GOAL_Y - away * 2; }
+        else if (late === 0) { tx = gx - dir * LATE_EDGE; ty = GOAL_Y + away * LATE_OFF; }
+        else if (wideBall && depth > CROSS_D) { tx = gx - dir * LATE_FAR; ty = GOAL_Y + away * 4; } // (into the box for the cross)
+        else { tx = gx - dir * (LATE_EDGE + 2); ty = wideBall ? GOAL_Y + away * 3 : GOAL_Y - away * LATE_OFF; }
+        want = top * LATE_V; ease = 0;
       } else if (depth > CROSS_D && wideBall && role === 'FWD' && p !== b.owner && farPost(world, p, side)) {
         // the forward furthest from the ball attacks the far post
         tx = goalX(side) - dir * 7; ty = GOAL_Y + (b.y > GOAL_Y ? -5 : 5);
@@ -696,7 +710,26 @@
     return best === p;
   }
 
-  // The FWD nearest the goal, or the most advanced MID, gets the box run.
+  // Late runs: with the ball LATE_D m or more up, the two midfielders nearest goal (not the holding
+  // one, nor the man on the ball) arrive: to LATE_CUT m out (cut-back zone) or to the edge, LATE_EDGE
+  // m out and LATE_OFF m across. Returns his rank (0, 1) or -1.
+  const LATE_D = 62; const LATE_V = 0.85; const LATE_CUT = 11; const LATE_EDGE = 19; const LATE_OFF = 7; const LATE_FAR = 9;
+  function lateMid(world, p, side) {
+    const lo = firstOf(side);
+    const gx = goalX(side);
+    const hold = holder(world, side);
+    const me = Math.abs(gx - world.px[p]);
+    if (p === hold) return -1;
+    let rank = 0;
+    for (let q = lo; q < lo + 11; q++) {
+      if (q === p || q === hold || !world.on[q] || q === world.ball.owner || world.entry[q].slot.role !== 'MID') continue;
+      const d = Math.abs(gx - world.px[q]);
+      if (d < me || (d === me && q < p)) rank++;
+    }
+    return rank < 2 ? rank : -1;
+  }
+
+  // The FWD nearest the goal gets the box run.
   function boxRunner(world, p, side, role) {
     const lo = firstOf(side);
     const gx = goalX(side);
