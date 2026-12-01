@@ -15,6 +15,8 @@
   const World = isNode ? require('./e2-world.js') : root.E2.World;
   const Brain = isNode ? require('./e2-brain.js') : root.E2.Brain;
   const Play = isNode ? require('./e2-play.js') : root.E2.Play;
+  const Shape = isNode ? require('./shape.js') : root.Shape;
+  const hypot = Shape.hypot; // (Math.hypot to the bit, without allocating)
 
   const W = 105;
   const H = 68;
@@ -67,7 +69,7 @@
     }
     R.x = x; R.y = y;
     F.d = World.frameD(side, x); F.w = World.frameW(side, y);
-    F.range = !F.indirect && F.d >= 66 && Math.abs(F.w - 50) < 28 && Math.hypot(gx - x, GOAL_Y - y) <= RANGE_M;
+    F.range = !F.indirect && F.d >= 66 && Math.abs(F.w - 50) < 28 && hypot(gx - x, GOAL_Y - y) <= RANGE_M;
     const set = F.range || (!F.indirect && F.d >= 55);
     R.taker = set ? Play.bestFk(w, side) : Play.nearestOf(w, side, x, y, false);
     if (F.range) {
@@ -102,7 +104,7 @@
     const w = M.world; const R = M.rs; const F = M.fk;
     const gx = side === 'home' ? W : 0;
     const ux0 = gx - R.x; const uy0 = GOAL_Y - R.y;
-    const ul = Math.hypot(ux0, uy0) || 1;
+    const ul = hypot(ux0, uy0) || 1;
     const ux = ux0 / ul; const uy = uy0 / ul;
     const cx = R.x + ux * WALL_D; const cy = R.y + uy * WALL_D;
     const olo = firstOf(other(side));
@@ -112,7 +114,7 @@
       let best = -1; let bd = Infinity;
       for (let q = olo; q < olo + 11; q++) {
         if (!w.on[q] || F.ROLE[q] || w.entry[q].slot.role === 'GK') continue;
-        const d = Math.hypot(w.px[q] - tx, w.py[q] - ty);
+        const d = hypot(w.px[q] - tx, w.py[q] - ty);
         if (d < bd) { bd = d; best = q; }
       }
       if (best < 0) break;
@@ -160,7 +162,7 @@
       let mk = -1; let md = Infinity;
       for (let q = olo; q < olo + 11; q++) {
         if (!w.on[q] || M.MARK[q] >= 0 || F.ROLE[q] || w.entry[q].slot.role === 'GK') continue;
-        const d = Math.hypot(w.px[q] - M.BX[k], w.py[q] - M.BY[k]);
+        const d = hypot(w.px[q] - M.BX[k], w.py[q] - M.BY[k]);
         if (d < md) { md = d; mk = q; }
       }
       if (mk >= 0) M.MARK[mk] = best;
@@ -199,7 +201,7 @@
       // everyone else outside the box, spread along its edge, and outside the arc (pushed out
       // from the spot to PEN_CLEAR)
       let tx = gx - dir * (BOX_X + 2 + (p % 4) * 1.2); let ty = GOAL_Y - 15 + ((p * 7) % 30);
-      const dx = tx - R.x; const dy = ty - R.y; const d = Math.hypot(dx, dy);
+      const dx = tx - R.x; const dy = ty - R.y; const d = hypot(dx, dy);
       if (d < PEN_CLEAR) { tx = R.x + (dx / d) * PEN_CLEAR; ty = R.y + (dy / d) * PEN_CLEAR; }
       Play.steerTo(M, p, tx, ty, World.topSpeed(w, p) * 0.8);
       return true;
@@ -218,7 +220,7 @@
     const w = M.world; const R = M.rs;
     if (sideOf(p) === R.side || M.fk.ROLE[p]) return;
     const dx = w.tx[p] - R.x; const dy = w.ty[p] - R.y;
-    const d = Math.hypot(dx, dy);
+    const d = hypot(dx, dy);
     if (d >= WALL_D + 0.3) return;
     const back = R.side === 'home' ? 1 : -1; // towards the goal he defends
     const ux = d > 0.1 ? dx / d : back; const uy = d > 0.1 ? dy / d : 0;
@@ -235,22 +237,22 @@
       for (let p = 0; p < 22; p++) {
         if (!w.on[p] || p === R.taker || w.entry[p].slot.role === 'GK') continue;
         const d = R.side === 'home' ? W - w.px[p] : w.px[p];
-        if ((d < BOX_X + 0.5 && w.py[p] > BOX_Y0 - 0.5 && w.py[p] < BOX_Y1 + 0.5) || Math.hypot(w.px[p] - R.x, w.py[p] - R.y) < WALL_D + 0.2) return false; // (a margin: he may still drift in on the kick)
+        if ((d < BOX_X + 0.5 && w.py[p] > BOX_Y0 - 0.5 && w.py[p] < BOX_Y1 + 0.5) || hypot(w.px[p] - R.x, w.py[p] - R.y) < WALL_D + 0.2) return false; // (a margin: he may still drift in on the kick)
       }
       return true;
     }
     if (n >= WAIT) return true;
     for (let k = 0; k < F.nWall; k++) {
       const q = F.WP[k];
-      if (w.on[q] && Math.hypot(w.px[q] - F.WX[k], w.py[q] - F.WY[k]) > 1) return false;
+      if (w.on[q] && hypot(w.px[q] - F.WX[k], w.py[q] - F.WY[k]) > 1) return false;
     }
-    if (F.mate >= 0 && Math.hypot(w.px[F.mate] - F.mx, w.py[F.mate] - F.my) > 1) return false;
+    if (F.mate >= 0 && hypot(w.px[F.mate] - F.mx, w.py[F.mate] - F.my) > 1) return false;
     for (let p = 0; p < 22; p++) {
       if (!w.on[p]) continue;
-      if (M.BOX[p] >= 0 && Math.hypot(w.px[p] - M.BX[M.BOX[p]], w.py[p] - M.BY[M.BOX[p]]) > 1.5) return false;
+      if (M.BOX[p] >= 0 && hypot(w.px[p] - M.BX[M.BOX[p]], w.py[p] - M.BY[M.BOX[p]]) > 1.5) return false;
       if (M.MARK[p] >= 0) {
         const k = M.BOX[M.MARK[p]];
-        if (Math.hypot(w.px[p] - M.BX[k] - dirOf(R.side) * MARK_D, w.py[p] - M.BY[k]) > 1.5) return false;
+        if (hypot(w.px[p] - M.BX[k] - dirOf(R.side) * MARK_D, w.py[p] - M.BY[k]) > 1.5) return false;
       }
     }
     return true;
@@ -302,7 +304,7 @@
         else if (out.action === 'clear') Play.kickLoose(M, t, out.tx, out.ty, out.speed, out.loft);
         else {
           const q = Play.pickMate(M, t, 4, 30);
-          const len = Math.hypot(w.px[q] - w.ball.x, w.py[q] - w.ball.y);
+          const len = hypot(w.px[q] - w.ball.x, w.py[q] - w.ball.y);
           Play.doPass(M, t, q, w.px[q], w.py[q], Play.groundSpeed(len), 0, null);
         }
         break;

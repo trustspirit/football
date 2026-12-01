@@ -1,7 +1,7 @@
 // Engine 2 benchmark (spec 5.10): compute time per match, the longest single advance() of 6 s of
 // sim time (what playback computes ahead), track bytes per match and heap growth over 20 matches.
 //   node --expose-gc tests/e2-bench.js [N=20]
-// Budgets (desktop): <= 150 ms a match, track <= 3 MB, heap growth after 20 matches < 2 MB.
+// Budgets (desktop): <= 150 ms a match (judged on the mean; p95 and max are printed), track <= 3 MB, heap growth after 20 matches < 2 MB.
 // Without --expose-gc the heap figure is skipped.
 global.window = global;
 require('../js/players.js');
@@ -50,10 +50,13 @@ for (let s = 1; s <= N; s++) {
 const h1 = gc ? heap() : 0;
 const mean = times.reduce((a, b) => a + b, 0) / N;
 const max = Math.max(...times);
+const sorted = [...times].sort((a, b) => a - b);
+const p95 = sorted[Math.min(N - 1, Math.ceil(0.95 * N) - 1)];
 const MB = 1024 * 1024;
 const line = (name, val, budget, ok) => console.log(`${ok ? 'PASS' : 'FAIL'}  ${name.padEnd(26)} ${val.padStart(10)}   (${budget})`);
 console.log(`Engine 2 bench: ${N} matches (stamina, bench), advance in ${AHEAD_S} s chunks`);
-line('match mean', `${mean.toFixed(1)} ms`, '<= 150 ms', mean <= 150);
+line('match (mean)', `${mean.toFixed(1)} ms`, '<= 150 ms', mean <= 150);
+line('match p95', `${p95.toFixed(1)} ms`, 'info', true);
 line('match max', `${max.toFixed(1)} ms`, 'info', true);
 line(`advance(${AHEAD_S} s) max`, `${worst.toFixed(2)} ms`, 'info', true);
 line('track bytes (used)', `${(bytes / MB).toFixed(2)} MB`, '<= 3 MB', bytes <= 3 * MB);
