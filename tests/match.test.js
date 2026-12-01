@@ -498,9 +498,31 @@ test('engine2 off uses the old engine, on uses engine 2', () => {
   assert.equal(on.Match.debug().engine, 'e2');
 });
 
-test('engine2 is off by default', () => {
+// Loads js/options.js against a fake localStorage and returns its Options.
+function loadOptions(store) {
+  const vm = require('vm');
   const src = fs.readFileSync(path.join(__dirname, '../js/options.js'), 'utf8');
-  assert.match(src, /engine2:\s*false/);
+  const localStorage = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+  };
+  const ctx = { localStorage, JSON };
+  ctx.window = ctx;
+  vm.runInNewContext(src, ctx);
+  return ctx.Options;
+}
+
+test('engine 2 is on by default, also for players who saved options before it was', () => {
+  assert.equal(loadOptions({}).get('engine2'), true);
+  // saved by an older version: engine2 false was only the old default, the other choices stay
+  const old = loadOptions({ 'mdc-options-v1': JSON.stringify({ stamina: true, sound: false, engine2: false }) });
+  assert.equal(old.get('engine2'), true);
+  assert.equal(old.get('sound'), false);
+  assert.equal(old.get('stamina'), true);
+  // a player who turns it off now keeps it off
+  const store = {};
+  loadOptions(store).set('engine2', false);
+  assert.equal(loadOptions(store).get('engine2'), false);
 });
 
 test('every script in index.html exists and is cached by the service worker', () => {
