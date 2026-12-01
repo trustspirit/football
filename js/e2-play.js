@@ -401,15 +401,22 @@
     let kx = w.px[k];
     if ((kx - bx) * dir < 0.5) kx = gx - dir * 0.5;
     const ycross = by + ((ty - by) * (kx - bx)) / (tx - bx);
-    const tb = Math.abs(kx - bx) / speed;
-    const dy = ycross - w.py[k];
-    const sgn = dy >= 0 ? 1 : -1;
-    const v0 = w.vy[k] * sgn; // his speed towards it (negative: going the wrong way)
+    // where the shot passes nearest him (from a narrow angle that is not where it crosses his x: the
+    // ball comes across him), and when: the same geometry shotTick and keeperToShot use
+    const vx = tx - bx; const vy = ty - by;
+    const l2 = vx * vx + vy * vy || 1e-9;
+    const u = clamp(((w.px[k] - bx) * vx + (w.py[k] - by) * vy) / l2, 0, 1);
+    const cx = bx + vx * u; const cy = by + vy * u;
+    const dx = cx - w.px[k]; const dy = cy - w.py[k];
+    const dk = hypot(dx, dy);
+    const tb = (Math.sqrt(l2) * u) / speed;
+    const v0 = dk > 1e-6 ? (w.vx[k] * dx + w.vy[k] * dy) / dk : 0; // his speed towards it (negative: going the wrong way)
     const run = Math.max(0, tb - DIVE_T);
     const dive = Math.min(DIVE_RANGE, (DIVE_STEP / 0.1) * Math.min(tb, DIVE_T));
     const r = HANDS + dive + runDist(World.topSpeed(w, k), v0, run);
-    RCH.kx = kx; RCH.yk = w.py[k]; RCH.yc = ycross; RCH.sgn = sgn; RCH.r = r;
-    return Math.abs(dy) <= r;
+    // (for re-aiming a save: along his line, as far as he reaches)
+    RCH.kx = kx; RCH.yk = w.py[k]; RCH.yc = ycross; RCH.sgn = ycross >= w.py[k] ? 1 : -1; RCH.r = r;
+    return dk <= r;
   }
 
   // m covered in t s starting at v0 (towards the point; negative = away): v0 through the reaction,
@@ -451,27 +458,35 @@
   // (a shot that beats him: he dives and comes up short). The dive itself is moved in diveStep.
   function keeperToShot(M) {
     const w = M.world; const b = w.ball; const S = M.sh; const k = S.gk;
-    let y = w.py[k];
+    // where the ball passes nearest him on its way, and when (from a narrow angle it comes across
+    // him rather than through his x)
+    let x = w.px[k]; let y = w.py[k];
     let tt = Infinity;
-    if (Math.abs(b.vx) > 0.1) {
-      tt = (w.px[k] - b.x) / b.vx;
-      if (tt > 0) y = b.y + b.vy * tt;
+    const v2 = b.vx * b.vx + b.vy * b.vy;
+    if (v2 > 0.01) {
+      tt = ((w.px[k] - b.x) * b.vx + (w.py[k] - b.y) * b.vy) / v2;
+      if (tt > 0) { x = b.x + b.vx * tt; y = b.y + b.vy * tt; }
     }
+    const gx = S.side === 'home' ? W : 0; const dir = dirOf(S.side);
+    if ((gx - x) * dir < 0.3) x = gx - dir * 0.3; // (not behind his line)
     y = clamp(y, POST_LO - 1, POST_HI + 1);
     if (!S.dive && tt > 0 && tt <= DIVE_T) {
       S.dive = true;
-      let dy = y - w.py[k];
-      if (S.goal && Math.abs(dy) < HANDS + 0.6) dy = dy >= 0 ? -0.6 : 0.6; // wrong way: beaten
-      else if (S.goal) dy -= Math.sign(dy) * (HANDS + 0.4); // short of it
-      dy = clamp(dy, -DIVE_RANGE, DIVE_RANGE);
-      M.dtx = w.px[k]; M.dty = clamp(w.py[k] + dy, 0.5, H - 0.5);
+      let dx = x - w.px[k]; let dy = y - w.py[k];
+      let l = hypot(dx, dy);
+      if (l < 1e-6) { dx = 0; dy = 1; l = 1; }
+      let reach = l;
+      if (S.goal && l < HANDS + 0.6) { reach = 0.6; dx = -dx; dy = -dy; } // wrong way: beaten
+      else if (S.goal) reach = l - (HANDS + 0.4); // short of it
+      reach = clamp(reach, 0, DIVE_RANGE);
+      M.dtx = clamp(w.px[k] + (dx / l) * reach, 0.3, W - 0.3); M.dty = clamp(w.py[k] + (dy / l) * reach, 0.5, H - 0.5);
       M.diveL[k] = dy < 0 ? 1 : 0;
     }
     if (S.dive) {
       M.diveN[k] = 8;
       M.dkx = w.px[k]; M.dky = w.py[k];
       steerTo(M, k, M.dtx, M.dty, World.topSpeed(w, k));
-    } else steerTo(M, k, w.px[k], y, World.topSpeed(w, k));
+    } else steerTo(M, k, x, y, World.topSpeed(w, k));
   }
 
   // After the step: a diving keeper travels DIVE_STEP a tick from where he took off this tick.

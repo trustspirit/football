@@ -1712,3 +1712,19 @@ test('good dribblers go at their man in the final third and out wide', () => {
   for (const s of SEEDS) attempts += play(s).stats.home.dribbles + play(s).stats.away.dribbles;
   assert.ok(attempts / SEEDS.length >= 18, `take-ons ${(attempts / SEEDS.length).toFixed(1)} a match`);
 });
+
+// (a keeper who mistakes where the shot will pass him lets in goals the draw never gave: they would
+// pile up above xG)
+const GXG = lazy(() => pool(1, 61, (c, s) => {
+  let goals = 0; let xg = 0;
+  for (const e of c.Engine.simulate(c.strong, c.weaker, s).events) {
+    if (!['goal', 'save', 'miss'].includes(e.type) || e.kind === 'penalty') continue;
+    xg += e.xg;
+    if (e.type === 'goal') goals++;
+  }
+  return [goals, xg];
+}));
+test('the keeper reads the flight of the ball: goals follow xG', async () => {
+  const [goals, xg] = sumUp(await GXG());
+  assert.ok(goals / xg >= 0.8 && goals / xg <= 1.25, `goals ${goals} for xG ${xg.toFixed(1)}`);
+});
