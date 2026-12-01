@@ -58,7 +58,7 @@
   // back into it from more than ZONE_RUN m off (otherwise he shuffles, easing in over ZONE_EASE s).
   // A defender presses or covers only with the ball within DEF_STEP m in front of the line. The
   // block is at most BLOCK_LEN m long: the line steps up behind a high front.
-  const COMPACT = 0.8; const BLOCK_Y = 0.1; const ZONE_PULL = 4; const ZONE_R = 12;
+  const COMPACT = 0.8; const BLOCK_Y = 0.1; const ZONE_PULL = 4; const ZONE_R = 10;
   const ZONE_RUN = 8; const ZONE_EASE = 0.25; const DEF_STEP = 4; const ZONE_CLEAR = 16; const DANGER = 35;
   const BLOCK_LEN = 40; const LINE_BALL = 6; const LINE_MEET = 99; const PRESS_SWAP = 1;
   const BACK_RUN = 6; // m: further than this in front of his zone, he runs back into the block
@@ -84,9 +84,9 @@
   // (midfielders arrive to shoot; a forward is meant to get closer)
   const MID_MIN = 11; const MID_MAX = 30;
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
-  const STRIKE_K = 0.22; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 1.2, DEF: 0.7 };
+  const STRIKE_K = 0.26; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 1.2, DEF: 0.7 };
   const LAY_V = 0; // a ball to a man in a shooting position is worth LAY_V x his strike chance more
-  const MID_BLOCK = 3; // men in the way at most (each one more cuts its xG and may block it)
+  const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
@@ -105,7 +105,7 @@
   // ahead), getting up with the play (PUSH_RUN m or more behind his spot), a recovery when the ball
   // is behind him in his own third (RECOVER of top speed; a defender caught upfield of the ball goes
   // flat out), or when he is FAR m or more out of position (RUN).
-  const JOG = 0.5; const JOG_MAX = 3.8; const RUN = 0.68; const RUN_FAST = 0.9; const RECOVER = 0.85; const EASE = 0.25;
+  const JOG = 0.5; const JOG_MAX = 3.8; const RUN = 0.68; const RUN_FAST = 0.8; const RECOVER = 0.85; const EASE = 0.25;
   const FAR = 20; const COUNTER_T = 4; const COUNTER_D = 12;
   const jogOf = (top) => (top * JOG < JOG_MAX ? top * JOG : JOG_MAX); // m/s
   // on the ball with a man within CONTROL_R m (and not taking him on): close control at CONTROL of
@@ -182,8 +182,9 @@
     const br = world.brain || init(world);
     const o = world.ball.owner;
     if (o >= 0 && sideOf(o) !== br.possSide) {
+      // (a counter needs the ball won from the other side: not the first touch of the match)
+      br.ctrT = br.possSide && world.ball.live && counterChance(world, o) ? world.t : -1e9;
       br.possSide = sideOf(o); br.possT = world.t;
-      br.ctrT = world.ball.live && counterChance(world, o) ? world.t : -1e9;
     }
     if (o !== br.owner) {
       br.owner = o;
@@ -198,7 +199,7 @@
   // A counter: won back in open play in his own CTR_D m, with no more than CTR_BEHIND outfield
   // opponents goal side of the ball. For CTR_T s the side then plays forward fast (onBall, attack).
   const CTR_D = 60; const CTR_BEHIND = 8; const CTR_T = 12;
-  const CTR_FWD = 2.5; const CTR_SHOOT = 1.3; const CTR_CAUTION = 0.8; const CTR_DRIVE = 1.4; const CTR_RUN = 16;
+  const CTR_FWD = 2.5; const CTR_SHOOT = 1.3; const CTR_CAUTION = 0.8; const CTR_DRIVE = 1.4; const CTR_RUN = 16; const CTR_PAC = 75;
   function counterChance(world, o) {
     const side = sideOf(o); const dir = dirOf(side);
     const bx = world.ball.x;
@@ -273,7 +274,7 @@
     const gain = hypot(gx - bx, GOAL_Y - by) - hypot(gx - x, GOAL_Y - y);
     const room = clamp(nearestOpp(x, y) / 8, 0, 1);
     const len = hypot(x - bx, y - by);
-    const ctr = world.brain && counterOn(world, side) ? CTR_FWD : 1; // (on the counter: forward, fast)
+    const ctr = kind !== 1 && world.brain && counterOn(world, side) ? CTR_FWD : 1; // (on the counter: forward, fast, to feet or on the run)
     let v = 1 + 0.03 * adv * (1 + (ment.forward - 1) * MENT_K) * gsOf(world, side).forward * sty.through * ctr + 0.03 * gain + 0.4 * room;
     if (adv > 3) v *= DIRECTNESS; else v /= DIRECTNESS; // square or back
     // style: possession keeps it short, direct goes long, through balls by the style's taste
@@ -423,7 +424,7 @@
       const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3)) / shootK;
       if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) return shoot(world, out, bx, by, gx, sho);
       // (in front of goal: no more than 45 degrees off the line through the middle of it)
-      if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= MID_BLOCK && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= Math.abs(gx - bx)) {
+      if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= (gdist < BOX_X ? MID_BLOCK + 1 : MID_BLOCK) && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= Math.abs(gx - bx)) {
         const pk = STRIKE_K * (xg / MID_XG) * clamp((sho - MID_SHO0) / MID_SHO_W, 0, 1.5) * shootK * (STRIKE_ROLE[e.slot.role] || 1);
         if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho);
       }
@@ -710,8 +711,8 @@
       }
       // nobody but a runner goes beyond the line
       if ((tx - (line - dir)) * dir > 0) tx = line - dir;
-      // on the counter the forwards and the midfielders not holding break past the ball
-      if (role !== 'DEF' && mateOwns && counterOn(world, side) && p !== holder(world, side)) {
+      // on the counter the quick forwards and midfielders (not the holder) break past the ball
+      if (role !== 'DEF' && mateOwns && counterOn(world, side) && p !== holder(world, side) && eff(world.entry[p], 'pac') >= CTR_PAC) {
         const bx = b.x + dir * CTR_RUN;
         if ((bx - tx) * dir > 0) tx = (bx - (line - dir)) * dir > 0 ? line - dir : bx; // (onside: the run in behind is the forward's own)
         want = top * RUN_FAST; ease = 0;
@@ -746,7 +747,7 @@
   // Late runs: with the ball LATE_D m or more up, the two midfielders nearest goal (not the holding
   // one, nor the man on the ball) arrive: to LATE_CUT m out (cut-back zone) or to the edge, LATE_EDGE
   // m out and LATE_OFF m across. Returns his rank (0, 1) or -1.
-  const LATE_D = 62; const LATE_V = 0.85; const LATE_CUT = 11; const LATE_EDGE = 19; const LATE_OFF = 7; const LATE_FAR = 9;
+  const LATE_D = 62; const LATE_V = 0.75; const LATE_CUT = 11; const LATE_EDGE = 19; const LATE_OFF = 7; const LATE_FAR = 9;
   function lateMid(world, p, side) {
     const lo = firstOf(side);
     const gx = goalX(side);

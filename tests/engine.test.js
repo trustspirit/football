@@ -1141,7 +1141,8 @@ test('passing skill: better passers complete more passes, and pull off more of t
 });
 
 
-const DRIBBLING = lazy(() => goodPoor(40, 'dribbling', { over: { dri: 92 } }, { over: { dri: 55 } }));
+const DRIBBLING = lazy(() => goodPoor(80, 'dribbling', // (80: a poor dribbler tries only about twice a match)
+  { over: { dri: 92 } }, { over: { dri: 55 } }));
 test('dribbling skill: good dribblers win more of their take-ons, poor ones still try now and then', async () => {
   const { g, p } = await DRIBBLING();
   const name = 'dribbling_win_rate';
@@ -1150,7 +1151,7 @@ test('dribbling skill: good dribblers win more of their take-ons, poor ones stil
   assert.ok(rg / rp >= barOf(name), ratioMsg(name, rg, rp, rg / rp));
   assert.ok(rg > 0.45 && rg < 0.7 && rp > 0.2 && rp < 0.4, `take-ons won: good ${rg.toFixed(2)}, poor ${rp.toFixed(2)}`);
   // they choose to take men on less, not almost never
-  assert.ok(g[1] > p[1] && g[1] < p[1] * 4, `take-ons a match: good ${g[1] / 40}, poor ${p[1] / 40}`);
+  assert.ok(g[1] > p[1] && g[1] < p[1] * 4, `take-ons a match: good ${g[1] / 80}, poor ${p[1] / 80}`);
 });
 
 
