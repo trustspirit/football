@@ -42,6 +42,7 @@
   const LATE_MAX_T = 4 * PLAY_ON_T; // ticks past the added time: a guard, nothing more is waited for after it
   const PREP = { throwin: 15, goalkick: 20, corner: 25 }; // ticks of set-up before the restart is taken
   const WASTE_T = 60; // ticks more a side sitting on a late lead may take (gameState)
+  const SETUP_MAX = 300; // ticks: a restart taker still not at the ball is put there (setupTick)
   const CELEB_T = 30; // ticks of celebration after a goal
   const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
   const MIN_PER_TICK = 45 / HALF_T; // game minutes a tick (stamina)
@@ -514,7 +515,10 @@
     const ready = M.n - R.n0 >= (sp ? M.fk.prep : PREP[R.type]) + waste && hypot(b.x - R.x, b.y - R.y) < 0.05
       && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) < 0.8
       && !Squad.pending(M) && (!sp || Setpiece.ready(M));
-    if (ready) { M.halfWaste += waste; takeRestart(M); }
+    if (ready) { M.halfWaste += waste; takeRestart(M); return; }
+    // guard: a taker who cannot get to the ball (hemmed in on the line) is put there after SETUP_MAX
+    // ticks (in practice he is there in a few seconds)
+    if (M.n - R.n0 > SETUP_MAX && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) >= 0.8) World.place(w, R.taker, R.sx, R.sy);
   }
 
   function takeRestart(M) {

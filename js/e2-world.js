@@ -55,7 +55,7 @@
       fx: new Float64Array(22), fy: new Float64Array(22), // facing (unit vector)
       on: new Uint8Array(22),
       group: new Uint8Array(22), // players of one group (> 0, e.g. a free-kick wall) do not push each other
-      lead: -1, // the man going to take a restart: team-mates make way for him, he does not for them
+      lead: -1, // the man going to take a restart: everyone makes way for him, he does not for them
       entry: new Array(22),
       tactic: { home: opts.home.tactic || Sim.TACTIC_DEFAULT, away: opts.away.tactic || Sim.TACTIC_DEFAULT },
       bench: { home: opts.home.bench || [], away: opts.away.bench || [] },
@@ -151,12 +151,12 @@
         if (d2 >= ra * ra && d2 >= rb * rb) continue;
         let d = Math.sqrt(d2);
         if (d < 1e-6) { dx = 1; dy = 0; d = 0; } else { dx /= d; dy /= d; } // stacked: lower pid goes -x
-        if (d < ra && !(mate && a === lead)) {
+        if (d < ra && a !== lead) {
           const inward = sx[a] * dx + sy[a] * dy; // (towards b)
           if (inward > 0) { sx[a] -= inward * dx; sy[a] -= inward * dy; }
           ax[a] -= dx * AVOID * (ra - d); ay[a] -= dy * AVOID * (ra - d);
         }
-        if (d < rb && !(mate && b === lead)) {
+        if (d < rb && b !== lead) {
           const inward = sx[b] * dx + sy[b] * dy; // (away from a is +)
           if (inward < 0) { sx[b] -= inward * dx; sy[b] -= inward * dy; }
           ax[b] += dx * AVOID * (rb - d); ay[b] += dy * AVOID * (rb - d);

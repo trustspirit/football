@@ -1615,3 +1615,32 @@ test('one man on each opponent: no two defenders mark the same man, nobody marks
   }
   assert.ok(marks / ticks > 0.2, `${(marks / ticks).toFixed(2)} men marked a tick`);
 });
+
+test('a man substituted at a corner does not walk to the corner flag, and the change is made', () => {
+  // regression: the man coming off went to the nearest touchline straight out from him, so by the
+  // goal line he walked to the corner flag, into the taker, and the corner waited for him for ever
+  const Squad = require('../js/e2-squad.js');
+  const w = World.create({ home: { lineup: strong, tactic: undefined, bench: [] }, away: { lineup: weaker, tactic: undefined, bench: [] }, seed: 1 });
+  w.brain = { run: new Uint8Array(22), nextOff: new Float64Array(22) };
+  for (let p = 0; p < 22; p++) { World.place(w, p, 30 + (p % 11) * 3, 20 + (p % 7) * 4); w.tx[p] = w.px[p]; w.ty[p] = w.py[p]; w.want[p] = 0; }
+  // an away corner on the home goal line: the taker at the flag, men around him
+  World.place(w, 21, 0.6, 0.6); World.place(w, 20, 2.5, 1.2); World.place(w, 3, 1.5, 2.2);
+  w.lead = 21;
+  const out = 2; World.place(w, out, 1.0, 3.5); // the home man coming off, by the flag
+  const M = {
+    world: w, n: 0, subP: new Int8Array([out, -1]), subIn: [weaker[1].player, null], subN: new Int32Array(2),
+    subs: { home: 0, away: 0 }, booked: new Uint8Array(22), OV: new Uint8Array(22), emit: () => {},
+  };
+  let minX = Infinity;
+  for (; M.n < 400 && M.subP[0] >= 0; M.n++) {
+    M.OV.fill(0);
+    Squad.walkOff(M, out);
+    for (const p of [21, 20, 3]) { w.tx[p] = w.px[p]; w.ty[p] = w.py[p]; w.want[p] = 0; }
+    if (M.subP[0] >= 0) minX = Math.min(minX, w.tx[out]);
+    World.stepPlayers(w, 0.1);
+    w.t += 0.1;
+  }
+  assert.equal(M.subP[0], -1, 'the change is made');
+  assert.ok(M.n < 300, `made after ${M.n} ticks`);
+  assert.ok(minX >= 10, `he heads for the touchline ${minX.toFixed(1)} m from the goal line, not the flag`);
+});
