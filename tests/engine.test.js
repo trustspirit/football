@@ -1743,3 +1743,23 @@ test('the last quarter of an hour brings its share of goals', async () => {
   const [all, late] = sumUp(await LATE_GOALS());
   assert.ok(late / all >= 0.13, `${late} of ${all} goals from 76'`);
 });
+
+// (class tells: in a tackle, a loose ball, the keeper's and the finisher's edge)
+const CLASS = lazy(() => pool(1, 61, (c, s) => {
+  // the same side against itself, every rating 6 lower
+  const down = (e) => {
+    const p = { ...e.player };
+    for (const k of ['pac', 'sho', 'pas', 'dri', 'def', 'phy', 'fk', 'att']) if (typeof p[k] === 'number') p[k] -= 6;
+    return { ...e, player: p };
+  };
+  const weak = c.strong.map(down);
+  const home = s % 2 === 1;
+  const r = home ? c.Engine.simulate(c.strong, weak, s) : c.Engine.simulate(weak, c.strong, s);
+  const gd = home ? r.score.home - r.score.away : r.score.away - r.score.home;
+  return [gd > 0 ? 1 : 0, gd];
+}));
+test('the better side wins most of the time', async () => {
+  const [wins, gd] = sumUp(await CLASS());
+  assert.ok(wins / 60 >= 0.5, `strong side won ${wins} of 60`);
+  assert.ok(gd / 60 >= 0.6, `goal difference ${(gd / 60).toFixed(2)} a match`);
+});

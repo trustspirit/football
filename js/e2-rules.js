@@ -39,18 +39,20 @@
   // xG is the chance a shot (any shot, before it is blocked or goes wide) ends up in the net. On target
   // the chance it goes in is therefore xG over the chance it is on target at all (for a reference
   // finisher, SHO_REF, PLACE_REF), times GOAL_K, plus shooter against keeper...
-  const GOAL_K = 1.0;
+  const GOAL_K = 0.96;
   const SHO_REF = 82; const PLACE_REF = 0.67; const SPEED_REF = 26.4; // (a reference finisher's placement and pace: Brain.shoot)
   const ON0 = 0.54; const ON_D = 0.012; const ON_Q = 0; // on target: ON0 + ON_Q x xG - ON_D a m past 11 m, + finishing
   const PEN_GOAL = 0.85; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
-  const GK_W = 80; const GK_REF = 87; // ...(GK_REF - keeper) / GK_W + (sho - SHO_REF) / SHO_W, plus placement and pace
+  const GK_W = 50; const GK_REF = 87; // ...(GK_REF - keeper) / GK_W + (sho - SHO_REF) / SHO_W, plus placement and pace
   // (an elite finisher beats xG by a little, a poor one falls well short of it)
-  const SHO_W = 250; const SHO_W_LO = 125;
+  const SHO_W = 200; const SHO_W_LO = 125;
   const shoEdge = (sho) => (sho - SHO_REF) / (sho < SHO_REF ? SHO_W_LO : SHO_W);
   // from distance the shooter's edge over the keeper counts for less: in full up to LONG_D0 m, down
   // to LONG_MIN of it at LONG_D1 m (not for free kicks: a specialist's dead ball is his own art)
   const LONG_D0 = 16.5; const LONG_D1 = 30; const LONG_MIN = 0.25;
   const FOUL_K = 0.15; // base chance a tackle is a foul
+  // (how much the better man's class tells: a tackle, a loose ball on the ground)
+  const TACKLE_K = 60; const GROUND_K = 0.2;
   const TACKLE = { won: false, foul: false }; // reused by tackle(): read it immediately
 
   // null while the ball is in play. side = team that restarts (for a goal: the scorer).
@@ -127,7 +129,7 @@
         }
       } else {
         const t = Math.sqrt(dx * dx + dy * dy) / Math.max(1, World.topSpeed(world, p));
-        s = (eff(e, 'dri') + eff(e, 'def')) * 0.125 - t * 8 + (world.rng() - 0.5) * 6;
+        s = (eff(e, 'dri') + eff(e, 'def')) * GROUND_K - t * 8 + (world.rng() - 0.5) * 6;
       }
       if (s > bestS) { bestS = s; best = p; }
     }
@@ -137,14 +139,14 @@
   // The defender goes for the ball at the attacker's feet. Returns a shared object: read it immediately.
   function tackle(world, defPid, attPid) {
     const d = world.entry[defPid]; const a = world.entry[attPid];
-    const pWin = clamp(0.48 + (eff(d, 'def') - eff(a, 'dri')) / 90 + (eff(d, 'pac') - eff(a, 'pac')) / 250, 0.15, 0.85);
+    const pWin = clamp(0.48 + (eff(d, 'def') - eff(a, 'dri')) / TACKLE_K + (eff(d, 'pac') - eff(a, 'pac')) / 250, 0.15, 0.85);
     return resolve(world, defPid, attPid, pWin);
   }
 
   // A take-on: the chance the man on the ball gets past the defender he runs at (dribbling against
   // defending, and a little pace). One duel decides it, so it is softer than a run of tackles: a poor
   // dribbler still beats one man in four, a fine one more than half.
-  const BEAT0 = 0.45; const BEAT_K = 110;
+  const BEAT0 = 0.45; const BEAT_K = 90;
   function beatP(world, attPid, defPid) {
     const a = world.entry[attPid]; const d = world.entry[defPid];
     return clamp(BEAT0 + (eff(a, 'dri') - eff(d, 'def')) / BEAT_K + (eff(a, 'pac') - eff(d, 'pac')) / 250, 0.15, 0.75);
