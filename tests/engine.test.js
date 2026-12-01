@@ -1586,6 +1586,26 @@ test('goals are spread: the forwards do not score them all, midfielders and defe
   assert.ok(h / n >= 0.1 && h / n <= 0.25, `headers ${h} of ${n}`);
 });
 
+// Set pieces bring shots: within 15 s of a corner, a free kick (not struck at goal) or a throw-in,
+// before the other side has won it (an interception or a tackle), as tests of drama count them
+const SET_SHOTS = lazy(() => pool(1, 81, (c, s) => {
+  const forms = Object.keys(c.FORMATIONS);
+  const r = c.Engine.simulate(c.lineup(forms[s % 4], c.strong.map((e) => e.player.id)), c.lineup(forms[(s >> 2) % 4], c.weaker.map((e) => e.player.id)), 41000 + s);
+  let shots = 0; let set = 0; let from = null; let t0 = -99;
+  for (const e of r.events) {
+    if (['corner', 'throwin'].includes(e.type) || (e.type === 'freekick' && !e.direct)) { from = e.side; t0 = e.t; continue; }
+    if ((e.type === 'intercept' && e.side !== from) || (e.type === 'dribble' && !e.ok && e.side !== from)) from = null;
+    if (!['goal', 'save', 'miss'].includes(e.type) || e.kind === 'penalty') continue;
+    shots++;
+    if (e.kind !== 'freekick' && e.side === from && e.t - t0 <= 15) set++;
+  }
+  return [set, shots];
+}));
+test('set pieces bring shots: about a fifth come from a corner, a worked or crossed free kick or a throw', async () => {
+  const [set, shots] = sumUp(await SET_SHOTS());
+  assert.ok(set / shots >= 0.13 && set / shots <= 0.32, `${set} of ${shots} shots from set pieces`);
+});
+
 test('a side that wins it back in its own half breaks fast: some shots come on the counter', () => {
   // a counter shot (as tests/drama.js): the ball won in open play in the shooting side's own 60 m,
   // the shot within 15 s of it and more than 25 m further up

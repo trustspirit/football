@@ -34,6 +34,7 @@
   const PEN_CLEAR = WALL_D + 0.5; // m from the spot the others stand at least
   const RANGE_M = 33; // m from the middle of the goal: no further out for a shot at goal
   const FK_SPEED = 21; // m/s a free kick is struck at (up and over the wall)
+  const FK_SHOT = 0.3; // the weight of a shot at goal among a free kick in range's plans (against 0.8 worked, 0.6 crossed)
   const MARK_D = 2; // m a marker stands goal side of his man's box spot (no shoving when both are set)
   const ROLE_WALL = 1; const ROLE_MATE = 2;
   // box spots of the five best in the air, each with a marker: corner, crossed free kick (m from the
@@ -75,7 +76,7 @@
     R.taker = set ? Play.bestFk(w, side) : Play.nearestOf(w, side, x, y, false);
     if (F.range) {
       const fk = eff(w.entry[R.taker], 'fk');
-      const wShot = clamp(1 + (fk - 72) / 12, 0.25, 3) * (F.d >= 72 ? 1.3 : 1);
+      const wShot = clamp(1 + (fk - 72) / 12, 0.25, 3) * (F.d >= 72 ? 1.3 : 1) * FK_SHOT; // (FK_SHOT: most are worked or crossed, not struck)
       const r = rng() * (wShot + 0.8 + 0.6);
       F.plan = r < wShot ? 'direct' : r < wShot + 0.8 ? 'routine' : 'cross';
     } else if (set) F.plan = rng() < 0.78 ? 'cross' : 'short';

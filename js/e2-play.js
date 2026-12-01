@@ -66,9 +66,9 @@
   const BLOCK_K = 0.35; // ...his share of the usual cut-out chance then
   const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
   const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
-  const PARRY_OUT = 0.6; // a parry wide of the middle: this often round the post
+  const PARRY_OUT = 0.7; // a parry wide of the middle: this often round the post
   const CROSS_BLK_R = 2.5; const CROSS_BLK = 0.4; // a cross blocked by a man this close in front: up to CROSS_BLK
-  const HEAD_OUT = 0.25;
+  const HEAD_OUT = 0.4;
   const HEAD_MIN = 0.08; // ground xG from where he meets it: a header at goal from here (0.04 gave a third of all shots in headers)
   const BLK_BODY = 1.8; const BLK_K = 0.75; // shot blocks (doShot)
   const MISS_MIN = 0.25; const MISS_POW = 1.3; const MISS_SPAN = 3.9; // m wide of the post a miss goes // a ball headed clear within 12 m of his own line: this often behind

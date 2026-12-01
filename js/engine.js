@@ -108,6 +108,7 @@
       KX: new Float64Array(22), KY: new Float64Array(22), // kick-off spots
       BOX: new Int8Array(22), MARK: new Int8Array(22), // corner: box spot of an attacker / man marked
       BX: new Float64Array(5), BY: new Float64Array(5),
+      UP: new Int8Array(22), // a long throw: the men in the box it is thrown to (Brain.setPieceUp)
       nextTk: new Int32Array(22), diveN: new Uint8Array(22), diveL: new Uint8Array(22),
       jumpN: new Uint8Array(22), throwN: new Uint8Array(22),
       refX: W / 2, refY: H / 2 + 10,
@@ -523,6 +524,33 @@
     if (M.n - R.n0 > SETUP_MAX && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) >= 0.8) World.place(w, R.taker, R.sx, R.sy);
   }
 
+  // A long throw near the corner flag (within LT_D m of the goal line), LT_P of the time by a thrower
+  // with the arms for it (phy LT_PHY and over): to one of his side in the box, the best in the air
+  // most often, no more than LT_MAX m off. Returns him, or -1 for an ordinary throw.
+  const LT_D = 25; const LT_P = 0.6; const LT_PHY = 68; const LT_MAX = 30; const LT_SPEED = 17;
+  function longThrowTo(M, t) {
+    const w = M.world; const side = sideOf(t); const lo = side === 'home' ? 0 : 11;
+    if (eff(w.entry[t], 'phy') < LT_PHY || w.rng() >= LT_P) return -1;
+    let sum = 0;
+    for (let q = lo; q < lo + 11; q++) {
+      M.UP[q] = -1;
+      if (!w.on[q] || q === t || w.entry[q].slot.role === 'GK') continue;
+      const d = side === 'home' ? W - w.px[q] : w.px[q];
+      if (d > 16.5 || Math.abs(w.py[q] - GOAL_Y) > 20.16 || hypot(w.px[q] - w.ball.x, w.py[q] - w.ball.y) > LT_MAX) continue;
+      M.UP[q] = 0; sum += Math.pow(eff(w.entry[q], 'phy') / 70, 3);
+    }
+    for (let q = 11 - lo; q < 11 - lo + 11; q++) M.UP[q] = -1;
+    if (sum <= 0) return -1;
+    let r = w.rng() * sum;
+    for (let q = lo; q < lo + 11; q++) {
+      if (M.UP[q] < 0) continue;
+      r -= Math.pow(eff(w.entry[q], 'phy') / 70, 3);
+      if (r <= 0) return q;
+    }
+    for (let q = lo + 10; q >= lo; q--) if (M.UP[q] >= 0) return q;
+    return -1;
+  }
+
   function takeRestart(M) {
     const w = M.world; const R = M.rs; const b = w.ball; const t = R.taker;
     M.phase = PLAY;
@@ -545,9 +573,16 @@
       }
       case 'throwin': {
         emit(M, { type: 'throwin', side: R.side, holder: idxOf(t), x: Math.round(World.frameD(R.side, R.x)), y: Math.round(World.frameW(R.side, R.y)) });
+        M.throwN[t] = 5;
+        // near the corner flag a long throw goes into the box, to the best in the air there
+        const lt = R.x * dirOf(R.side) + (R.side === 'home' ? 0 : W) > W - LT_D ? longThrowTo(M, t) : -1;
+        if (lt >= 0) {
+          Brain.setPieceUp(w, M.UP);
+          Play.doPass(M, t, lt, w.px[lt], w.py[lt], LT_SPEED, 1, 'throw');
+          break;
+        }
         const q = Play.pickMate(M, t, 4, 25);
         const len = hypot(w.px[q] - b.x, w.py[q] - b.y);
-        M.throwN[t] = 5;
         Play.doPass(M, t, q, w.px[q], w.py[q], clamp(Math.sqrt(2 * World.ROLL_DEC * len + 49), 8, 16), 0.3, 'throw');
         break;
       }

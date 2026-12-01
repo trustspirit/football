@@ -803,7 +803,7 @@
   // m out and LATE_OFF m across. Returns his rank (0, 1) or -1.
   const LATE_D = 62; const LATE_V = 0.9; const LATE_CUT = 11; const LATE_EDGE = 19; const LATE_OFF = 7; const LATE_FAR = 9;
   const W_IN_D = 72; const W_IN = 9; // the ball this far up: a wide forward off the ball comes in to W_IN m off centre
-  const UP_T = 8; const UP_D = 70; const UP_X = 13; const UP_Y = 12; // (setPieceUp: s, ball m up, box m out and across)
+  const UP_T = 12; const UP_D = 70; const UP_X = 13; const UP_Y = 12; // (setPieceUp: s, ball m up, box m out and across)
   const LATE_IN_D = 80; const LATE_IN = 13; // the ball central and this far up: the first of them goes into the box, LATE_IN m out
   const FB_FAR = 8; const FB_FAR_OFF = 8; // a cross from the other wing: the far full-back arrives here (m out, m across)
   function lateMid(world, p, side) {
