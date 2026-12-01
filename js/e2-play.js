@@ -442,15 +442,15 @@
     const v0 = dk > 1e-6 ? (w.vx[k] * dx + w.vy[k] * dy) / dk : 0; // his speed towards it (negative: going the wrong way)
     const run = Math.max(0, tb - DIVE_T);
     const dive = Math.min(DIVE_RANGE, (DIVE_STEP / 0.1) * Math.min(tb, DIVE_T));
-    const r = HANDS + dive + runDist(World.topSpeed(w, k), v0, run);
+    const r = HANDS + dive + runDist(World.topSpeed(w, k), v0, run, World.ACC * w.accK[k]); // (accK: set by topSpeed)
     // (for re-aiming a save: along his line, as far as he reaches)
     RCH.kx = kx; RCH.yk = w.py[k]; RCH.yc = ycross; RCH.sgn = ycross >= w.py[k] ? 1 : -1; RCH.r = r;
     return dk <= r;
   }
 
   // m covered in t s starting at v0 (towards the point; negative = away): v0 through the reaction,
-  // then accelerating at ACC up to top
-  function runDist(top, v0, t) {
+  // then accelerating at his own ACC (World.ACC x accK) up to top
+  function runDist(top, v0, t, ACC) {
     const tr = Math.min(t, REACT);
     let d = v0 * tr;
     let rest = t - tr;
