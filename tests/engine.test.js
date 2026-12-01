@@ -1574,3 +1574,21 @@ test('a side that wins it back in its own half breaks fast: some shots come on t
   }
   assert.ok(counters / seeds.length >= 0.5, `counter shots ${(counters / seeds.length).toFixed(2)} a match`);
 });
+
+test('late on, a side behind pushes up and a side ahead sits deeper and takes its time', () => {
+  let seen = 0;
+  for (const s of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const m = Engine.create(strong, weaker, s);
+    while (!m.done && m.minuteAt(m.t).minute < 85) m.advance(m.t + 1);
+    if (m.done) continue;
+    const h = m.events.filter((e) => e.type === 'goal' && e.side === 'home').length;
+    const a = m.events.filter((e) => e.type === 'goal' && e.side === 'away').length;
+    if (h === a) continue;
+    const lead = h > a ? 'home' : 'away'; const behind = h > a ? 'away' : 'home';
+    const gs = m.world.gs;
+    assert.ok(gs[behind].shift > 3 && gs[behind].forward > 1.2 && gs[behind].shoot > 1.2, `behind ${JSON.stringify(gs[behind])}`);
+    assert.ok(gs[lead].shift < -2 && gs[lead].waste > 0.5 && gs[lead].forward < 1, `ahead ${JSON.stringify(gs[lead])}`);
+    seen++;
+  }
+  assert.ok(seen >= 3, `${seen} matches with a lead at 85'`);
+});

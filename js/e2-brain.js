@@ -130,7 +130,7 @@
     return t;
   }
   // game state (set by the engine): late on, a side behind pushes on and shoots sooner
-  const GS_NONE = { shoot: 1, forward: 1 };
+  const GS_NONE = { shoot: 1, forward: 1, shift: 0, waste: 0 };
   function gsOf(world, side) {
     return (world.gs && world.gs[side]) || GS_NONE;
   }
@@ -232,7 +232,7 @@
     // (out of possession, Shape moves the block by the press: here the presser and the stand-off do
     // much of that, so the block moves only part of the way)
     if (!ip && world.entry[p].slot.role !== 'GK') SPOT.d -= (PRESS_SHIFT[tac.press] || 0) * (1 - SHIFT_K);
-    if (world.entry[p].slot.role !== 'GK') SPOT.d -= (MENT_SHIFT[tac.mentality] || 0) * (1 - MSHIFT_K);
+    if (world.entry[p].slot.role !== 'GK') SPOT.d -= (MENT_SHIFT[tac.mentality] || 0) * (1 - MSHIFT_K) - gsOf(world, side).shift; // (late on: game state)
     out.x = clamp(World.pitchX(side, SPOT.d), 1, W - 1);
     out.y = clamp(World.pitchY(side, SPOT.w), 1, H - 1);
     return out;

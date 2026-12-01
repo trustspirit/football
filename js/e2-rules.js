@@ -20,6 +20,13 @@
   const BOX_Y1 = 54.16;
   const clamp = Sim.clamp;
   const eff = Sim.eff;
+  // finishing and keeping, tired: only TIRED_SHO of the tiredness Sim.eff takes off shows in a strike
+  // or a save (a tired man loses a yard of pace well before his touch in front of goal)
+  const TIRED_SHO = 0.35;
+  const effShot = (e, stat) => {
+    const f = Sim.fatigueOf(e);
+    return f >= 1 ? eff(e, stat) : (eff(e, stat) / f) * (1 - TIRED_SHO * (1 - f));
+  };
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const other = (s) => (s === 'home' ? 'away' : 'home');
   const strictOf = (w) => (w.referee && w.referee.strict != null ? w.referee.strict : 1);
@@ -202,9 +209,9 @@
     const rng = world.rng;
     const placement = shot.placement == null ? 0.5 : shot.placement;
     const speed = shot.speed == null ? 25 : shot.speed;
-    const sho = shot.skill != null ? shot.skill : eff(world.entry[shooterPid], 'sho');
+    const sho = shot.skill != null ? shot.skill : effShot(world.entry[shooterPid], 'sho');
     const ge = gkPid >= 0 ? world.entry[gkPid] : null;
-    const gk = ge ? eff(ge, 'def') * (ge.roleOverride === 'GK' ? STAND_IN : 1) : 20;
+    const gk = ge ? effShot(ge, 'def') * (ge.roleOverride === 'GK' ? STAND_IN : 1) : 20;
     const out = { onTarget: false, goal: false, save: false, caught: false, woodwork: false, deflected: false };
     if (shot.kind === 'penalty') {
       if (rng() >= clamp(0.93 + (sho - 80) / 250, 0.85, 0.97)) { out.woodwork = rng() < 0.25; return out; }

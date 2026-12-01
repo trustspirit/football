@@ -41,6 +41,7 @@
   // (or past a corner / attacking free kick taken after it)
   const LATE_MAX_T = 4 * PLAY_ON_T; // ticks past the added time: a guard, nothing more is waited for after it
   const PREP = { throwin: 15, goalkick: 20, corner: 25 }; // ticks of set-up before the restart is taken
+  const WASTE_T = 60; // ticks more a side sitting on a late lead may take (gameState)
   const CELEB_T = 30; // ticks of celebration after a goal
   const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
   const MIN_PER_TICK = 45 / HALF_T; // game minutes a tick (stamina)
@@ -75,7 +76,7 @@
       away: { lineup: away, tactic: tac.away, bench: benchOf('away') },
     });
     world.tac = tac;
-    world.gs = { home: { shoot: 1, forward: 1 }, away: { shoot: 1, forward: 1 } };
+    world.gs = { home: { shoot: 1, forward: 1, shift: 0, waste: 0 }, away: { shoot: 1, forward: 1, shift: 0, waste: 0 } };
     world.referee = Sim.pickReferee(s);
     world.poss = 'home';
     Brain.init(world);
@@ -84,7 +85,7 @@
       stats: { home: Sim.newStats(), away: Sim.newStats() }, score: { home: 0, away: 0 },
       n: 0, phase: SETUP, half: 1, done: false,
       k1N: -1, h1N: -1, k2N: -1, kN: -1, // kick-off / half-time ticks; kN = this half's kick-off
-      added: false, limitN: -1, lateN: -1, lastAttack: null, blowPending: false, halfSet: 0, halfGoals: 0,
+      added: false, limitN: -1, lateN: -1, lastAttack: null, blowPending: false, halfSet: 0, halfGoals: 0, halfWaste: 0,
       rs: { type: '', side: 'home', taker: -1, partner: -1, x: 0, y: 0, sx: 0, sy: 0, top: false, n0: 0, setN: -1, target: -1, forced: false },
       fl: { type: Play.NONE, from: -1, to: -1, side: 'home', kind: 'short', fk: false },
       sh: { on: false, shooter: -1, side: 'home', kind: 'shot', x: 0, aimY: 50, xg: 0, assist: null, gk: -1, n0: 0,
@@ -205,17 +206,30 @@
 
   // Game state, as the old engine: from the 55th minute a side behind pushes on (passes forward
   // and shoots sooner), a side ahead sits on its lead; full effect at 90' and two goals.
+  // From the 70th (full effect at 88') it shows in the shape too: the side behind pushes up GS_PUSH m
+  // and goes for it harder, the side ahead drops GS_DROP m deeper and takes its time over restarts
+  // (waste, 0..1: Engine restarts, Brain on the ball).
+  const GS_PUSH = 10; const GS_DROP = 6; const GS_LEVEL = 4;
   function gameState(M) {
     const w = M.world;
     const min = 45 + ((M.n - M.kN) * 45) / HALF_T;
+    const end = clamp((min - 70) / 18, 0, 1);
     for (let k = 0; k < 2; k++) {
       const side = k ? 'away' : 'home';
       const diff = M.score[side] - M.score[k ? 'home' : 'away'];
-      const late = clamp((min - 55) / 35, 0, 1) * Math.min(2, Math.abs(diff));
+      const goals = Math.min(2, Math.abs(diff));
+      const late = clamp((min - 55) / 35, 0, 1) * goals;
       const g = w.gs[side];
-      if (diff < 0) { g.shoot = 1 + 0.3 * late; g.forward = 1 + 0.35 * late; }
-      else if (diff > 0) { g.shoot = 1 - 0.25 * late; g.forward = 1 - 0.3 * late; }
-      else { g.shoot = 1; g.forward = 1; }
+      if (diff < 0) {
+        g.shoot = 1 + 0.3 * late + 0.35 * end; g.forward = 1 + 0.35 * late + 0.4 * end;
+        g.shift = GS_PUSH * end; g.waste = 0;
+      } else if (diff > 0) {
+        g.shoot = 1 - 0.25 * late; g.forward = 1 - 0.3 * late;
+        g.shift = -GS_DROP * end * (goals > 1 ? 0.6 : 1); g.waste = end; // (two up, less need to sit deep)
+      } else { // (level: both go for the winner in the last minutes)
+        const win = clamp((min - 80) / 8, 0, 1);
+        g.shoot = 1 + 0.15 * win; g.forward = 1 + 0.2 * win; g.shift = GS_LEVEL * win; g.waste = 0;
+      }
     }
   }
 
@@ -224,7 +238,8 @@
     if (M.half === 2 && M.n % 10 === 0) gameState(M);
     if (!M.added && M.n - M.kN >= HALF_T) {
       // stoppage: a minute, plus more for a stop-start half (restarts and goals)
-      const extra = clamp(1 + Math.floor(M.halfSet / 12 + M.halfGoals * 0.5), 1, 4);
+      // (and time wasted at restarts, WASTE_T: the referee adds it on, up to a fifth minute)
+      const extra = clamp(1 + Math.floor(M.halfSet / 12 + M.halfGoals * 0.5 + M.halfWaste / 300), 1, M.halfWaste > 0 ? 5 : 4);
       M.added = true;
       M.limitN = M.kN + HALF_T + Math.ceil((extra * HALF_T) / 45); // the board's minutes in full
       emit(M, { type: 'added', minute: M.half === 1 ? 45 : 90, extra });
@@ -265,7 +280,7 @@
     if (M.half === 1) {
       emit(M, { type: 'half', minute: 45 });
       M.half = 2; M.h1N = M.n; M.kN = -1;
-      M.added = false; M.limitN = -1; M.lateN = -1; M.lastAttack = null; M.blowPending = false; M.halfSet = 0; M.halfGoals = 0;
+      M.added = false; M.limitN = -1; M.lateN = -1; M.lastAttack = null; M.blowPending = false; M.halfSet = 0; M.halfGoals = 0; M.halfWaste = 0;
       M.penLate = false;
       Squad.halfTime(M);
       startRestart(M, 'kickoff', 'away', W / 2, GOAL_Y, false);
@@ -494,10 +509,12 @@
       Brain.offBall(w, p);
       if (R.type === 'freekick') Setpiece.keepAway(M, p);
     }
-    const ready = M.n - R.n0 >= (sp ? M.fk.prep : PREP[R.type]) && hypot(b.x - R.x, b.y - R.y) < 0.05
+    // (a side sitting on a lead late on takes its time: up to WASTE_T ticks more)
+    const waste = R.type !== 'penalty' && w.gs ? Math.round(w.gs[R.side].waste * WASTE_T) : 0;
+    const ready = M.n - R.n0 >= (sp ? M.fk.prep : PREP[R.type]) + waste && hypot(b.x - R.x, b.y - R.y) < 0.05
       && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) < 0.8
       && !Squad.pending(M) && (!sp || Setpiece.ready(M));
-    if (ready) takeRestart(M);
+    if (ready) { M.halfWaste += waste; takeRestart(M); }
   }
 
   function takeRestart(M) {
