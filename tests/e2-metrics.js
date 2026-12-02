@@ -213,6 +213,7 @@ if (!isMainThread) {
         const sl = (e.side === 'home' ? home : away)[e.from].slot;
         acc['g' + sl.role] = (acc['g' + sl.role] || 0) + 1; acc.gN = (acc.gN || 0) + 1;
         if (sl.role === 'FWD' && Math.abs(sl.y - 50) < 25) acc.gCF = (acc.gCF || 0) + 1;
+        else if (sl.role === 'FWD') acc.gWF = (acc.gWF || 0) + 1; // a wide forward (the 4-3-3 wingers)
       }
     }
     parentPort.postMessage(acc);
@@ -297,6 +298,8 @@ async function matches(N) {
     'one-twos': pm('oneTwos'), 'one-twos won %': (100 * a.oneTwosWon) / a.oneTwos, switches: pm('switches'),
     crosses: pm('crosses'), cutbacks: pm('cutbacks'), 'through balls': pm('throughs'), 'header goals': pm('headGoals'),
     'goals by FWD / MID / DEF %': ['FWD', 'MID', 'DEF'].map((k) => ((100 * (a['g' + k] || 0)) / a.gN).toFixed(1)).join(' / '), 'goals by a centre-forward %': (100 * (a.gCF || 0)) / a.gN,
+    'goals by CF / wide forward / MID / DEF %': [a.gCF, a.gWF, a.gMID, a.gDEF].map((v) => ((100 * (v || 0)) / a.gN).toFixed(1)).join(' / '),
+    'goals F/M/D %, wingers as MID (real 50-55/30-35/12-15)': [a.gCF, (a.gWF || 0) + (a.gMID || 0), a.gDEF].map((v) => ((100 * (v || 0)) / a.gN).toFixed(1)).join(' / '),
     'drifted-in goals': (a.drift || 0) / N, 'ball in play, sim min': a.live / 600 / N, 'dead ball %': (100 * (a.ticks - a.live)) / a.ticks,
     'ms per match (worker)': a.ms / N,
   };
