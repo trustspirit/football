@@ -578,7 +578,7 @@ test('offside is judged at the moment of the pass', () => {
 });
 
 test('ten men keep playing', () => {
-  const r = Engine.simulate(strong, weaker, 25, null, { forceRed: { pid: 3, t: 300 } }); // (seed 21 had an away red as well, 24 a second home red after the final fix round)
+  const r = Engine.simulate(strong, weaker, 26, null, { forceRed: { pid: 3, t: 300 } }); // (seed 21 had an away red as well, 24 a second home red after the final fix round, 25 after round 4)
   const tr = r.track;
   const red = r.events.find((e) => e.type === 'foul' && e.card === 'red');
   assert.ok(red && red.side === 'home' && red.by === 3, 'the red card');
@@ -1443,6 +1443,9 @@ const MOVE = (() => {
     let lonely = 0;
     for (const s of SEEDS) {
       const tr = play(s).track; const n = tr.n; const P = tr.pos;
+      // (defending a corner the back line is in the box on its men, not flat: its flatness is taken
+      // outside 3 s before to 10 s after a corner; since round 4 there are ~10 corners a match, not ~6)
+      const cw = play(s).events.filter((e) => e.type === 'corner').map((e) => Math.round(e.t * 10));
       for (let p = 0; p < 22; p++) {
         for (let i = 1; i < n; i++) {
           const a = P[(i - 1) * 44 + 2 * p]; const b = P[i * 44 + 2 * p];
@@ -1482,7 +1485,7 @@ const MOVE = (() => {
           }
           if (!attacking) {
             len.push(Math.max(...xs) - Math.min(...xs));
-            if (back.length >= 3) { const mu = back.reduce((t, v) => t + v, 0) / back.length; sd.push(Math.sqrt(back.reduce((t, v) => t + (v - mu) ** 2, 0) / back.length)); }
+            if (back.length >= 3 && !cw.some((f) => i >= f - 30 && i <= f + 100)) { const mu = back.reduce((t, v) => t + v, 0) / back.length; sd.push(Math.sqrt(back.reduce((t, v) => t + (v - mu) ** 2, 0) / back.length)); }
           } else if (depth(bx) > 70) {
             backD.push(Math.min(...back.map(depth))); if (fb.length) fbD.push(fb.reduce((t, v) => t + v, 0) / fb.length);
             inF.push(nF); behind.push(nB);

@@ -190,7 +190,7 @@
   }
   // (full-backs and wing-backs stand 36 off the middle of the slot grid; a back three's outer men 25)
   const centreBack = (e) => e.slot.role === 'DEF' && Math.abs(e.slot.y - 50) < 30;
-  const CB_AIM = 3; // a centre-back is the delivery's first target this many times as often as another as good in the air
+  const CB_AIM = 8; // a centre-back is the delivery's first target this many times as often as another as good in the air
   const boxWeight = (w, p) => Math.pow(eff(w.entry[p], 'phy') / 70, 3) * (centreBack(w.entry[p]) ? CB_AIM : 1);
 
   // During the set-up: true when the set piece places p (the engine handles the taker and the box

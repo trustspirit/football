@@ -66,8 +66,11 @@
   const BLOCK_K = 0.35; // ...his share of the usual cut-out chance then
   const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
   const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
+  const SLICE = 0.45; const SLICE_R = 1.5; const SLICE_D = 4; // clearances sliced behind (sliced)
   const PARRY_OUT = 0.7; // a parry wide of the middle: this often round the post
+  const PARRY_V0 = 4; const PARRY_V1 = 3; // m/s behind him, round the post (2-4 died on the line half the time)
   const CROSS_BLK_R = 2.5; const CROSS_BLK = 0.4; // a cross blocked by a man this close in front: up to CROSS_BLK
+  const BLK_V0 = 13; const BLK_V1 = 7; // m/s off the block: the cross's pace, much of it kept (it was 8-14: most died short of the line)
   const HEAD_OUT = 0.4;
   const HEAD_MIN = 0.08; // ground xG from where he meets it: a header at goal from here (0.04 gave a third of all shots in headers)
   const BLK_BODY = 1.8; const BLK_K = 0.75; // shot blocks (doShot)
@@ -201,7 +204,14 @@
     const w = M.world;
     switch (out.action) {
       case 'pass': doPass(M, o, out.to, out.tx, out.ty, out.speed, out.loft, null); break;
-      case 'clear': kickLoose(M, o, out.tx, out.ty, out.speed, out.loft); break;
+      case 'clear':
+        if (sliced(M, o)) {
+          // hurried, with a man on him: he slices it behind his own line, wide of the post
+          const b = w.ball; const gx = o < 11 ? 0 : W; const dir = dirOf(sideOf(o));
+          const ty = b.y < GOAL_Y ? clamp(b.y - 4 - w.rng() * 8, 0.5, POST_LO - 1) : clamp(b.y + 4 + w.rng() * 8, POST_HI + 1, H - 0.5);
+          kickLoose(M, o, gx - dir * 3, ty, 14 + w.rng() * 6, 0.5);
+        } else kickLoose(M, o, out.tx, out.ty, out.speed, out.loft);
+        break;
       case 'shoot': doShot(M, o, out.ty, out.speed, out.placement, null); break;
       case 'dribble':
         w.tx[o] = out.tx; w.ty[o] = out.ty; w.want[o] = out.speed; w.ease[o] = 0;
@@ -269,7 +279,7 @@
           M.emit({ type: 'intercept', kind, side, from: idxOf(p), to: idxOf(to), by: idxOf(q), blocked: true });
           const dir = dirOf(side); const gx = side === 'home' ? W : 0;
           b.owner = -1; b.last = q;
-          kickLoose(M, q, gx + dir * 3, clamp(b.y + (b.y < GOAL_Y ? -3 : 3) * w.rng(), 0.5, H - 0.5), 8 + w.rng() * 6, w.rng() < 0.5 ? 0.6 : 0);
+          kickLoose(M, q, gx + dir * 3, clamp(b.y + (b.y < GOAL_Y ? -3 : 3) * w.rng(), 0.5, H - 0.5), BLK_V0 + w.rng() * BLK_V1, w.rng() < 0.5 ? 0.6 : 0);
           return;
         }
       }
@@ -564,7 +574,7 @@
           const out = Math.abs(b.y - GOAL_Y) > 1.5 && rng() < PARRY_OUT;
           const sy = b.y < GOAL_Y ? -1 : 1;
           // (it drops off his hands: back into the six-yard area or the edge of the box, not far beyond)
-          if (out) { b.vx = dir * (2 + rng() * 2); b.vy = sy * (5 + rng() * 4); }
+          if (out) { b.vx = dir * (PARRY_V0 + rng() * PARRY_V1); b.vy = sy * (5 + rng() * 4); }
           else { b.vx = -dir * (3 + rng() * 3); b.vy = sy * (2 + rng() * 4); }
           b.h = Math.max(b.h, 0.3); b.vh = 2 + rng() * 2;
           b.last = k; b.owner = -1;
@@ -905,6 +915,17 @@
     w.ty[p] = clamp(y, 0.5, H - 0.5);
     w.want[p] = want; w.ease[p] = 0;
     M.OV[p] = 1;
+  }
+
+  // A clearance under pressure is sliced behind SLICE of the time with a man SLICE_R m or nearer on
+  // him (less further off), less often by a good defender.
+  function sliced(M, p) {
+    const w = M.world; const olo = firstOf(other(sideOf(p)));
+    let near = Infinity;
+    for (let q = olo; q < olo + 11; q++) if (w.on[q]) { const d = hypot(w.px[q] - w.px[p], w.py[q] - w.py[p]); if (d < near) near = d; }
+    if (near >= SLICE_D) return false;
+    const k = near <= SLICE_R ? 1 : (SLICE_D - near) / (SLICE_D - SLICE_R);
+    return w.rng() < SLICE * k * clamp(1.3 - eff(w.entry[p], 'def') / 100, 0.4, 1);
   }
 
   function inOwnBox(w, p) {
