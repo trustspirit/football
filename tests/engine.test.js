@@ -1654,6 +1654,40 @@ test('short of the final third the man on the ball has a team-mate to find', asy
   assert.ok(iso / n <= 0.09, `isolated ${iso} of ${n} samples`);
 });
 
+// The wide outlet: with a winger on the ball out wide in the other half, his full-back comes level
+// with him or past him (outside: an overlap; inside: an underlap); spells counted once each.
+const OVERLAPS = lazy(() => pool(1, 41, (c, s) => {
+  const tr = c.Engine.simulate(c.strong, c.weaker, 62000 + s).track; const S = c.Track.SCALE;
+  const X = (f, p) => tr.pos[f * 44 + 2 * p] / S; const Y = (f, p) => tr.pos[f * 44 + 2 * p + 1] / S;
+  const wide = (sl) => (sl.role === 'FWD' && Math.abs(sl.y - 50) >= 25) || (sl.role === 'MID' && Math.abs(sl.y - 50) >= 30);
+  let n = 0;
+  for (const [L, lo, dir] of [[c.strong, 0, 1], [c.weaker, 11, -1]]) {
+    let was = false;
+    for (let f = 0; f < tr.n; f += 5) {
+      let h = -1; for (let p = lo; p < lo + 11; p++) if (tr.flags[f * 22 + p] & c.Track.HAS_BALL) h = p;
+      let now = false;
+      if (h >= 0 && wide(L[h - lo].slot)) {
+        const hx = X(f, h); const hy = Y(f, h); const d = dir > 0 ? hx : c.W - hx;
+        if (d > 55 && Math.abs(hy - 34) > 14) {
+          for (let q = 0; q < 11; q++) {
+            const sl = L[q].slot;
+            if (sl.role !== 'DEF' || Math.abs(sl.y - 50) < 30) continue;
+            const qx = X(f, lo + q); const qy = Y(f, lo + q);
+            if ((qy - 34) * (hy - 34) > 0 && (qx - hx) * dir > 1 && Math.hypot(qx - hx, qy - hy) < 20) now = true;
+          }
+        }
+      }
+      if (now && !was) n++;
+      was = now;
+    }
+  }
+  return [n, 1];
+}));
+test('a full-back overlaps (or underlaps) his winger on the ball', async () => {
+  const [n, m] = sumUp(await OVERLAPS());
+  assert.ok(n / m >= 1.5, `${(n / m).toFixed(2)} overlaps a match`); // (3.0; 0.25 before the outlet)
+});
+
 // Shots from the side of the box: struck more than 9.16 m off the middle (outside the six-yard box's
 // width), where the shooter was when he struck it (as tests/e2-metrics.js finds it); and goals from
 // an angle go in at the far post at least as often as at the near one

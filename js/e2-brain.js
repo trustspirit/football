@@ -749,6 +749,24 @@
         else if (looks && go < br.nextOff[p]) br.nextOff[p] = go; // come back to it on time
       }
     }
+    // the wide outlet: a full-back goes past (overlap) or inside (underlap) his winger when the winger
+    // has it in the other half with a man on him: a 2v1 on the flank
+    const flank = (e.slot.y - 50) * (side === 'home' ? 1 : -1); // (> 0: his wing is at pitch y > 34)
+    if (!br.run[p] && role === 'DEF' && Math.abs(e.slot.y - 50) >= 30 && mateOwns && tacOf(world, side).mentality !== 'defensive') {
+      const oe = world.entry[owner].slot;
+      const ox = world.px[owner]; const oy = world.py[owner]; const od = side === 'home' ? ox : W - ox;
+      if (wideMan(oe) && (oe.y - 50) * (side === 'home' ? 1 : -1) * flank > 0 && od > OVL_D0 && od < OVL_D1 && (oy - GOAL_Y) * flank > 0) {
+        loadOpp(world, side);
+        if (nearestOpp(ox, oy) < OVL_ENGAGE) {
+          const s = oy > GOAL_Y ? 1 : -1;
+          tx = ox + dir * OVL_AHEAD;
+          ty = Math.abs(oy - GOAL_Y) < OVL_LINE ? GOAL_Y + s * (H / 2 - OVL_OUT) : GOAL_Y + s * OVL_IN; // (outside him, or inside when he hugs the line)
+          if ((tx - (line - dir)) * dir > 0) tx = line - dir;
+          world.tx[p] = clamp(tx, 1, W - 1); world.ty[p] = clamp(ty, 1, H - 1); world.want[p] = top * RUN_FAST; world.ease[p] = 0;
+          return;
+        }
+      }
+    }
     if (br.run[p]) {
       tx = clamp(line + dir * 12, 6, W - 6);
       ty = clamp(ty + (GOAL_Y - ty) * 0.3, 4, H - 4);
@@ -786,6 +804,9 @@
       } else if (Math.abs(e.slot.y - 50) >= 25 && (e.slot.y - 50) * (side === 'home' ? 1 : -1) * (b.y - GOAL_Y) < 0) {
         // far side: wide for the switch
         ty = ty < GOAL_Y ? 4 : H - 4;
+      } else if (mateOwns && wideMan(e.slot) && p !== owner && depth > W / 2 && depth <= W_IN_D) {
+        // the winger holds the width on his own flank in the other half: the outlet, out by the touchline
+        ty = flank > 0 ? GOAL_Y + (H / 2 - WIDE_HOLD) : GOAL_Y - (H / 2 - WIDE_HOLD);
       } else if (mateOwns && role !== 'FWD') {
         // support: if the lane to his spot is shut, slide to the nearby spot the ball can reach
         support(world, p, side, tx, ty);
@@ -896,6 +917,14 @@
       }
     }
   }
+
+  // A winger: a forward 25 or more off the middle of the formation, or a wide midfielder (30 or more).
+  const wideMan = (sl) => (sl.role === 'FWD' && Math.abs(sl.y - 50) >= 25) || (sl.role === 'MID' && Math.abs(sl.y - 50) >= 30);
+  const WIDE_HOLD = 5; // m in from the touchline: where a winger holds the width
+  // overlaps: the winger on the ball OVL_D0..OVL_D1 m up with a man within OVL_ENGAGE m: the full-back
+  // goes OVL_AHEAD m past him, OVL_OUT m in from the line, or OVL_IN m off the middle if the winger
+  // hugs the line (more than OVL_LINE m off the middle)
+  const OVL_D0 = 50; const OVL_D1 = 92; const OVL_ENGAGE = 5; const OVL_AHEAD = 9; const OVL_OUT = 4; const OVL_IN = 15; const OVL_LINE = 26;
 
   // The far-post man: of the forwards not on the ball, the one furthest across from it.
   const CROSS_D = 82; // m from his own goal line: the ball wide and this far up, crossing position
