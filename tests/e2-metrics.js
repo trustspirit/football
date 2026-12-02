@@ -235,7 +235,10 @@ if (!isMainThread) {
 
 // ---------- main ----------
 const K = Math.max(1, Math.min(8, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));
-function spread(N, data, skip = 0) { // matches skip + 1 .. skip + N
+// (E2_OFF=k in the environment: every set of matches starts k seeds on, a second sample)
+const OFF = +(process.env.E2_OFF || 0);
+function spread(N, data, skip = 0) { // matches OFF + skip + 1 .. OFF + skip + N
+  skip += OFF;
   return Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
     const from = 1 + skip + Math.floor((k * N) / K); const to = 1 + skip + Math.floor(((k + 1) * N) / K);
     const wk = new Worker(__filename, { workerData: { ...data, from, to } });
