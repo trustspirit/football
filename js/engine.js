@@ -44,6 +44,7 @@
   const WASTE_T = 60; // ticks more a side sitting on a late lead may take (gameState)
   const SETUP_MAX = 300; // ticks: a restart taker still not at the ball is put there (setupTick)
   const CELEB_T = 30; // ticks of celebration after a goal
+  const PLACE_R = 1; // m: the most a man is put on his kick-off spot by the set-up guard
   const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
   const MIN_PER_TICK = 45 / HALF_T; // game minutes a tick (stamina)
   const FETCH = 2.5; // m per tick the ball is brought back to a dead-ball spot
@@ -476,10 +477,16 @@
       const set = hypot(b.x - R.x, b.y - R.y) < 0.05 && linedUp(M);
       if (set) { if (R.setN < 0) R.setN = M.n; } else if (!R.forced) R.setN = -1;
       // guard: nobody can get stuck out of place for ever (in practice they are set in a few seconds):
-      // after 15 s everyone is put on his spot and the whistle follows
+      // after 15 s everyone is put on his spot and the whistle follows - once nobody is still more
+      // than a stride (PLACE_R m) from it: a centre-back who went up for the corner that was scored
+      // from is walking back from the far box, and is not jumped there
       if (R.setN < 0 && M.n - R.n0 > 150 && hypot(b.x - R.x, b.y - R.y) < 0.05) {
-        for (let p = 0; p < 22; p++) if (w.on[p]) World.place(w, p, M.KX[p], M.KY[p]);
-        R.setN = M.n; R.forced = true;
+        let ok = true;
+        for (let p = 0; p < 22 && ok; p++) if (w.on[p] && hypot(w.px[p] - M.KX[p], w.py[p] - M.KY[p]) > PLACE_R) ok = false;
+        if (ok || M.n - R.n0 > 300) {
+          for (let p = 0; p < 22; p++) if (w.on[p]) World.place(w, p, M.KX[p], M.KY[p]);
+          R.setN = M.n; R.forced = true;
+        }
       }
       if (R.setN >= 0 && M.n - R.setN >= SET_T) takeRestart(M);
       return;
