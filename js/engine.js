@@ -54,7 +54,7 @@
   const MIND_D = 2.5; // m to the side of the ball the man standing over a free kick waits
   const SETUP = 0; const PLAY = 1; const CELEB = 2;
   const clamp = Sim.clamp;
-  const eff = Sim.eff;
+  const eff = (e, stat) => (stat === 'fk' ? World.effTech(e, stat) : Sim.eff(e, stat)); // (dead-ball technique tires as Rules.eff)
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const idxOf = (p) => (p < 11 ? p : p - 11);
   const other = (s) => (s === 'home' ? 'away' : 'home');

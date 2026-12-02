@@ -1405,8 +1405,9 @@ test('shots: at least 15 % from outside the box, none from beyond 35 m', async (
   assert.equal(t.far, 0, `${t.far} shots from beyond 35 m`);
 });
 
-// (seeds 1900..: on 900.. one match of the 48 went 7-2 after the round-3 changes; over 288 of these
-// matches 1 has gone past 8 goals, against 2 before them, so the tail did not grow)
+// (seeds 1900..: on 900.. one match of the 48 went 7-2 after the round-3 changes. Since Round 5's
+// goals follow-up the tail has grown: matches of 8+ goals 0.79 -> 1.07 %, of 9+ 0.11 -> 0.16 %
+// (goals review, 3200 matches); e2-metrics reports the 8+ share so a heavier tail stays visible)
 const SWEEP = lazy(() => pool(0, 48, (c, i) => {
   const forms = Object.keys(c.FORMATIONS); // 4 formations: 16 pairings x 3 tactics
   const TAC = [{}, { mentality: 'attacking', style: 'direct', press: 'high' }, { mentality: 'defensive', style: 'possession', press: 'low' }];

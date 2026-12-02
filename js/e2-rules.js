@@ -21,15 +21,13 @@
   const clamp = Sim.clamp;
   // finishing and keeping, tired: only TIRED_SHO of the tiredness Sim.eff takes off shows in a strike
   // or a save (a tired man loses a yard of pace well before his touch in front of goal)
-  const TIRED_SHO = 0.35;
-  const effShot = (e, stat) => {
-    const f = Sim.fatigueOf(e);
-    return f >= 1 ? Sim.eff(e, stat) : (Sim.eff(e, stat) / f) * (1 - TIRED_SHO * (1 - f));
-  };
-  // Engine 2's stats, tired: technique (shooting, passing, dribbling) fades as effShot, the rest -
-  // pace, physique, defending, the keeper's handling - in full (Sim.eff). Late in a match the legs
-  // and the concentration go before the touch: tired games open up, they do not close down.
-  const eff = (e, stat) => (stat === 'sho' || stat === 'pas' || stat === 'dri' ? effShot(e, stat) : Sim.eff(e, stat));
+  const effShot = World.effTech;
+  // Engine 2's stats, tired: technique - shooting, passing, dribbling and dead balls (fk) - fades as
+  // World.effTech (a third of it), the rest - pace, physique, defending - in full (Sim.eff). The
+  // keeper's handling in shotOutcome reads his def through effShot too (reduced); only his claims and
+  // reach (phy, pace) fade in full. Late in a match the legs and the concentration go before the
+  // touch: tired games open up, they do not close down.
+  const eff = (e, stat) => (stat === 'sho' || stat === 'pas' || stat === 'dri' || stat === 'fk' ? effShot(e, stat) : Sim.eff(e, stat));
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const other = (s) => (s === 'home' ? 'away' : 'home');
   const strictOf = (w) => (w.referee && w.referee.strict != null ? w.referee.strict : 1);

@@ -107,6 +107,15 @@
     c.entry[p] = entry; c.en[p] = en; c.has[p] = has; c.v[p] = v;
     return v * world.fade[p];
   }
+  // Technique, tired (shooting, passing, dribbling, dead balls - and a keeper's handling): only
+  // TIRED_TECH of the tiredness Sim.eff takes off shows (a tired man loses a yard of pace well before
+  // his touch). Rules.eff routes those stats here; the legs, physique and defending fade in full.
+  const TIRED_TECH = 0.35;
+  function effTech(entry, stat) {
+    const f = Sim.fatigueOf(entry);
+    return f >= 1 ? Sim.eff(entry, stat) : (Sim.eff(entry, stat) / f) * (1 - TIRED_TECH * (1 - f));
+  }
+
   // a point of pace off 75 is ACC_PAC of acceleration: quicker men get away, turn and recover quicker
   const ACC_PAC = 0.01;
   function speedOf(world, p, entry) {
@@ -114,7 +123,7 @@
     world.accK[p] = clamp(1 + (pac - 75) * ACC_PAC, 0.8, 1.2);
     let v = Shape.topSpeed(pac);
     if (world.ball.owner === p) {
-      const dri = (entry.player.dri ?? 60) * Sim.fatigueOf(entry);
+      const dri = effTech(entry, 'dri'); // (as the brain judges his carry: Rules.eff)
       v *= clamp(0.68 + (dri - 70) / 250, 0.64, 0.8);
     }
     return v;
@@ -281,7 +290,7 @@
   const ARRIVE = 10;
   const passSpeed = (len) => clamp(Math.sqrt(2 * ROLL_DEC * len + ARRIVE * ARRIVE), 11, 26);
 
-  const api = { passSpeed, W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, BOUNCE, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
+  const api = { effTech, passSpeed, W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, BOUNCE, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.World = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

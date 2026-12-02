@@ -207,6 +207,7 @@ if (!isMainThread) {
       acc.ms += Number(process.hrtime.bigint() - t0) / 1e6;
       addStats(acc, r);
       screen(r, home, away, acc);
+      if (r.score.home + r.score.away >= 8) acc.big8 = (acc.big8 || 0) + 1; // (the tail: matches of 8 goals or more)
       // scorers by role (and the centre-forwards: a FWD slot within 25 of the middle)
       for (const e of r.events) {
         if (e.type !== 'goal' || e.drift) continue;
@@ -300,7 +301,7 @@ async function matches(N) {
     'goals by FWD / MID / DEF %': ['FWD', 'MID', 'DEF'].map((k) => ((100 * (a['g' + k] || 0)) / a.gN).toFixed(1)).join(' / '), 'goals by a centre-forward %': (100 * (a.gCF || 0)) / a.gN,
     'goals by CF / wide forward / MID / DEF %': [a.gCF, a.gWF, a.gMID, a.gDEF].map((v) => ((100 * (v || 0)) / a.gN).toFixed(1)).join(' / '),
     'goals F/M/D %, wingers as MID (real 50-55/30-35/12-15)': [a.gCF, (a.gWF || 0) + (a.gMID || 0), a.gDEF].map((v) => ((100 * (v || 0)) / a.gN).toFixed(1)).join(' / '),
-    'drifted-in goals': (a.drift || 0) / N, 'ball in play, sim min': a.live / 600 / N, 'dead ball %': (100 * (a.ticks - a.live)) / a.ticks,
+    'matches with 8+ goals % (tail; ~1 % since Round 5)': (100 * (a.big8 || 0)) / N, 'drifted-in goals': (a.drift || 0) / N, 'ball in play, sim min': a.live / 600 / N, 'dead ball %': (100 * (a.ticks - a.live)) / a.ticks,
     'ms per match (worker)': a.ms / N,
   };
   for (const [k, v] of Object.entries(info)) console.log(`      ${k.padEnd(42)} ${fmt(v).padStart(8)}`);
