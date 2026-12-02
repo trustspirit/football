@@ -28,7 +28,7 @@
   const firstOf = (side) => (side === 'home' ? 0 : 11);
 
   // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; SHOOT_XG and MID_* in the final fix round) ----
-  const SHOOT_XG = 0.19; // shoot above this xG (lower for good finishers and attacking sides)
+  const SHOOT_XG = 0.18; // shoot above this xG (lower for good finishers and attacking sides)
   const SHOOT_MAX = 35; // m: never shoot from further out
   // (a midfielder or defender who has got into a shooting position takes it on himself more readily
   // than a forward, who is the one meant to get closer: x the bar)
@@ -81,6 +81,9 @@
   const RUN_LEAD = 0.4; // s: a runner breaks this long before the passer looks up...
   const RUN_EARLY = 3; // ...a less clever one earlier: + RUN_EARLY x clamp((90 - att) / 100, 0, 0.4) s
   const RUN_ERR = 2; // his timing error: up to RUN_ERR x clamp((95 - att) / 100, 0.05, 0.4) s either way
+  // s: a forward who has just played the ball short of the final third (TURN_D m) turns before he goes
+  // again (in the final third he spins at once)
+  const TURN_T = 0.15; const TURN_D = 60;
   const RUN_STALE = 0.1; // s: after the passer's moment, a run with no pass is given up
   const RUN_V = 1; // m/s towards goal: running in behind
   const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
@@ -160,6 +163,7 @@
       run: new Uint8Array(22), // 1 = running in behind
       runFor: new Int16Array(22), // the passer the run is for
       runAt: new Float64Array(22), // when that passer was due to play it
+      onT: new Float64Array(22).fill(-1e9), // when he last decided on the ball (a forward who just played it turns before he runs)
       reset: new Uint8Array(22), // 1 = a run came to nothing: get back and settle before the next
       nearT: new Float64Array(22), // when the man on the ball last made him look again (offBall)
       beat: new Uint8Array(22), // 1 = beaten by the current owner on this carry (e2-play)
@@ -331,7 +335,7 @@
     const e = world.entry[p];
     const b = world.ball;
     const bx = b.x; const by = b.y;
-    br.nextOn[p] = world.t + onInterval(world, p);
+    br.nextOn[p] = world.t + onInterval(world, p); br.onT[p] = world.t;
     loadOpp(world, side);
     const press = nearestOpp(world.px[p], world.py[p]);
     const depth = side === 'home' ? bx : W - bx; // from his own goal line
@@ -718,10 +722,14 @@
     const wideBall = Math.abs(b.y - GOAL_Y) > 18;
 
     if (role === 'FWD') {
-      // on the last line, ready to go
-      if ((line - dir - tx) * dir > 0) tx = line - dir;
+      // on the last line, ready to go (the moment he has laid it off himself short of the final third,
+      // he turns first: TURN_T s where he is, no new run)
+      const turning = depth < TURN_D && world.t >= br.onT[p] && world.t - br.onT[p] < TURN_T;
+      if (turning) tx = (world.px[p] - tx) * dir < 0 ? world.px[p] : tx;
+      else if ((line - dir - tx) * dir > 0) tx = line - dir;
       // a new run only from onside, and not straight on from one that came to nothing
-      if (!br.run[p] && !br.reset[p] && mateOwns && depth < W - 22 && (line - world.px[p]) * dir >= 0) {
+      // (and not the moment he has laid it off himself: he turns first, TURN_T s)
+      if (!br.run[p] && !br.reset[p] && mateOwns && depth < W - 22 && (line - world.px[p]) * dir >= 0 && !turning) {
         // break when the passer looks up (his next decision), timed by the striker's reading of it
         loadOpp(world, side);
         const looks = nearestOpp(world.px[owner], world.py[owner]) > 2.5;

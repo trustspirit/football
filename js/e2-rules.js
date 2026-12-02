@@ -50,7 +50,7 @@
   // from distance the shooter's edge over the keeper counts for less: in full up to LONG_D0 m, down
   // to LONG_MIN of it at LONG_D1 m (not for free kicks: a specialist's dead ball is his own art)
   const LONG_D0 = 16.5; const LONG_D1 = 30; const LONG_MIN = 0.25;
-  const FOUL_K = 0.15; // base chance a tackle is a foul
+  const FOUL_K = 0.14; // base chance a tackle is a foul
   // (how much the better man's class tells: a tackle, a loose ball on the ground)
   const TACKLE_K = 60; const GROUND_K = 0.2; const GROUND_PAC = 0.4;
   const TACKLE = { won: false, foul: false }; // reused by tackle(): read it immediately
