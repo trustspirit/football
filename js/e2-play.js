@@ -72,7 +72,7 @@
   const CROSS_BLK_R = 2.5; const CROSS_BLK = 0.4; // a cross blocked by a man this close in front: up to CROSS_BLK
   const BLK_V0 = 13; const BLK_V1 = 7; // m/s off the block: the cross's pace, much of it kept (it was 8-14: most died short of the line)
   const HEAD_OUT = 0.4;
-  const HEAD_MIN = 0.08; // ground xG from where he meets it: a header at goal from here (0.04 gave a third of all shots in headers)
+  const HEAD_MIN = 0.1; // ground xG from where he meets it: a header at goal from here (0.04 gave a third of all shots in headers; 0.08 left half a match of headers under 0.05 xG from corners)
   const BLK_BODY = 1.8; const BLK_K = 0.75; // shot blocks (doShot)
   const MISS_MIN = 0.25; const MISS_POW = 1.3; const MISS_SPAN = 3.9; // m wide of the post a miss goes // a ball headed clear within 12 m of his own line: this often behind
   // first touch: below CTRL_P passing, a pass runs under the receiver's foot CTRL_K more often a
@@ -683,6 +683,11 @@
     const ot = M.oneTime; // a worked free kick: struck first time by the man it was laid off to
     M.oneTime = -1;
     const crossIn = fl.type === PASS && side !== fl.side && CROSSES.has(fl.kind); // a ball into the box cut out
+    // (for a first-time strike from the edge: a lay-off - a short ball back to him from a team-mate
+    // nearer goal - or a second ball - one the other side cleared, won by him)
+    const dirA = dirOf(side);
+    const layOff = fl.type === PASS && side === fl.side && fl.kind === 'short' && fl.from !== p && (w.px[fl.from] - b.x) * dirA > LAY_BACK;
+    const second = fl.type === LOOSE && fl.side !== side;
     if (fl.type === PASS) {
       if (side === fl.side) {
         // `to` is the player who actually took it (nearly always the intended one): the ratings' key
@@ -718,6 +723,7 @@
     M.toAtt = -1;
     // (only from where a shot is on: a free kick laid back out of range he just plays on)
     if (ot === p && !air && hypot((side === 'home' ? W : 0) - b.x, GOAL_Y - b.y) <= SHOOT_MAX - 1) { firstTime(M, p); return; }
+    if ((layOff || second) && w.entry[p].slot.role !== 'GK' && edgeStrike(M, p, layOff ? LAY_P : VOLLEY_P)) { firstTime(M, p); return; }
     if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < CROSS_OUT) {
       // stretching to cut out a ball across his box: he turns it behind
       const dir = dirOf(side); const gx = side === 'home' ? 0 : W;
@@ -754,6 +760,27 @@
 
   const HEAD_PHY = 0.7; const HEAD_BASE = 8; // heading: HEAD_PHY of physique, the rest finishing, + HEAD_BASE
   const headSkill = (e) => HEAD_PHY * eff(e, 'phy') + (1 - HEAD_PHY) * eff(e, 'sho') + HEAD_BASE;
+
+  // At the edge of the box (EDGE_MIN..EDGE_MAX m from goal, no wider than EDGE_ANG), with nobody on
+  // him (EDGE_PRESS m) and at most one man in the way: he hits it first time, in pk of such balls
+  // scaled by his shooting (EDGE_SHO0 none .. +EDGE_SHO_W full).
+  const EDGE_MIN = 17; const EDGE_MAX = 27; const EDGE_ANG = 1.2; const EDGE_PRESS = 2;
+  const EDGE_SHO0 = 60; const EDGE_SHO_W = 25;
+  const LAY_BACK = 1; const LAY_P = 0.3; const VOLLEY_P = 0.25; // m the lay-off comes back; chances
+  function edgeStrike(M, p, pk) {
+    const w = M.world; const b = w.ball; const side = sideOf(p);
+    const gx = side === 'home' ? W : 0;
+    const gd = hypot(gx - b.x, GOAL_Y - b.y);
+    if (gd < EDGE_MIN || gd > EDGE_MAX || Math.abs(b.y - GOAL_Y) > EDGE_ANG * Math.abs(gx - b.x)) return false;
+    const olo = firstOf(other(side)); let inWay = 0;
+    for (let q = olo; q < olo + 11; q++) {
+      if (!w.on[q]) continue;
+      if (hypot(w.px[q] - w.px[p], w.py[q] - w.py[p]) < EDGE_PRESS) return false;
+      if (w.entry[q].slot.role !== 'GK' && inShotCone(b.x, b.y, gx, w.px[q], w.py[q])) inWay++;
+    }
+    if (inWay > 1) return false;
+    return w.rng() < pk * clamp((eff(w.entry[p], 'sho') - EDGE_SHO0) / EDGE_SHO_W, 0, 1.4);
+  }
 
   // Struck first time, away from the keeper (a free kick laid off to him).
   function firstTime(M, p) {

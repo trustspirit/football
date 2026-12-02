@@ -97,7 +97,7 @@
   const AIM_GAP = 0.35; const AIM_NEAR = 0.75; // m the keeper must leave the near post's gap bigger by half for a shot from the side to go there
   const MID_ANGLE = 2.6; // tan of the widest angle (about 70 degrees) for such a strike
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
-  const STRIKE_K = 0.12; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
+  const STRIKE_K = 0.12; const STRIKE_CLEAR = 1.4; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
   const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
   const WIDE_Y = 9.16; const WIDE_MAX = 20; const WIDE_MIN = 0.03; const WIDE_PASS = 0.5; const WIDE_K = 0.3; // a shot from the side of the box
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
@@ -452,7 +452,8 @@
       if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) return shoot(world, out, bx, by, gx, sho);
       // (no more than MID_ANGLE off the line through the middle of goal: from the side of the box too)
       if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= (gdist < BOX_X ? MID_BLOCK + 1 : MID_BLOCK) && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= MID_ANGLE * Math.abs(gx - bx)) {
-        const pk = STRIKE_K * (xg / MID_XG) * clamp((sho - MID_SHO0) / MID_SHO_W, 0, 1.5) * shootK * (STRIKE_ROLE[e.slot.role] || 1);
+        // (arriving at the edge with a clear sight of goal - nobody in the way - he is likelier to go: STRIKE_CLEAR)
+        const pk = STRIKE_K * (xg / MID_XG) * clamp((sho - MID_SHO0) / MID_SHO_W, 0, 1.5) * shootK * (STRIKE_ROLE[e.slot.role] || 1) * (blockers === 0 && gdist >= BOX_X ? STRIKE_CLEAR : 1);
         if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho);
       }
       // a wide man at the side of the box (more than WIDE_Y m off the middle, WIDE_MAX m out at most):
