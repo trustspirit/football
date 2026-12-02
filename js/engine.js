@@ -45,6 +45,7 @@
   const SETUP_MAX = 300; // ticks: a restart taker still not at the ball is put there (setupTick)
   const CELEB_T = 30; // ticks of celebration after a goal
   const PLACE_R = 1; // m: the most a man is put on his kick-off spot by the set-up guard
+  const KO_GUARD = 140; const KO_LAST = 300; // ticks: the set-up guard, and its last resort
   const SET_T = 5; // ticks the sides stand lined up before the kick-off whistle
   const MIN_PER_TICK = 45 / HALF_T; // game minutes a tick (stamina)
   const FETCH = 2.5; // m per tick the ball is brought back to a dead-ball spot
@@ -446,6 +447,17 @@
     }
   }
 
+  // The Laws for a kick-off: everyone in his own half, the opposition outside the centre circle.
+  function lawful(M) {
+    const w = M.world; const R = M.rs;
+    for (let p = 0; p < 22; p++) {
+      if (!w.on[p]) continue;
+      if (p < 11 ? w.px[p] > W / 2 : w.px[p] < W / 2) return false;
+      if (sideOf(p) !== R.side && hypot(w.px[p] - W / 2, w.py[p] - GOAL_Y) < 9.25) return false;
+    }
+    return true;
+  }
+
   function linedUp(M) {
     const w = M.world; const R = M.rs;
     for (let p = 0; p < 22; p++) {
@@ -476,15 +488,16 @@
       }
       const set = hypot(b.x - R.x, b.y - R.y) < 0.05 && linedUp(M);
       if (set) { if (R.setN < 0) R.setN = M.n; } else if (!R.forced) R.setN = -1;
-      // guard: nobody can get stuck out of place for ever (in practice they are set in a few seconds):
-      // after 15 s everyone is put on his spot and the whistle follows - once nobody is still more
-      // than a stride (PLACE_R m) from it: a centre-back who went up for the corner that was scored
-      // from is walking back from the far box, and is not jumped there
-      if (R.setN < 0 && M.n - R.n0 > 150 && hypot(b.x - R.x, b.y - R.y) < 0.05) {
-        let ok = true;
-        for (let p = 0; p < 22 && ok; p++) if (w.on[p] && hypot(w.px[p] - M.KX[p], w.py[p] - M.KY[p]) > PLACE_R) ok = false;
-        if (ok || M.n - R.n0 > 300) {
-          for (let p = 0; p < 22; p++) if (w.on[p]) World.place(w, p, M.KX[p], M.KY[p]);
+      // guard: nobody can get stuck out of place for ever (in practice they are set in a few seconds).
+      // After KO_GUARD ticks (14 s: with SET_T, the whistle by 15 s) the kick-off goes once the Laws
+      // are met - everyone in his own half, the opposition outside the centre circle - with a man within a stride (PLACE_R m) of his spot put on it and
+      // one further off (a centre-back walking back from the far box after the corner that was scored)
+      // left to finish his walk in play: no jumps. Only after KO_LAST ticks (a last resort, not seen
+      // in testing) is everyone put on his spot whatever the distance.
+      if (R.setN < 0 && M.n - R.n0 > KO_GUARD && hypot(b.x - R.x, b.y - R.y) < 0.05) {
+        const last = M.n - R.n0 > KO_LAST;
+        if (last || lawful(M)) {
+          for (let p = 0; p < 22; p++) if (w.on[p] && (last || hypot(w.px[p] - M.KX[p], w.py[p] - M.KY[p]) <= PLACE_R)) World.place(w, p, M.KX[p], M.KY[p]);
           R.setN = M.n; R.forced = true;
         }
       }

@@ -318,6 +318,10 @@ test('every kick-off gets taken, whatever the shapes and tactics', () => {
     [lineup('4-3-3', ids), 8 * 7919, { home: ctr, away: att }],
     [lineup('4-2-3-1', ids), 6 * 7919, { home: att, away: def }],
   ];
+  // (and a sweep of shapes and tactics, with stamina: every set-up after a goal or half time, not
+  // just these two matches', within 15 s)
+  const forms = Object.keys(global.FORMATIONS); const TAC = [{}, att, def];
+  for (let s = 47000; s < 47024; s++) cases.push([lineup(forms[s % 4], ids), s, { home: TAC[s % 3], away: TAC[(s + 1) % 3] }]);
   for (const [away, seed, tac] of cases) {
     const m = Engine.create(strong, away, seed, tac, { stamina: true });
     m.advance(2000);
