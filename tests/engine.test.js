@@ -407,6 +407,7 @@ const LATE = lazy(() => pool(1, 201, (c, s) => {
     for (const e of evs) {
       if (e.type === 'added') limit = e.t + (e.extra * HALF_S) / 45;
       if ((e.type === 'corner' || e.type === 'freekick') && limit >= 0 && e.t >= limit) { out.late++; lastLate = e.t; }
+      if (e.type === 'corner' || e.type === 'freekick') prev = null; // (taken in this same step, just before the whistle)
       if (e.type === 'half' || e.type === 'end') {
         const left = prev || (e.type === 'end' ? pending() : null);
         if (left) out.skipped.push(`seed ${s}: ${e.type} at ${e.t} with a ${left} not taken`);
@@ -806,6 +807,7 @@ test('with stamina on, tired players are replaced after the hour, at most five',
   // one clock minute = HALF_S / 45 s of sim time, from the kick-off to the half-time whistle
   const played = ((m.events.find((x) => x.type === 'half').t - m.events[0].t) * 45) / HALF_S;
   for (let p = 0; p < 22; p++) {
+    if (!w.on[p]) continue; // (sent off: his energy stops where he left)
     const e = w.entry[p];
     const rate = e.slot.role === 'GK' ? 0.12 : Math.max(0.2, 0.56 - (e.player.phy - 70) / 300);
     const want = Math.min(100, 100 - rate * played + 10); // (default tactics: mid press, x1)
@@ -1990,3 +1992,34 @@ test('late on legs fade for everyone, more for the men who have done the running
   while (!s.done) s.advance(s.t + 30);
   for (let p = 0; p < 22; p++) assert.equal(s.world.fade[p], 1, 'no fade on top of the stamina model');
 });
+
+test('goal kicks: short only when it is on, otherwise long into the middle third; the opposition out of the box', () => {
+  let n = 0; let short = 0; let long = 0; let inBox = 0;
+  for (const s of SEEDS) {
+    const r = play(s); const tr = r.track;
+    for (const e of r.events) {
+      if (e.type !== 'goalkick') continue;
+      n++;
+      const f0 = frameOf(e.t); const x0 = ballAt(tr, f0).x; const left = x0 < W / 2;
+      // the opposition outside the penalty area when it is taken
+      const lo = e.side === 'home' ? 11 : 0;
+      for (let p = lo; p < lo + 11; p++) {
+        const q = posAt(tr, f0, p);
+        if (Math.abs(q.y - H / 2) < 20.16 && (left ? q.x < 16 : q.x > W - 16)) inBox++;
+      }
+      // how far it goes before anyone touches it (or 4 s)
+      let far = 0;
+      for (let f = f0 + 3; f < Math.min(tr.n, f0 + 40); f++) {
+        far = Math.max(far, Math.abs(ballAt(tr, f).x - x0));
+        if (f > f0 + 5 && ownerAt(tr, f) >= 0) break;
+      }
+      if (far < 25) short++;
+      if (far >= 40) long++;
+    }
+  }
+  assert.ok(n >= 6 * 6, `goal kicks ${n}`);
+  assert.ok(short / n > 0.2 && short / n < 0.65, `short goal kicks ${(100 * short / n).toFixed(1)}%`);
+  assert.ok(long / n > 0.2 && long / n < 0.65, `long goal kicks ${(100 * long / n).toFixed(1)}%`); // (real ~40-50 %)
+  assert.ok(inBox / n < 0.2, `opponents in the box at the kick, per kick ${(inBox / n).toFixed(2)}`);
+});
+

@@ -389,6 +389,32 @@
     if (type !== 'penalty' && M.half === 2) Squad.trySubs(M, minuteAt(M, M.n / 10).minute, M.busy);
   }
 
+  const BOX_D = 16.5; const BOX_HW = 20.16;
+  // In side's own penalty area?
+  function inBox(side, x, y) {
+    return Math.abs(y - GOAL_Y) < BOX_HW && (side === 'home' ? x < BOX_D : x > W - BOX_D);
+  }
+  // No opponent of the side taking the goal kick left in its box (or GK_WAIT ticks gone: a man who
+  // could not get out in time is no offence)
+  const GK_WAIT = 80;
+  function boxClear(M) {
+    const w = M.world; const R = M.rs; const olo = firstOf(other(R.side));
+    for (let q = olo; q < olo + 11; q++) if (w.on[q] && inBox(R.side, w.px[q], w.py[q])) return false;
+    return true;
+  }
+
+  // The offside line a side holds: its second-last man's x (halfway at the furthest).
+  function lineOf(M, side) {
+    const w = M.world; const lo = firstOf(side); const dir = dirOf(side); // (side defends the goal behind -dir)
+    let a = Infinity; let b2 = Infinity;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!w.on[q]) continue;
+      const d = w.px[q] * dir;
+      if (d < a) { b2 = a; a = d; } else if (d < b2) b2 = d;
+    }
+    return dir * Math.min(b2, dir * W / 2);
+  }
+
   function busy(M, p) {
     return p === M.rs.taker || M.BOX[p] >= 0 || M.MARK[p] >= 0 || M.fk.ROLE[p] !== 0;
   }
@@ -506,6 +532,7 @@
     }
     const dir = dirOf(R.side);
     const sp = R.type === 'freekick' || R.type === 'penalty';
+    const offL = R.type === 'goalkick' ? lineOf(M, other(R.side)) : 0;
     // a free kick whose taker is still on his way: the nearest team-mate stands over the ball
     let minder = -1;
     if (R.type === 'freekick' && hypot(w.px[R.taker] - R.x, w.py[R.taker] - R.y) > HAND_R) {
@@ -531,11 +558,18 @@
       if (sp && Setpiece.place(M, p)) continue;
       Brain.offBall(w, p);
       if (R.type === 'freekick') Setpiece.keepAway(M, p);
+      else if (R.type === 'goalkick' && sideOf(p) !== R.side && inBox(R.side, w.tx[p], w.ty[p])) {
+        // (the Laws: the opposition out of the penalty area until the goal kick is taken)
+        Play.steerTo(M, p, R.side === 'home' ? BOX_D + 1.5 : W - BOX_D - 1.5, w.ty[p], World.topSpeed(w, p));
+      } else if (R.type === 'goalkick' && sideOf(p) === R.side && (w.tx[p] - offL) * dir > -1) {
+        // (nobody is offside from the kick itself, but a long one is flicked on: the forwards wait onside)
+        Play.steerTo(M, p, offL - dir * 1.5, w.ty[p], World.topSpeed(w, p) * 0.8);
+      }
     }
     // (a side sitting on a lead late on takes its time: up to WASTE_T ticks more)
     const waste = R.type !== 'penalty' && w.gs ? Math.round(w.gs[R.side].waste * WASTE_T) : 0;
     const set = hypot(b.x - R.x, b.y - R.y) < 0.05 && hypot(w.px[R.taker] - R.sx, w.py[R.taker] - R.sy) < 0.8
-      && !Squad.pending(M) && (!sp || Setpiece.ready(M));
+      && !Squad.pending(M) && (!sp || Setpiece.ready(M)) && (R.type !== 'goalkick' || boxClear(M) || M.n - R.n0 > GK_WAIT);
     const held = M.n - R.n0 - (sp ? M.fk.prep : PREP[R.type]); // ticks past the set-up time
     if (set && held >= waste) { takeRestart(M); return; }
     if (set && held >= 0) M.halfWaste++; // (all set, only the time-wasting holds it: that is time the referee adds on)
@@ -609,9 +643,11 @@
       case 'goalkick': { // (nobody is offside from a goal kick)
         emit(M, { type: 'goalkick', side: R.side, holder: idxOf(t) });
         b.owner = t;
-        const out = Brain.onBall(w, t, M.out);
-        if (out.action === 'pass') Play.doPass(M, t, out.to, out.tx, out.ty, out.speed, out.loft, null, null, true);
-        else punt(M, t);
+        const q = goalKickShort(M, t);
+        if (q >= 0) {
+          const len = hypot(w.px[q] - b.x, w.py[q] - b.y);
+          Play.doPass(M, t, q, w.px[q], w.py[q], World.passSpeed(len), 0, null, null, true);
+        } else longKick(M, t);
         break;
       }
       case 'corner': {
@@ -630,6 +666,53 @@
   }
 
   // Keeper's long ball up to the most advanced team-mate.
+  // A goal kick: played short only when it is on - a centre-back or full-back with room (no opponent
+  // within GK_ROOM m) and fewer than GK_PRESS_N opponents within GK_PRESS_R m of the edge of the box -
+  // and then in GK_SHORT of such kicks, more for a possession side (GK_STYLE) and a keeper who passes
+  // well; a high press is let through less often (GK_HIGH). Otherwise long (longKick).
+  const GK_ROOM = 6; const GK_PRESS_R = 15; const GK_PRESS_N = 7; const GK_SHORT = 0.35; const GK_HIGH = 0.5; const GK_REACH = 35;
+  const GK_STYLE = { possession: 0.2, balanced: 0, direct: -0.35, counter: -0.15 };
+  function goalKickShort(M, t) {
+    const w = M.world; const side = sideOf(t); const dir = dirOf(side); const lo = firstOf(side); const olo = firstOf(other(side));
+    const ex = (side === 'home' ? 0 : W) + dir * 16.5; // the edge of the box
+    let press = 0;
+    for (let q = olo; q < olo + 11; q++) if (w.on[q] && hypot(w.px[q] - ex, w.py[q] - GOAL_Y) < GK_PRESS_R) press++;
+    let best = -1; let bn = GK_ROOM;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!w.on[q] || q === t || w.entry[q].slot.role !== 'DEF' || hypot(w.px[q] - w.ball.x, w.py[q] - w.ball.y) > GK_REACH) continue;
+      let nd = Infinity;
+      for (let o = olo; o < olo + 11; o++) if (w.on[o]) nd = Math.min(nd, hypot(w.px[o] - w.px[q], w.py[o] - w.py[q]));
+      if (nd > bn) { bn = nd; best = q; }
+    }
+    if (best < 0) return -1;
+    const tac = w.tac[side] || {}; const otac = w.tac[other(side)] || {};
+    if (press >= GK_PRESS_N) return -1;
+    const p = GK_SHORT + (GK_STYLE[tac.style] || 0) + (eff(w.entry[t], 'pas') - 60) / 100;
+    return w.rng() < clamp(p, 0.05, 0.95) * (otac.press === 'high' ? GK_HIGH : 1) ? best : -1;
+  }
+
+  // A long kick (goal kick, or a keeper with nothing on): lofted LONG_MIN..LONG_MAX m upfield to the
+  // forward or wide man in the middle third who best wins it - strength in the air (phy) and room
+  // around him - to be contested where it lands: second balls.
+  const LONG_MIN = 50; const LONG_MAX = 60;
+  function longKick(M, p) {
+    const w = M.world; const side = sideOf(p); const lo = firstOf(side); const olo = firstOf(other(side)); const dir = dirOf(side);
+    const b = w.ball;
+    let best = -1; let bs = -Infinity; let btx = 0; let bty = 0;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!w.on[q] || q === p) continue;
+      const sl = w.entry[q].slot;
+      if (sl.role !== 'FWD' && !(sl.role === 'MID' && Math.abs(sl.y - 50) >= 25)) continue;
+      const tx = clamp(b.x + clamp((w.px[q] - b.x) * dir, LONG_MIN, LONG_MAX) * dir, 2, W - 2); const ty = clamp(w.py[q], 4, H - 4);
+      let nd = 12;
+      for (let o = olo; o < olo + 11; o++) if (w.on[o]) nd = Math.min(nd, hypot(w.px[o] - tx, w.py[o] - ty));
+      const sc = eff(w.entry[q], 'phy') / 10 + nd - Math.abs(ty - GOAL_Y) * 0.05;
+      if (sc > bs) { bs = sc; best = q; btx = tx; bty = ty; }
+    }
+    if (best < 0) { punt(M, p); return; }
+    Play.doPass(M, p, best, btx, bty, 24, 1, null, null, true);
+  }
+
   function punt(M, p) {
     const w = M.world; const side = sideOf(p); const lo = firstOf(side); const dir = dirOf(side);
     let best = -1; let bx = -Infinity;
