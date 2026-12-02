@@ -28,7 +28,7 @@
   const firstOf = (side) => (side === 'home' ? 0 : 11);
 
   // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; SHOOT_XG and MID_* in the final fix round) ----
-  const SHOOT_XG = 0.18; // shoot above this xG (lower for good finishers and attacking sides)
+  const SHOOT_XG = 0.19; // shoot above this xG (lower for good finishers and attacking sides)
   const SHOOT_MAX = 35; // m: never shoot from further out
   // (a midfielder or defender who has got into a shooting position takes it on himself more readily
   // than a forward, who is the one meant to get closer: x the bar)
@@ -68,7 +68,7 @@
   const COMPACT = 0.8; const BLOCK_Y = 0.1; const ZONE_PULL = 4; const ZONE_R = 10; const MARK_KEEP = 1.5;
   const ZONE_RUN = 8; const ZONE_EASE = 0.25; const DEF_STEP = 4; const ZONE_CLEAR = 16; const DANGER = 35;
   const BLOCK_LEN = 40; const LINE_BALL = 6; const LINE_MEET = 99; const PRESS_SWAP = 1;
-  const LINE_HOLD = 12; const LINE_GAP = 10;
+  const LINE_HOLD = 10; const LINE_GAP = 10;
   const BACK_RUN = 6; // m: further than this in front of his zone, he runs back into the block
   const LINE_RUN = 3; // m: a defender further than this from his place in the line runs to it
   const PRESS_SPEED = { high: 0.85, mid: 0.76, low: 0.64 }; // share of top speed closing down
@@ -81,9 +81,9 @@
   const RUN_LEAD = 0.4; // s: a runner breaks this long before the passer looks up...
   const RUN_EARLY = 3; // ...a less clever one earlier: + RUN_EARLY x clamp((90 - att) / 100, 0, 0.4) s
   const RUN_ERR = 2; // his timing error: up to RUN_ERR x clamp((95 - att) / 100, 0.05, 0.4) s either way
-  // s: a forward who has just played the ball short of the final third (TURN_D m) turns before he goes
-  // again (in the final third he spins at once)
-  const TURN_T = 0.15; const TURN_D = 60;
+  // s: a forward who has just played the ball short of the final third (TURN_D m) stands TURN_T s while
+  // he turns, then looks again (in the final third he spins at once)
+  const TURN_T = 0.3; const TURN_D = 60;
   const RUN_STALE = 0.1; // s: after the passer's moment, a run with no pass is given up
   const RUN_V = 1; // m/s towards goal: running in behind
   const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
@@ -97,10 +97,9 @@
   const AIM_GAP = 0.35; const AIM_NEAR = 0.75; // m the keeper must leave the near post's gap bigger by half for a shot from the side to go there
   const MID_ANGLE = 2.6; // tan of the widest angle (about 70 degrees) for such a strike
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
-  const STRIKE_K = 0.15; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
+  const STRIKE_K = 0.12; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
   const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
   const WIDE_Y = 9.16; const WIDE_MAX = 20; const WIDE_MIN = 0.03; const WIDE_PASS = 0.5; const WIDE_K = 0.3; // a shot from the side of the box
-  const CUT_IN = 0; const CUT_Y = 10; // a wide forward cutting inside
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
   const KEEP_Y = 3.5; // m across from the middle of the goal the keeper goes at most (his near post)
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
@@ -480,7 +479,6 @@
     const oneVone = depth > W * 0.55 && (depth > (2 * W) / 3 || Math.abs(by - GOAL_Y) > ZONE_WIDE);
     const flair = oneVone ? clamp((dri - TAKE_DRI0) / TAKE_DRI_W, 0, 1.4) : 0;
     const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp(TRY0 + (dri - 75) / TRY_K + TRY_ZONE * flair, 0.25, 0.9));
-    const cutIn = e.slot.role === 'FWD' && depth > (2 * W) / 3 && Math.abs(by - GOAL_Y) > CUT_Y;
     let bestRoom = -Infinity;
     if (tryIt) {
       for (let k = 0; k < DRIB.length; k++) {
@@ -496,9 +494,7 @@
           if (mid < room) room = mid;
         }
         // (in the 1v1 zone, going past his man, he drives at goal, not just up the pitch)
-        // (a forward out wide in the final third cuts inside, onto his shot: CUT_IN a m in towards the middle)
-        const cut = cutIn ? CUT_IN * (Math.abs(by - GOAL_Y) - Math.abs(y - GOAL_Y)) : 0;
-        const sc = room * 1.3 + (x - bx) * dir * 0.55 + rng() * 1.2 + cut
+        const sc = room * 1.3 + (x - bx) * dir * 0.55 + rng() * 1.2
           + (oneVone && closeOpp >= 0 ? DRIVE_GOAL * (hypot(goalX(side) - bx, GOAL_Y - by) - hypot(goalX(side) - x, GOAL_Y - y)) : 0);
         if (sc > bestRoom) { bestRoom = sc; dX = x; dY = y; dScore = room; }
       }
@@ -723,9 +719,12 @@
 
     if (role === 'FWD') {
       // on the last line, ready to go (the moment he has laid it off himself short of the final third,
-      // he turns first: TURN_T s where he is, no new run)
+      // he turns first: TURN_T s where he is, no new run, then he looks again)
       const turning = depth < TURN_D && world.t >= br.onT[p] && world.t - br.onT[p] < TURN_T;
-      if (turning) tx = (world.px[p] - tx) * dir < 0 ? world.px[p] : tx;
+      if (turning) {
+        tx = (world.px[p] - tx) * dir < 0 ? world.px[p] : tx;
+        if (br.nextOff[p] > br.onT[p] + TURN_T) br.nextOff[p] = br.onT[p] + TURN_T; // (and looks again once turned)
+      }
       else if ((line - dir - tx) * dir > 0) tx = line - dir;
       // a new run only from onside, and not straight on from one that came to nothing
       // (and not the moment he has laid it off himself: he turns first, TURN_T s)

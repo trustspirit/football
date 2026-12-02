@@ -1566,9 +1566,10 @@ test('midfielders arrive to shoot: the forwards do not take every shot, and some
 });
 
 // Goals are spread: midfielders arriving late, full-backs at the far post and centre-backs from set
-// pieces chip in (every formation pairing, the strong side and the weaker one; about 770 goals: there,
-// with Haaland and Mbappe up front, forwards 82 %, midfielders 13 %, defenders 4.6 %, headers 16 %)
-const SPREAD = lazy(() => pool(1, 321, (c, s) => {
+// pieces chip in (every formation pairing, the strong side and the weaker one; 640 matches, about 1600
+// goals: there, with Haaland and Mbappe up front, forwards 83.2 %, midfielders 13.4 %, defenders 3.4 %,
+// against 85.6 / 11.9 / 2.5 before round 3, which fails all three bars; each bar is about 2 errors in)
+const SPREAD = lazy(() => pool(1, 641, (c, s) => {
   const forms = Object.keys(c.FORMATIONS);
   const home = c.lineup(forms[s % 4], c.strong.map((e) => e.player.id));
   const away = c.lineup(forms[(s >> 2) % 4], c.weaker.map((e) => e.player.id));
@@ -1584,10 +1585,10 @@ const SPREAD = lazy(() => pool(1, 321, (c, s) => {
 }));
 test('goals are spread: the forwards do not score them all, midfielders and defenders chip in', async () => {
   const [f, m, d, h] = sumUp(await SPREAD()); const n = f + m + d;
-  assert.ok(n > 500, `only ${n} goals`);
-  assert.ok(f / n <= 0.86, `forwards ${f} of ${n}`);
-  assert.ok(m / n >= 0.1, `midfielders ${m} of ${n}`);
-  assert.ok(d / n >= 0.03, `defenders ${d} of ${n}`);
+  assert.ok(n > 1000, `only ${n} goals`);
+  assert.ok(f / n <= 0.85, `forwards ${f} of ${n}`);
+  assert.ok(m / n >= 0.12, `midfielders ${m} of ${n}`);
+  assert.ok(d / n >= 0.026, `defenders ${d} of ${n}`);
   assert.ok(h / n >= 0.1 && h / n <= 0.25, `headers ${h} of ${n}`);
 });
 

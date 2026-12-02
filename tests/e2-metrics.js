@@ -236,7 +236,8 @@ if (!isMainThread) {
 // ---------- main ----------
 const K = Math.max(1, Math.min(8, typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length));
 // (E2_OFF=k in the environment: every set of matches starts k seeds on, a second sample)
-const OFF = +(process.env.E2_OFF || 0);
+const OFF = Number(process.env.E2_OFF || 0);
+if (!Number.isInteger(OFF) || OFF < 0) throw new Error(`E2_OFF must be a whole number of seeds, not ${process.env.E2_OFF}`);
 function spread(N, data, skip = 0) { // matches OFF + skip + 1 .. OFF + skip + N
   skip += OFF;
   return Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
