@@ -358,7 +358,9 @@ test('the whistle waits for the attack in progress, never for one in its own hal
       const f = Math.ceil(limit * 10 - 1e-6);
       const o = ownerAt(tr, f);
       const b = ballAt(tr, f);
-      if (wt > limit + 0.25) {
+      // (it waited if it went a tick or more after time was up: an attack that ends on the very next
+      // tick, the ball lost, was still waited for)
+      if (wt > f / 10 + 0.05) {
         waited++;
         // he waited: an attack was on in the opposition half when time ran out
         if (o >= 0) {
