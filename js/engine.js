@@ -113,7 +113,7 @@
       UP: new Int8Array(22), // a long throw: the men in the box it is thrown to (Brain.setPieceUp)
       nextTk: new Int32Array(22), diveN: new Uint8Array(22), diveL: new Uint8Array(22),
       jumpN: new Uint8Array(22), throwN: new Uint8Array(22),
-      refX: W / 2, refY: H / 2 + 10,
+      refX: W / 2, refY: H / 2 + 10, refVX: 0, refVY: 0,
       fk: Setpiece.state(), // the free kick / penalty being set up
       // offside positions when the ball was last played (e2-play markOffside)
       OFF: new Uint8Array(22), OFFX: new Float64Array(22), OFFY: new Float64Array(22), offN: 0, offFrom: -1, offKind: 'short',
@@ -340,12 +340,88 @@
         if (w.on[p] && hypot(w.px[p] - w.px[s], w.py[p] - w.py[s]) < 6) f[p] |= Track.CELEBRATE;
       }
     }
-    // the referee keeps up with play from a few meters away, off the ball's line
-    const rx = clamp(b.x, 10, W - 10);
-    const ry = clamp(b.y + (b.y < GOAL_Y ? 9 : -9), 6, H - 6);
-    M.refX += clamp(rx - M.refX, -0.6, 0.6);
-    M.refY += clamp(ry - M.refY, -0.6, 0.6);
+    refTick(M);
     Track.push(M.track, w, f, M.refX, M.refY);
+  }
+
+  // ---------- the referee (cosmetic: he never touches the ball) ----------
+  // The diagonal system: he runs the left-wing diagonal, from the corner of the home box at (16.5, 62)
+  // to the away box's at (88.5, 6), and stands REF_TRAIL m behind the ball (towards the goal of the
+  // side on it) and to the side, REF_D0..REF_D1 m from it, off the lanes from the man on the ball to
+  // his REF_LANES nearest team-mates; a ball coming at him (on the ground or below head height,
+  // passing within REF_DODGE m in the next second) he steps away from, across its path. He runs at
+  // most REF_V m/s, with REF_ACC m/s2 of acceleration (REF_ACC2 to get out of the way).
+  const REF_TRAIL = 6; const REF_D0 = 11; const REF_D1 = 16; const REF_LANES = 3; const REF_LANE_W = 3;
+  const REF_DODGE = 3; const REF_LOOK = 1.5; const REF_V = 6.5; const REF_ACC = 3; const REF_ACC2 = 8;
+  const BOX_D = 16.5; const BOX_HW = 20.16;
+  function refTick(M) {
+    const w = M.world; const b = w.ball;
+    const att = w.poss === 'away' ? -1 : 1;
+    // on the diagonal, level with REF_TRAIL m behind the ball
+    let tx = clamp(b.x - att * REF_TRAIL, 8, W - 8);
+    const yd = 62 - ((tx - 16.5) / (88.5 - 16.5)) * 56;
+    let ty = clamp(b.y + clamp(yd - b.y, -REF_D1, REF_D1), 3, H - 3);
+    // REF_D0..REF_D1 m from the ball
+    let dx = tx - b.x; let dy = ty - b.y; let d = hypot(dx, dy);
+    if (d < 1e-6) { dx = -att; dy = 0; d = 1; }
+    const want = clamp(d, REF_D0, REF_D1);
+    tx = clamp(b.x + (dx / d) * want, 2, W - 2); ty = clamp(b.y + (dy / d) * want, 2, H - 2);
+    // out of the penalty boxes, where the crosses and clearances fly: to the nearer edge
+    if (Math.abs(ty - GOAL_Y) < BOX_HW + 1 && (tx < BOX_D + 1 || tx > W - BOX_D - 1)) {
+      const ex = tx < W / 2 ? BOX_D + 1 - tx : tx - (W - BOX_D - 1); const ey = BOX_HW + 1 - Math.abs(ty - GOAL_Y);
+      if (ex < ey) tx = tx < W / 2 ? BOX_D + 1 : W - BOX_D - 1; else ty = GOAL_Y + (ty < GOAL_Y ? -1 : 1) * (BOX_HW + 1);
+    }
+    // out of the lanes from the man on the ball to his nearest team-mates
+    const o = b.owner;
+    if (o >= 0) {
+      const lo = o < 11 ? 0 : 11; let q1 = -1; let q2 = -1; let q3 = -1; let d1 = Infinity; let d2 = Infinity; let d3 = Infinity;
+      for (let q = lo; q < lo + 11; q++) {
+        if (q === o || !w.on[q]) continue;
+        const dq = hypot(w.px[q] - w.px[o], w.py[q] - w.py[o]);
+        if (dq < d1) { d3 = d2; q3 = q2; d2 = d1; q2 = q1; d1 = dq; q1 = q; } else if (dq < d2) { d3 = d2; q3 = q2; d2 = dq; q2 = q; } else if (dq < d3) { d3 = dq; q3 = q; }
+      }
+      for (let k = 0; k < REF_LANES; k++) {
+        const q = k === 0 ? q1 : k === 1 ? q2 : q3;
+        if (q < 0) continue;
+        const ax = w.px[o]; const ay = w.py[o]; const lx = w.px[q] - ax; const ly = w.py[q] - ay; const ll = lx * lx + ly * ly || 1e-9;
+        const u = clamp(((tx - ax) * lx + (ty - ay) * ly) / ll, 0, 1);
+        const cx = ax + u * lx; const cy = ay + u * ly; const cd = hypot(tx - cx, ty - cy);
+        if (cd < REF_LANE_W) {
+          // step off it, to the side he is on (or away from the middle)
+          let nx = -ly; let ny = lx; const nl = Math.sqrt(ll);
+          nx /= nl; ny /= nl;
+          if ((tx - cx) * nx + (ty - cy) * ny < 0) { nx = -nx; ny = -ny; }
+          tx = clamp(tx + nx * (REF_LANE_W - cd), 2, W - 2); ty = clamp(ty + ny * (REF_LANE_W - cd), 2, H - 2);
+        }
+      }
+    }
+    // a ball coming at him: out of its way, across its path
+    let acc = REF_ACC;
+    const bvx = b.owner >= 0 ? w.vx[b.owner] : b.vx; const bvy = b.owner >= 0 ? w.vy[b.owner] : b.vy;
+    if (hypot(bvx, bvy) > 1 && b.h < 2.5) {
+      const ex = b.x + bvx * REF_LOOK; const ey = b.y + bvy * REF_LOOK;
+      const lx = ex - b.x; const ly = ey - b.y; const ll = lx * lx + ly * ly;
+      const u = clamp(((M.refX - b.x) * lx + (M.refY - b.y) * ly) / ll, 0, 1);
+      const cx = b.x + u * lx; const cy = b.y + u * ly; const cd = hypot(M.refX - cx, M.refY - cy);
+      if (cd < REF_DODGE) {
+        let nx = -ly / Math.sqrt(ll); let ny = lx / Math.sqrt(ll);
+        if ((M.refX - cx) * nx + (M.refY - cy) * ny < 0) { nx = -nx; ny = -ny; }
+        tx = clamp(M.refX + nx * (REF_DODGE + 1.5), 1, W - 1); ty = clamp(M.refY + ny * (REF_DODGE + 1.5), 1, H - 1);
+        if (ty <= 1 || ty >= H - 1) { tx = clamp(M.refX - nx * (REF_DODGE + 1.5), 1, W - 1); ty = clamp(M.refY - ny * (REF_DODGE + 1.5), 1, H - 1); }
+        acc = REF_ACC2;
+      }
+    }
+    // run there: easing in, REF_V at most, acceleration-limited
+    const gx = tx - M.refX; const gy = ty - M.refY; const gd = hypot(gx, gy);
+    const v = Math.min(REF_V, gd * 1.2);
+    let vx = gd > 1e-6 ? (gx / gd) * v : 0; let vy = gd > 1e-6 ? (gy / gd) * v : 0;
+    let ax = vx - M.refVX; let ay = vy - M.refVY; const al = hypot(ax, ay); const amax = acc * DT;
+    if (al > amax) { ax *= amax / al; ay *= amax / al; }
+    vx = M.refVX + ax; vy = M.refVY + ay;
+    const vl = hypot(vx, vy);
+    if (vl > REF_V) { vx *= REF_V / vl; vy *= REF_V / vl; }
+    M.refVX = vx; M.refVY = vy;
+    M.refX = clamp(M.refX + vx * DT, 0.5, W - 0.5); M.refY = clamp(M.refY + vy * DT, 0.5, H - 0.5);
   }
 
   // ---------- dead ball ----------
@@ -389,7 +465,6 @@
     if (type !== 'penalty' && M.half === 2) Squad.trySubs(M, minuteAt(M, M.n / 10).minute, M.busy);
   }
 
-  const BOX_D = 16.5; const BOX_HW = 20.16;
   // In side's own penalty area?
   function inBox(side, x, y) {
     return Math.abs(y - GOAL_Y) < BOX_HW && (side === 'home' ? x < BOX_D : x > W - BOX_D);

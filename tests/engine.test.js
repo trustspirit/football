@@ -2023,3 +2023,24 @@ test('goal kicks: short only when it is on, otherwise long into the middle third
   assert.ok(inBox / n < 0.2, `opponents in the box at the kick, per kick ${(inBox / n).toFixed(2)}`);
 });
 
+test('the referee keeps his distance: off the ball\'s path, 12-18 m from it, never sprinting', () => {
+  let frames = 0; let eps = 0; let fast = 0; const dist = [];
+  for (const s of SEEDS) {
+    const tr = play(s).track; let inEp = false;
+    for (let f = 1; f < tr.n; f++) {
+      const b = ballAt(tr, f);
+      const rx = tr.ref[f * 2] / Track.SCALE; const ry = tr.ref[f * 2 + 1] / Track.SCALE;
+      const d = Math.hypot(b.x - rx, b.y - ry); dist.push(d); frames++;
+      const close = d < 1.2 && b.h < 2;
+      if (close && !inEp) eps++;
+      inEp = close;
+      const v = Math.hypot(rx - tr.ref[(f - 1) * 2] / Track.SCALE, ry - tr.ref[(f - 1) * 2 + 1] / Track.SCALE) / 0.1;
+      if (v > 7) fast++;
+    }
+  }
+  dist.sort((a, b) => a - b);
+  const med = dist[dist.length >> 1];
+  assert.ok(eps / SEEDS.length <= 4, `the ball within 1.2 m of the referee ${eps / SEEDS.length} a match`); // (was ~40)
+  assert.ok(fast / frames <= 0.01, `referee over 7 m/s ${(100 * fast / frames).toFixed(2)}%`);
+  assert.ok(med >= 10 && med <= 20, `median referee-ball distance ${med.toFixed(1)} m`);
+});
