@@ -19,14 +19,17 @@
   const BOX_Y0 = 13.84;
   const BOX_Y1 = 54.16;
   const clamp = Sim.clamp;
-  const eff = Sim.eff;
   // finishing and keeping, tired: only TIRED_SHO of the tiredness Sim.eff takes off shows in a strike
   // or a save (a tired man loses a yard of pace well before his touch in front of goal)
   const TIRED_SHO = 0.35;
   const effShot = (e, stat) => {
     const f = Sim.fatigueOf(e);
-    return f >= 1 ? eff(e, stat) : (eff(e, stat) / f) * (1 - TIRED_SHO * (1 - f));
+    return f >= 1 ? Sim.eff(e, stat) : (Sim.eff(e, stat) / f) * (1 - TIRED_SHO * (1 - f));
   };
+  // Engine 2's stats, tired: technique (shooting, passing, dribbling) fades as effShot, the rest -
+  // pace, physique, defending, the keeper's handling - in full (Sim.eff). Late in a match the legs
+  // and the concentration go before the touch: tired games open up, they do not close down.
+  const eff = (e, stat) => (stat === 'sho' || stat === 'pas' || stat === 'dri' ? effShot(e, stat) : Sim.eff(e, stat));
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const other = (s) => (s === 'home' ? 'away' : 'home');
   const strictOf = (w) => (w.referee && w.referee.strict != null ? w.referee.strict : 1);
@@ -39,7 +42,7 @@
   // xG is the chance a shot (any shot, before it is blocked or goes wide) ends up in the net. On target
   // the chance it goes in is therefore xG over the chance it is on target at all (for a reference
   // finisher, SHO_REF, PLACE_REF), times GOAL_K, plus shooter against keeper...
-  const GOAL_K = 0.92;
+  const GOAL_K = 0.98; // (0.92 left a mixed field finishing at 0.88 of xG; now about 0.95 on drama)
   const SHO_REF = 82; const PLACE_REF = 0.67; const SPEED_REF = 26.4; // (a reference finisher's placement and pace: Brain.shoot)
   const ON0 = 0.54; const ON_D = 0.012; const ON_Q = 0; // on target: ON0 + ON_Q x xG - ON_D a m past 11 m, + finishing
   const PEN_GOAL = 0.83; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
@@ -250,7 +253,7 @@
     return out;
   }
 
-  const api = { OFFSIDE_TOL, outOfPlay, offsideLine, isOffside, contest, tackle, beatP, duel, card, xg, shotOutcome };
+  const api = { OFFSIDE_TOL, outOfPlay, offsideLine, isOffside, contest, tackle, beatP, duel, card, xg, shotOutcome, effShot, eff };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Rules = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

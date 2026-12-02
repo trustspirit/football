@@ -22,7 +22,7 @@
   const BOX_Y0 = 13.84;
   const BOX_Y1 = 54.16;
   const clamp = Sim.clamp;
-  const eff = Sim.eff;
+  const eff = Rules.eff; // (technique tires less than the legs: Rules.eff)
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const dirOf = (side) => (side === 'home' ? 1 : -1);
   const firstOf = (side) => (side === 'home' ? 0 : 11);

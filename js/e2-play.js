@@ -97,7 +97,7 @@
   const PEN_XG = 0.76; // a penalty's xG (the usual figure)
   const NONE = 0; const PASS = 1; const LOOSE = 2; // M.fl.type: nothing / a pass / a loose kick
   const clamp = Sim.clamp;
-  const eff = Sim.eff;
+  const eff = Rules.eff; // (technique tires less than the legs: Rules.eff)
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const idxOf = (p) => (p < 11 ? p : p - 11);
   const other = (s) => (s === 'home' ? 'away' : 'home');

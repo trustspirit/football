@@ -12,6 +12,7 @@
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
   const Sim = isNode ? require('./sim.js') : root.Sim;
+  const Rules = isNode ? require('./e2-rules.js') : root.E2.Rules;
   const World = isNode ? require('./e2-world.js') : root.E2.World;
   const Brain = isNode ? require('./e2-brain.js') : root.E2.Brain;
   const Play = isNode ? require('./e2-play.js') : root.E2.Play;
@@ -42,7 +43,7 @@
   const CORNER_D = [6, 7, 11, 14, 9]; const CORNER_W = [3, -3.5, 0, -8, 6.5];
   const CROSS_D = [10.5, 11.5, 12, 14, 13.5]; const CROSS_W = [3, -2, -6.5, 7, 1.5];
   const clamp = Sim.clamp;
-  const eff = Sim.eff;
+  const eff = Rules.eff; // (technique tires less than the legs: Rules.eff)
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const idxOf = (p) => (p < 11 ? p : p - 11);
   const other = (s) => (s === 'home' ? 'away' : 'home');
