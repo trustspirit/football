@@ -1615,6 +1615,45 @@ test('set pieces bring shots: about a fifth come from a corner, a worked or cros
   assert.ok(set / shots >= 0.13 && set / shots <= 0.32, `${set} of ${shots} shots from set pieces`);
 });
 
+// Support: short of the final third, the man on the ball (not the keeper) has a team-mate within 20 m
+// he can find, the lane to him clear of opponents ahead of the ball (none within 1.5 m of the line
+// beyond the first half metre). Sampled every 0.5 s while a side has it: 8.1 % isolated (9.6 % before
+// the support runs).
+const SUPPORT = lazy(() => pool(1, 41, (c, s) => {
+  const tr = c.Engine.simulate(c.strong, c.weaker, 61000 + s).track; const S = c.Track.SCALE; const OFF = c.Track.OFF;
+  const X = (f, p) => tr.pos[f * 44 + 2 * p] / S; const Y = (f, p) => tr.pos[f * 44 + 2 * p + 1] / S;
+  const blocked = (f, h, q) => {
+    const ax = X(f, h); const ay = Y(f, h); const dx = X(f, q) - ax; const dy = Y(f, q) - ay; const L = Math.hypot(dx, dy) || 1e-9;
+    for (let o = h < 11 ? 11 : 0, e = o + 11; o < e; o++) {
+      if (tr.pos[f * 44 + 2 * o] === OFF) continue;
+      const t = ((X(f, o) - ax) * dx + (Y(f, o) - ay) * dy) / L;
+      if (t < 0.5) continue;
+      const tt = Math.min(t, L);
+      if (Math.hypot(ax + (tt * dx) / L - X(f, o), ay + (tt * dy) / L - Y(f, o)) < 1.5) return true;
+    }
+    return false;
+  };
+  const row = [0, 0]; // samples, isolated
+  for (let f = 0; f < tr.n; f += 5) {
+    let h = -1; for (let p = 0; p < 22; p++) if (tr.flags[f * 22 + p] & c.Track.HAS_BALL) h = p;
+    if (h < 0 || h % 11 === 0) continue;
+    const d = h < 11 ? X(f, h) : c.W - X(f, h);
+    if (d >= 70) continue;
+    row[0]++;
+    let ok = false;
+    for (let q = h < 11 ? 0 : 11, e = q + 11; q < e && !ok; q++) {
+      if (q === h || tr.pos[f * 44 + 2 * q] === OFF) continue;
+      if (Math.hypot(X(f, q) - X(f, h), Y(f, q) - Y(f, h)) <= 20 && !blocked(f, h, q)) ok = true;
+    }
+    if (!ok) row[1]++;
+  }
+  return row;
+}));
+test('short of the final third the man on the ball has a team-mate to find', async () => {
+  const [n, iso] = sumUp(await SUPPORT());
+  assert.ok(iso / n <= 0.09, `isolated ${iso} of ${n} samples`);
+});
+
 // Shots from the side of the box: struck more than 9.16 m off the middle (outside the six-yard box's
 // width), where the shooter was when he struck it (as tests/e2-metrics.js finds it); and goals from
 // an angle go in at the far post at least as often as at the near one

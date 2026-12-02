@@ -83,7 +83,7 @@
   const RUN_ERR = 2; // his timing error: up to RUN_ERR x clamp((95 - att) / 100, 0.05, 0.4) s either way
   // s: a forward who has just played the ball short of the final third (TURN_D m) stands TURN_T s while
   // he turns, then looks again (in the final third he spins at once)
-  const TURN_T = 0.3; const TURN_D = 60;
+  const TURN_T = 0.4; const TURN_D = 60;
   const RUN_STALE = 0.1; // s: after the passer's moment, a run with no pass is given up
   const RUN_V = 1; // m/s towards goal: running in behind
   const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
@@ -177,6 +177,9 @@
       // by defender his man (-1 none), one man each; markT: when a side last chose (tests)
       markT: new Float64Array([-1, -1]), markBy: new Int8Array(22).fill(-1), markOf: new Int8Array(22).fill(-1),
       owner: -2, // ball owner last seen by the brain
+      // support for an isolated man on the ball (supportFor): per side, when last worked out, the two
+      // team-mates who come to show for it (-1 none)
+      supT: new Float64Array([-1, -1]), supA: new Int8Array([-1, -1]), supB: new Int8Array([-1, -1]), supC: new Int8Array([-1, -1]),
     };
     for (let p = 0; p < 22; p++) {
       // staggered: the 11 of a side are spread over the first half second
@@ -716,6 +719,13 @@
     if (br.reset[p] && (line - world.px[p]) * dir >= 0.5 && world.vx[p] * dir < 1) br.reset[p] = 0;
     const depth = side === 'home' ? b.x : W - b.x;
     const wideBall = Math.abs(b.y - GOAL_Y) > 18;
+    // the man on the ball has fewer than SUP_MIN open team-mates: the two best placed come to show
+    if (mateOwns && !br.run[p] && supportFor(world, side, owner, p)) {
+      supportSpot(world, p, side, owner, line);
+      world.tx[p] = XY.x; world.ty[p] = XY.y;
+      world.want[p] = top * (nearestOpp(world.px[owner], world.py[owner]) < SUP_PRESS ? RUN : SUP_V); world.ease[p] = 0;
+      return;
+    }
 
     if (role === 'FWD') {
       // on the last line, ready to go (the moment he has laid it off himself short of the final third,
@@ -801,6 +811,90 @@
     world.tx[p] = clamp(tx, 1, W - 1);
     world.ty[p] = clamp(ty, 1, H - 1);
     world.want[p] = want; world.ease[p] = ease;
+  }
+
+  // Support. A man on the ball with fewer than SUP_MIN team-mates within SUP_OPEN m to whom the lane
+  // is open (no opponent within SUP_LANE m of it) is short of options: the two nearest team-mates (not
+  // the keeper, not a man running in behind, not a forward or a centre-back with the ball in the other half) come
+  // to show for it. Worked out once a tick per side (supT); the two are woken at once.
+  const SUP_MIN = 2; const SUP_OPEN = 25; const SUP_LANE = 1.5; const SUP_TIGHT = 3; const SUP_D = 70;
+  const SUP_R0 = 8; const SUP_R1 = 18; // m from the man on the ball: where they show
+  const SUP_V = 0.68; const SUP_PRESS = 5; // share of top speed to get there (RUN with a man on him)
+  function laneOpen(world, side, ax, ay, x, y) {
+    const lo = side === 'home' ? 11 : 0;
+    const dx = x - ax; const dy = y - ay; const L = dx * dx + dy * dy || 1e-9;
+    for (let o = lo; o < lo + 11; o++) {
+      if (!world.on[o]) continue;
+      let t = ((world.px[o] - ax) * dx + (world.py[o] - ay) * dy) / L;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      if (hypot(ax + t * dx - world.px[o], ay + t * dy - world.py[o]) < SUP_LANE) return false;
+    }
+    return true;
+  }
+  // Is p one of the two who show for `owner` (side's man on the ball)?
+  function supportFor(world, side, owner, p) {
+    const br = world.brain; const k = side === 'home' ? 0 : 1;
+    if (br.supT[k] !== world.t) {
+      const wa = br.supA[k]; const wb = br.supB[k]; const wc = br.supC[k]; // (last tick's: already on their way)
+      br.supT[k] = world.t; br.supA[k] = -1; br.supB[k] = -1; br.supC[k] = -1;
+      const lo = firstOf(side); const ox = world.px[owner]; const oy = world.py[owner];
+      // (short of the final third, SUP_D m: in it the late runs, box runs and cut-back zone are the support)
+      if (world.entry[owner].slot.role !== 'GK' && world.ball.live && (side === 'home' ? ox : W - ox) < SUP_D) {
+        let open = 0;
+        for (let q = lo; q < lo + 11; q++) {
+          if (q === owner || !world.on[q]) continue;
+          if (hypot(world.px[q] - ox, world.py[q] - oy) <= SUP_OPEN && laneOpen(world, side, ox, oy, world.px[q], world.py[q])) open++;
+        }
+        if (open < SUP_MIN) {
+          const half = (side === 'home' ? ox : W - ox) > W / 2;
+          let d1 = Infinity; let d2 = Infinity; let d3 = Infinity;
+          for (let q = lo; q < lo + 11; q++) {
+            if (q === owner || !world.on[q] || br.run[q] || br.up[q]) continue;
+            const sl = world.entry[q].slot;
+            // (in the other half the forwards keep the last line, and the centre-backs stay as rest defence)
+            if (sl.role === 'GK' || (half && (sl.role === 'FWD' || (sl.role === 'DEF' && Math.abs(sl.y - 50) < 25)))) continue;
+            const d = hypot(world.px[q] - ox, world.py[q] - oy);
+            if (d < d1) { d3 = d2; br.supC[k] = br.supB[k]; d2 = d1; br.supB[k] = br.supA[k]; d1 = d; br.supA[k] = q; }
+            else if (d < d2) { d3 = d2; br.supC[k] = br.supB[k]; d2 = d; br.supB[k] = q; } else if (d < d3) { d3 = d; br.supC[k] = q; }
+          }
+          // (a third with a man right on the ball: SUP_TIGHT m)
+          let pd = 99;
+          for (let o = lo === 0 ? 11 : 0, e = o + 11; o < e; o++) if (world.on[o]) pd = Math.min(pd, hypot(world.px[o] - ox, world.py[o] - oy));
+          if (pd >= SUP_TIGHT) br.supC[k] = -1;
+          else if (br.supC[k] >= 0 && br.supC[k] !== p && br.supC[k] !== wa && br.supC[k] !== wb && br.supC[k] !== wc) br.nextOff[br.supC[k]] = Math.min(br.nextOff[br.supC[k]], world.t);
+          // (they look now, not at their next decision)
+          for (let j = 0; j < 2; j++) {
+            const q = j === 0 ? br.supA[k] : br.supB[k];
+            if (q >= 0 && q !== p && q !== wa && q !== wb && q !== wc) br.nextOff[q] = Math.min(br.nextOff[q], world.t);
+          }
+        }
+      }
+    }
+    return p === br.supA[k] || p === br.supB[k] || p === br.supC[k];
+  }
+  // Into XY: where p shows for the man on the ball: SUP_R0..SUP_R1 m from him, off his line to goal,
+  // onside, with the lane open (pitch control: passSafetyXY), not where the other supporter goes, and
+  // not far from where p is.
+  const SUP_ANG = 10;
+  function supportSpot(world, p, side, owner, line) {
+    const br = world.brain; const k = side === 'home' ? 0 : 1; const dir = dirOf(side);
+    const ox = world.px[owner]; const oy = world.py[owner];
+    const other = br.supA[k] === p ? br.supB[k] : br.supA[k]; const third = br.supC[k] === p ? br.supB[k] : br.supC[k];
+    loadOpp(world, side);
+    let best = -Infinity; XY.x = world.px[p]; XY.y = world.py[p];
+    for (let r = SUP_R0; r <= SUP_R1 + 0.01; r += (SUP_R1 - SUP_R0) / 2) {
+      for (let a = 0; a < SUP_ANG; a++) {
+        const ang = (a * 2 * Math.PI) / SUP_ANG + 0.3;
+        const x = clamp(ox + Math.cos(ang) * r * dir, 2, W - 2); const y = clamp(oy + Math.sin(ang) * r, 2, H - 2);
+        if ((x - (line - dir)) * dir > 0) continue; // (onside)
+        let s = Shape.passSafetyXY(ox, oy, x, y, OX, OY, OS, nOpp, false);
+        s += 0.004 * (x - ox) * dir; // (a ball forward rather than back, all else equal)
+        s -= 0.006 * hypot(x - world.px[p], y - world.py[p]);
+        if (other >= 0 && hypot(x - world.tx[other], y - world.ty[other]) < 8) s -= 0.3;
+        if (third >= 0 && third !== other && hypot(x - world.tx[third], y - world.ty[third]) < 8) s -= 0.3;
+        if (s > best) { best = s; XY.x = x; XY.y = y; }
+      }
+    }
   }
 
   // The far-post man: of the forwards not on the ball, the one furthest across from it.
