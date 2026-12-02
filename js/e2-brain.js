@@ -81,9 +81,10 @@
   const RUN_LEAD = 0.4; // s: a runner breaks this long before the passer looks up...
   const RUN_EARLY = 3; // ...a less clever one earlier: + RUN_EARLY x clamp((90 - att) / 100, 0, 0.4) s
   const RUN_ERR = 2; // his timing error: up to RUN_ERR x clamp((95 - att) / 100, 0.05, 0.4) s either way
-  // s: a forward who has just played the ball short of the final third (TURN_D m) stands TURN_T s while
-  // he turns, then looks again (in the final third he spins at once)
-  const TURN_T = 0.4; const TURN_D = 60;
+  // s: a forward who has just played the ball within TURN_D m of his own goal (to just inside the final
+  // third: 60 until quicker acceleration made his wall passes too sure) stands TURN_T s while he turns,
+  // then looks again (nearer goal he spins at once)
+  const TURN_T = 0.4; const TURN_D = 75;
   const RUN_STALE = 0.1; // s: after the passer's moment, a run with no pass is given up
   const RUN_V = 1; // m/s towards goal: running in behind
   const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...

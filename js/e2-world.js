@@ -116,11 +116,16 @@
     return f >= 1 ? Sim.eff(entry, stat) : (Sim.eff(entry, stat) / f) * (1 - TIRED_TECH * (1 - f));
   }
 
-  // a point of pace off 75 is ACC_PAC of acceleration: quicker men get away, turn and recover quicker
-  const ACC_PAC = 0.01;
+  // a point of pace off ACC_REF is ACC_PAC of acceleration: quicker men get away, turn and recover
+  // quicker - the first yards are where a quick man gets in behind and a slow one is caught. ACC_REF is
+  // the outfield pool's mean pace (79.8), so the spread widens without the average man speeding up.
+  // (Until the pace follow-up 0.01 off 75, clamped 0.8..1.2: pace 93 against 55 made 1.58-1.67 of the
+  // through balls on fresh seeds, against the bar of 1.59.) A keeper keeps that older, narrower scale:
+  // his reach off his line is calibrated on it.
+  const ACC_PAC = 0.0175; const ACC_REF = 80; const ACC_LO = 0.65; const ACC_HI = 1.35;
   function speedOf(world, p, entry) {
     const pac = Sim.eff(entry, 'pac');
-    world.accK[p] = clamp(1 + (pac - 75) * ACC_PAC, 0.8, 1.2);
+    world.accK[p] = entry.slot.role === 'GK' ? clamp(1 + (pac - 75) * 0.01, 0.8, 1.2) : clamp(1 + (pac - ACC_REF) * ACC_PAC, ACC_LO, ACC_HI);
     let v = Shape.topSpeed(pac);
     if (world.ball.owner === p) {
       const dri = effTech(entry, 'dri'); // (as the brain judges his carry: Rules.eff)
