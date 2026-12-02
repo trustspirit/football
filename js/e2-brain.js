@@ -179,7 +179,7 @@
       owner: -2, // ball owner last seen by the brain
       // support for an isolated man on the ball (supportFor): per side, when last worked out, the two
       // team-mates who come to show for it (-1 none)
-      supT: new Float64Array([-1, -1]), supA: new Int8Array([-1, -1]), supB: new Int8Array([-1, -1]), supC: new Int8Array([-1, -1]),
+      supT: new Float64Array([-1, -1]), supA: new Int8Array([-1, -1]), supB: new Int8Array([-1, -1]), supC: new Int8Array([-1, -1]), supO: new Int8Array([-1, -1]), supOn: new Float64Array([-9, -9]),
     };
     for (let p = 0; p < 22; p++) {
       // staggered: the 11 of a side are spread over the first half second
@@ -723,7 +723,7 @@
     if (mateOwns && !br.run[p] && supportFor(world, side, owner, p)) {
       supportSpot(world, p, side, owner, line);
       world.tx[p] = XY.x; world.ty[p] = XY.y;
-      world.want[p] = top * (nearestOpp(world.px[owner], world.py[owner]) < SUP_PRESS ? RUN : SUP_V); world.ease[p] = 0;
+      world.want[p] = top * (nearestOpp(world.px[owner], world.py[owner]) < SUP_PRESS ? Math.max(RUN, SUP_V) : SUP_V); world.ease[p] = 0;
       return;
     }
 
@@ -838,9 +838,13 @@
   // is open (no opponent within SUP_LANE m of it) is short of options: the two nearest team-mates (not
   // the keeper, not a man running in behind, not a forward or a centre-back with the ball in the other half) come
   // to show for it. Worked out once a tick per side (supT); the two are woken at once.
-  const SUP_MIN = 2; const SUP_OPEN = 25; const SUP_LANE = 1.5; const SUP_TIGHT = 3; const SUP_D = 70;
+  const SUP_MIN = 2; const SUP_OPEN = 18; const SUP_LANE = 1.5; const SUP_TIGHT = 3; const SUP_D = 70; const SUP_D2 = 88;
+  const SUP_EDGE0 = 18; const SUP_EDGE1 = 28; const SUP_EDGE = 0.25; // m from goal, and the score a spot there gets
   const SUP_LAST = 10; const SUP_R0 = 8; const SUP_R1 = 18; // m from the man on the ball: where they show
-  const SUP_V = 0.68; const SUP_PRESS = 5; // share of top speed to get there (RUN with a man on him)
+  const SUP_V = 0.76; const SUP_PRESS = 5; // share of top speed to get there (at least RUN with a man on him)
+  const SUP_GAVE = 3; // s: a man who had the ball this recently is not called back to show for it
+  const SUP_HOLD = 1.5; // s: once called, the same men keep showing for the same carrier
+  const SUP_NEAR = 12; // m: with no team-mate nearer than this he is alone, whatever the lanes
   function laneOpen(world, side, ax, ay, x, y) {
     const lo = side === 'home' ? 11 : 0;
     const dx = x - ax; const dy = y - ay; const L = dx * dx + dy * dy || 1e-9;
@@ -857,16 +861,25 @@
     const br = world.brain; const k = side === 'home' ? 0 : 1;
     if (br.supT[k] !== world.t) {
       const wa = br.supA[k]; const wb = br.supB[k]; const wc = br.supC[k]; // (last tick's: already on their way)
-      br.supT[k] = world.t; br.supA[k] = -1; br.supB[k] = -1; br.supC[k] = -1;
+      br.supT[k] = world.t;
+      // (hysteresis: once called, the same two keep showing for the same man for SUP_HOLD s)
+      if (wa >= 0 && br.supO[k] === owner && world.t - br.supOn[k] < SUP_HOLD) return p === wa || p === wb || p === wc;
+      br.supA[k] = -1; br.supB[k] = -1; br.supC[k] = -1;
       const lo = firstOf(side); const ox = world.px[owner]; const oy = world.py[owner];
       // (short of the final third, SUP_D m: in it the late runs, box runs and cut-back zone are the support)
-      if (world.entry[owner].slot.role !== 'GK' && world.ball.live && (side === 'home' ? ox : W - ox) < SUP_D) {
-        let open = 0;
+      // (in the final third, up to SUP_D2 m, only a man with nobody near him, and only midfielders and
+      // full-backs come: the forwards and centre-backs keep their runs and their posts)
+      const od = side === 'home' ? ox : W - ox; const fin = od >= SUP_D;
+      if (world.entry[owner].slot.role !== 'GK' && world.ball.live && od < SUP_D2) {
+        let open = 0; let near = 99;
         for (let q = lo; q < lo + 11; q++) {
           if (q === owner || !world.on[q]) continue;
-          if (hypot(world.px[q] - ox, world.py[q] - oy) <= SUP_OPEN && laneOpen(world, side, ox, oy, world.px[q], world.py[q])) open++;
+          const dq = hypot(world.px[q] - ox, world.py[q] - oy);
+          if (world.entry[q].slot.role !== 'GK' && dq < near) near = dq;
+          if (dq <= SUP_OPEN && laneOpen(world, side, ox, oy, world.px[q], world.py[q])) open++;
         }
-        if (open < SUP_MIN) {
+        if (fin ? near > SUP_NEAR : open < SUP_MIN || near > SUP_NEAR) {
+          br.supO[k] = owner; br.supOn[k] = world.t;
           const half = (side === 'home' ? ox : W - ox) > W / 2;
           // (the furthest forward up holds the last line wherever the ball is)
           let top = -1; let td = -Infinity;
@@ -882,6 +895,9 @@
             // (in the other half the forwards keep the last line, and the centre-backs stay as rest defence)
             if (q === top || sl.role === 'GK' || (half && (sl.role === 'FWD' || (sl.role === 'DEF' && Math.abs(sl.y - 50) < 25)))) continue;
             if (sl.role === 'FWD' && (Rules.offsideLine(world, side) - world.px[q]) * dirOf(side) < SUP_LAST) continue; // (nor one on it, SUP_LAST m)
+            if (fin && !(sl.role === 'MID' || (sl.role === 'DEF' && Math.abs(sl.y - 50) >= 25))) continue;
+            if (fin && hypot(goalX(side) - world.px[q], GOAL_Y - world.py[q]) <= MID_MAX) continue; // (a man at the edge of the box stays there for the lay-off)
+            if (world.t >= br.onT[q] && world.t - br.onT[q] < SUP_GAVE) continue; // (the man who just gave it him goes on with his own move)
             const d = hypot(world.px[q] - ox, world.py[q] - oy);
             if (d < d1) { d3 = d2; br.supC[k] = br.supB[k]; d2 = d1; br.supB[k] = br.supA[k]; d1 = d; br.supA[k] = q; }
             else if (d < d2) { d3 = d2; br.supC[k] = br.supB[k]; d2 = d; br.supB[k] = q; } else if (d < d3) { d3 = d; br.supC[k] = q; }
@@ -919,6 +935,8 @@
         let s = Shape.passSafetyXY(ox, oy, x, y, OX, OY, OS, nOpp, false);
         s += 0.004 * (x - ox) * dir; // (a ball forward rather than back, all else equal)
         s -= 0.006 * hypot(x - world.px[p], y - world.py[p]);
+        // (a midfielder in the final third shows at the edge of the box: the lay-off he can hit first time)
+        if (world.entry[p].slot.role === 'MID') { const gd = hypot(goalX(side) - x, GOAL_Y - y); if (gd >= SUP_EDGE0 && gd <= SUP_EDGE1) s += SUP_EDGE; }
         if (other >= 0 && hypot(x - world.tx[other], y - world.ty[other]) < 8) s -= 0.3;
         if (third >= 0 && third !== other && hypot(x - world.tx[third], y - world.ty[third]) < 8) s -= 0.3;
         if (s > best) { best = s; XY.x = x; XY.y = y; }

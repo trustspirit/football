@@ -1635,25 +1635,30 @@ const SUPPORT = lazy(() => pool(1, 41, (c, s) => {
     }
     return false;
   };
-  const row = [0, 0]; // samples, isolated
+  const row = [0, 0, 0]; // samples, isolated, nobody within 15 m
   for (let f = 0; f < tr.n; f += 5) {
     let h = -1; for (let p = 0; p < 22; p++) if (tr.flags[f * 22 + p] & c.Track.HAS_BALL) h = p;
     if (h < 0 || h % 11 === 0) continue;
     const d = h < 11 ? X(f, h) : c.W - X(f, h);
     if (d >= 70) continue;
     row[0]++;
-    let ok = false;
-    for (let q = h < 11 ? 0 : 11, e = q + 11; q < e && !ok; q++) {
-      if (q === h || tr.pos[f * 44 + 2 * q] === OFF) continue;
-      if (Math.hypot(X(f, q) - X(f, h), Y(f, q) - Y(f, h)) <= 20 && !blocked(f, h, q)) ok = true;
+    let ok = false; let near = Infinity;
+    for (let q = h < 11 ? 0 : 11, e = q + 11; q < e; q++) {
+      if (q === h || q % 11 === 0 || tr.pos[f * 44 + 2 * q] === OFF) continue;
+      const d = Math.hypot(X(f, q) - X(f, h), Y(f, q) - Y(f, h));
+      near = Math.min(near, d);
+      if (!ok && d <= 20 && !blocked(f, h, q)) ok = true;
     }
     if (!ok) row[1]++;
+    if (near > 15) row[2]++;
   }
   return row;
 }));
 test('short of the final third the man on the ball has a team-mate to find', async () => {
-  const [n, iso] = sumUp(await SUPPORT());
+  const [n, iso, alone] = sumUp(await SUPPORT());
   assert.ok(iso / n <= 0.09, `isolated ${iso} of ${n} samples`);
+  // (the user's own words: nobody around him, no outfield team-mate within 15 m: 9.3 %; 12.1 % at 418348b)
+  assert.ok(alone / n <= 0.105, `nobody within 15 m in ${alone} of ${n} samples`);
 });
 
 // The wide outlet: with a winger on the ball out wide in the other half, his full-back comes level
