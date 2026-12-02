@@ -839,7 +839,7 @@
   // the keeper, not a man running in behind, not a forward or a centre-back with the ball in the other half) come
   // to show for it. Worked out once a tick per side (supT); the two are woken at once.
   const SUP_MIN = 2; const SUP_OPEN = 25; const SUP_LANE = 1.5; const SUP_TIGHT = 3; const SUP_D = 70;
-  const SUP_R0 = 8; const SUP_R1 = 18; // m from the man on the ball: where they show
+  const SUP_LAST = 10; const SUP_R0 = 8; const SUP_R1 = 18; // m from the man on the ball: where they show
   const SUP_V = 0.68; const SUP_PRESS = 5; // share of top speed to get there (RUN with a man on him)
   function laneOpen(world, side, ax, ay, x, y) {
     const lo = side === 'home' ? 11 : 0;
@@ -868,12 +868,20 @@
         }
         if (open < SUP_MIN) {
           const half = (side === 'home' ? ox : W - ox) > W / 2;
+          // (the furthest forward up holds the last line wherever the ball is)
+          let top = -1; let td = -Infinity;
+          for (let q = lo; q < lo + 11; q++) {
+            if (!world.on[q] || world.entry[q].slot.role !== 'FWD') continue;
+            const d = side === 'home' ? world.px[q] : W - world.px[q];
+            if (d > td) { td = d; top = q; }
+          }
           let d1 = Infinity; let d2 = Infinity; let d3 = Infinity;
           for (let q = lo; q < lo + 11; q++) {
             if (q === owner || !world.on[q] || br.run[q] || br.up[q]) continue;
             const sl = world.entry[q].slot;
             // (in the other half the forwards keep the last line, and the centre-backs stay as rest defence)
-            if (sl.role === 'GK' || (half && (sl.role === 'FWD' || (sl.role === 'DEF' && Math.abs(sl.y - 50) < 25)))) continue;
+            if (q === top || sl.role === 'GK' || (half && (sl.role === 'FWD' || (sl.role === 'DEF' && Math.abs(sl.y - 50) < 25)))) continue;
+            if (sl.role === 'FWD' && (Rules.offsideLine(world, side) - world.px[q]) * dirOf(side) < SUP_LAST) continue; // (nor one on it, SUP_LAST m)
             const d = hypot(world.px[q] - ox, world.py[q] - oy);
             if (d < d1) { d3 = d2; br.supC[k] = br.supB[k]; d2 = d1; br.supB[k] = br.supA[k]; d1 = d; br.supA[k] = q; }
             else if (d < d2) { d3 = d2; br.supC[k] = br.supB[k]; d2 = d; br.supB[k] = q; } else if (d < d3) { d3 = d; br.supC[k] = q; }
