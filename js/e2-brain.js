@@ -119,6 +119,7 @@
   // Offside: the passer sees a man sprinting in behind where he was LAG s ago (the eye lags a fast
   // runner), and in MISREAD of his decisions (less for good passers) does not see one running in
   // behind up to MISREAD_M m past the line; a man drifting back from offside he always sees.
+  const BLK_L = 3; const BLK_W = 1.2; const BLK_RISK = 0.6; // (onBall: a pass into the man on him)
   const LAG = 0.5;
   const TRACK_M = 0.5; const TRACK_T = 0.5; const RUN_OFF = 0.3; // (offBall: the line read every TRACK_T s)
   const MISREAD = 0.5;
@@ -439,6 +440,17 @@
       if (len > AIR_MIN) {
         const sa = Shape.passSafetyXY(bx, by, x, y, OX, OY, OS, nOpp, true) * AIR_K; // harder to control
         if (sa > s || len > GROUND_MAX) { s = sa; air = 1; } // (a long one along the ground dies on the way)
+      }
+      if (!air) {
+        // a man closing him down stands across the first BLK_L m of it: the ball may hit him (the
+        // lane model gives him no time to react; at the kick he does not need any)
+        const L = Math.min(BLK_L, len); const ux = (x - bx) / len; const uy = (y - by) / len;
+        for (let k = 0; k < nOpp; k++) {
+          const t = (OX[k] - bx) * ux + (OY[k] - by) * uy;
+          if (t <= 0 || t > L + BLK_W) continue;
+          const d = Math.abs((OX[k] - bx) * uy - (OY[k] - by) * ux);
+          if (d < BLK_W) s *= 1 - BLK_RISK * (1 - d / BLK_W);
+        }
       }
       if (CAH[c]) {
         // into space: the receiver has to get there too (he is already moving, so a short reaction)

@@ -64,6 +64,7 @@
   const RECV_TOL = 0.8; // m: his meeting point still lies on the ball's line
   const BLOCK_T = 2; // ticks after the kick a pass is past a man before he can react...
   const BLOCK_K = 0.35; // ...his share of the usual cut-out chance then
+  const DEFL_V = 4; const DEFL_ANG = 1.1; const DEFL_K0 = 0.3; const DEFL_K1 = 0.4; // ...and it comes off him: m/s, rad off its line, share of its pace kept
   const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
   const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
   const SLICE = 0.45; const SLICE_R = 1.5; const SLICE_D = 4; // clearances sliced behind (sliced)
@@ -666,6 +667,19 @@
     if (!CAND.length) return;
     const win = CAND.length === 1 ? CAND[0] : Rules.contest(w, CAND, air ? 'air' : 'ground');
     if (air) for (let i = 0; i < CAND.length; i++) M.jumpN[CAND[i]] = 6;
+    // a pass struck into a man closing the passer down (BLOCK_T ticks): it comes off him, not to his
+    // feet - a deflection, loose, slower and off its line (only a slow one he can stop dead)
+    if (!air && fl.type === PASS && sideOf(win) !== fl.side && M.n - M.kickN <= BLOCK_T && speed > DEFL_V
+      && w.entry[win].slot.role !== 'GK') {
+      M.emit({ type: 'intercept', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(win), blocked: true });
+      if (M.offN) { M.OFF.fill(0); M.offN = 0; }
+      const a = Math.atan2(b.vy, b.vx) + (rng() - 0.5) * 2 * DEFL_ANG;
+      const sp = speed * (DEFL_K0 + DEFL_K1 * rng());
+      segDist(M.pbx, M.pby, b.x, b.y, w.px[win], w.py[win]);
+      b.x = SEG.x; b.y = SEG.y; b.owner = -1; b.last = win;
+      kickLoose(M, win, b.x + Math.cos(a) * sp, b.y + Math.sin(a) * sp, sp, 0);
+      return;
+    }
     // he takes it where it reached him on its way
     segDist(M.pbx, M.pby, b.x, b.y, w.px[win], w.py[win]);
     b.x = SEG.x; b.y = SEG.y;
