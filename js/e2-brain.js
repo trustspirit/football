@@ -223,6 +223,9 @@
       for (let q = lo; q < lo + 11; q++) unmark(br, q);
       // (a counter needs the ball won from the other side: not the first touch of the match)
       br.ctrT = br.possSide && world.ball.live && counterChance(world, o) ? world.t : -1e9;
+      // (whatever either side had going - a reset, its third man, the forwards' drop, the runs of the
+      // side that has lost it - is over)
+      if (br.possSide) clearRuns(br, br.possSide);
       br.possSide = sideOf(o); br.possT = world.t;
     }
     if (o !== br.owner) {
@@ -233,6 +236,19 @@
         br.beat.fill(0);
       }
     }
+  }
+
+  // The run state that belongs to a passage of play: both sides' reset (its window, its third man, the
+  // forwards' drop) and the runs of the side `side` ('home', 'away' or 'all').
+  function clearRuns(br, side) {
+    br.rsT[0] = br.rsT[1] = br.tmT[0] = br.tmT[1] = -1e9;
+    br.rsTo[0] = br.rsTo[1] = br.rsFrom[0] = br.rsFrom[1] = br.tm[0] = br.tm[1] = -1;
+    const lo = side === 'away' ? 11 : 0; const hi = side === 'home' ? 11 : 22;
+    for (let p = lo; p < hi; p++) { br.run[p] = 0; br.runFor[p] = -1; br.reset[p] = 0; }
+  }
+  // The ball is dead (a restart is being set up, a kick-off, half time): it is all over, both sides.
+  function deadBall(world) {
+    if (world.brain) clearRuns(world.brain, 'all');
   }
 
   // A counter: won back in open play in his own CTR_D m, with no more than CTR_BEHIND outfield
@@ -1373,7 +1389,7 @@
     br.upT = world.t;
   }
 
-  const api = { DBG, setPieceUp, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
+  const api = { DBG, setPieceUp, deadBall, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Brain = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

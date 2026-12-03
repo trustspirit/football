@@ -338,3 +338,31 @@ test('mirrored for the away side: he passes to the free man', () => {
   const free = share(w, 17, (o) => o.action === 'pass' && o.to === 18);
   assert.ok(free > 0.8, `away, pas 85: free man ${free}`);
 });
+
+test('a reset, its third man and the runs do not outlive the passage: cleared when the ball is lost and when it goes dead', () => {
+  const arm = (w) => {
+    const br = w.brain;
+    br.rsT[0] = w.t; br.rsTo[0] = 5; br.rsFrom[0] = 6; br.tm[0] = 7; br.tmT[0] = w.t;
+    br.run[9] = 1; br.runFor[9] = 6; br.reset[10] = 1;
+  };
+  const cleared = (w, what) => {
+    const br = w.brain;
+    assert.equal(br.tm[0], -1, `${what}: third man`);
+    assert.equal(br.rsTo[0], -1, `${what}: the reset's receiver`);
+    assert.ok(w.t - br.rsT[0] > 100, `${what}: the reset window (the forwards' drop)`);
+    assert.equal(br.run[9], 0, `${what}: the run in behind`);
+    assert.equal(br.reset[10], 0, `${what}: the dead run`);
+  };
+  // possession lost: the other side has it
+  const w = scene([[5, 40, 30], [6, 50, 34], [7, 55, 40], [9, 70, 34], [10, 68, 20], [13, 52, 34]]);
+  giveBall(w, 6); Brain.offBall(w, 9);
+  arm(w);
+  giveBall(w, 13); Brain.offBall(w, 9);
+  cleared(w, 'possession lost');
+  // a dead ball (a restart being set up, a kick-off, half time)
+  const w2 = scene([[5, 40, 30], [6, 50, 34], [7, 55, 40], [9, 70, 34], [10, 68, 20]]);
+  giveBall(w2, 6); Brain.offBall(w2, 9);
+  arm(w2);
+  Brain.deadBall(w2);
+  cleared(w2, 'dead ball');
+});

@@ -433,6 +433,7 @@
     M.phase = SETUP;
     b.owner = -1; b.live = false;
     M.fl.type = Play.NONE; M.sh.on = false; M.toAtt = -1; M.oneTime = -1;
+    Brain.deadBall(w); // (no run, reset or third man lives through a dead ball)
     if (M.offN) { M.OFF.fill(0); M.offN = 0; }
     w.poss = side;
     M.BOX.fill(-1); M.MARK.fill(-1);
