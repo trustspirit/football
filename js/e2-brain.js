@@ -43,7 +43,7 @@
   const PAT_R = 2.5; const FWD_R = 2;
   const TM_K = 1.5; const TM_T = 3; const TM_AHEAD = 16; const TM_LINE = 3;
   let pressedNow = false;
-  const BACK_V = 0.3; const RESET_LEN = 20;
+  const BACK_V = 0.3; const RESET_LEN = 20; const RESET_END = 20;
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
   const SOFT = 8; // softmax sharpness on scores (divided by the vision temperature T)
   const T0 = 1.6; const T1 = 30; // vision temperature T = T0 - (pas - 60) / T1 (0.3..2.2): good passers pick the best
@@ -318,7 +318,9 @@
     const gx = goalX(side);
     const len = hypot(x - bx, y - by);
     // (closed down, ground given up going back counts BACK_V: the reset keeps the ball)
-    const bk = pressedNow && kind !== 2 && len <= RESET_LEN ? BACK_V : 1; // (a short one, to the outlet: not 40 m back to the centre-backs)
+    // (a short one, to the outlet: not 40 m back to the centre-backs; and not in the last RESET_END m,
+    // where closed down he crosses, cuts it back or shoots rather than give the ground up)
+    const bk = pressedNow && kind !== 2 && len <= RESET_LEN && (side === 'home' ? bx : W - bx) < W - RESET_END ? BACK_V : 1;
     const adv0 = (x - bx) * dir; const adv = adv0 < 0 ? adv0 * bk : adv0;
     const gain0 = hypot(gx - bx, GOAL_Y - by) - hypot(gx - x, GOAL_Y - y); const gain = gain0 < 0 ? gain0 * bk : gain0;
     const room = clamp(nearestOpp(x, y) / 8, 0, 1);
