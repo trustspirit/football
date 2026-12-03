@@ -423,10 +423,27 @@ test('leaving or replaying mid-match stops the old engine', async () => {
   assert.deepEqual(game.errors, []);
 });
 
+// The first game seed from `from` (at most n of them) whose Engine 2 match, teams 5, has a red card
+// and at least two substitutions: worked out on the match the game starts (run straight to the end),
+// so any change to the engine finds its own seed instead of breaking a hardcoded one.
+async function seedWithRed(from, n) {
+  for (let s = from; s < from + n; s++) {
+    const g = createGame(s, E2_OPT);
+    g.Match.start(homeOf(5), awayOf(5));
+    await g.frame();
+    const m = g.Match.debug().player.match;
+    m.advance(Infinity);
+    const red = m.events.some((e) => e.type === 'foul' && (e.card === 'red' || e.card === 'second-yellow'));
+    if (red && m.events.filter((e) => e.type === 'sub').length >= 2) return s;
+  }
+  return -1;
+}
+
 test('engine 2: a sent-off player walks off and disappears, a substitute takes over his token', async () => {
-  // seed 3325 / teams 5: a red card and substitutions
-  // (3006 until the Task 11 calibration, then 3028, 3033, 3035, 3043, 3120, 3140, 3141, 3144, 3153, 3155, 3156, 3175, 3186, 3202, 3210, 3241, 3243, 3247, 3265, 3268, 3274, 3295, 3296, 3306 and 3310 until later rounds changed the matches)
-  const game = createGame(3325, E2_OPT);
+  // the first seed from 3000 with a red card and substitutions (about one match in 15 has a red)
+  const seed = await seedWithRed(3000, 300);
+  assert.ok(seed >= 0, 'no match with a sending-off in 300 seeds');
+  const game = createGame(seed, E2_OPT);
   game.setSpeed(4);
   game.Match.start(homeOf(5), awayOf(5));
   const d = game.Match.debug();

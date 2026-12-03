@@ -11,6 +11,7 @@ global.window = global;
 require('../js/players.js');
 require('../js/formations.js');
 const Engine = require('../js/engine.js');
+const Brain = require('../js/e2-brain.js');
 const Shape = require('../js/shape.js');
 const Track = require('../js/e2-track.js');
 
@@ -149,6 +150,52 @@ function addStats(acc, r) {
   acc.n = (acc.n || 0) + 1;
 }
 
+// Measures that need many matches to be read fairly (they were fixed-seed tests in tests/*.test.js,
+// where a few dozen matches left their bars inside the noise): open-play goals against xG, the time
+// players spend above 5.5 m/s, goals from an angle at the far post against the near one, goals from
+// the 76th minute, shots on the counter.
+function extra(r, live, acc) {
+  const tr = r.track; const S = Track.SCALE; const ev = r.events;
+  // above 5.5 m/s: every frame step of every player on the pitch
+  for (let p = 0; p < 22; p++) {
+    for (let i = 1; i < tr.n; i++) {
+      const a = tr.pos[(i - 1) * 44 + 2 * p]; const b = tr.pos[i * 44 + 2 * p];
+      if (a === Track.OFF || b === Track.OFF) continue;
+      const v = Math.hypot(b - a, tr.pos[i * 44 + 2 * p + 1] - tr.pos[(i - 1) * 44 + 2 * p + 1]) / S / 0.1;
+      acc.mvN = (acc.mvN || 0) + 1;
+      if (v > 5.5) acc.mvFast = (acc.mvFast || 0) + 1;
+    }
+  }
+  const X = (f, p) => tr.pos[f * 44 + 2 * p] / S; const Y = (f, p) => tr.pos[f * 44 + 2 * p + 1] / S;
+  const owner = (f) => { for (let p = 0; p < 22; p++) if (tr.flags[f * 22 + p] & Track.HAS_BALL) return p; return -1; };
+  for (const e of ev) {
+    if (e.type === 'goal') { acc.gAll = (acc.gAll || 0) + 1; if (e.minute >= 76) acc.gLate = (acc.gLate || 0) + 1; }
+    if (!SHOTS.has(e.type) || e.kind === 'penalty') continue;
+    acc.oXg = (acc.oXg || 0) + e.xg; if (e.type === 'goal') acc.oGoals = (acc.oGoals || 0) + 1;
+    if (e.kind === 'freekick') continue;
+    // on the counter: won in open play in the shooting side's own 60 m, shot within 15 s and 25 m on
+    const home = e.side === 'home'; const depth = (x) => (home ? x : W - x);
+    const f = Math.round(e.t * 10);
+    for (let k = f - 1; k >= 0 && f - k <= 150 && live[k]; k--) {
+      const o = owner(k);
+      if (o >= 0 && (o < 11) !== home) {
+        const won = depth(ballX(tr, k + 1));
+        if (won < 60 && depth(ballX(tr, f)) - won > 25) acc.counter = (acc.counter || 0) + 1;
+        break;
+      }
+    }
+    // from an angle (more than 9.16 m off the middle where he struck it): in at the far post or the near
+    if (e.drift) continue;
+    const p = home ? e.from : 11 + e.from;
+    let g = f; const g1 = g - 60;
+    while (g > g1 && g > 0 && Math.hypot(ballX(tr, g) - X(g, p), ballY(tr, g) - Y(g, p)) > 1.6) g--;
+    if (g <= g1) continue;
+    const off = Y(g, p) - H / 2;
+    if (Math.abs(off) <= 9.16 || e.type !== 'goal') continue;
+    if ((ballY(tr, f) - H / 2) * off < 0) acc.far = (acc.far || 0) + 1; else acc.near = (acc.near || 0) + 1;
+  }
+}
+
 // ---------- skill setups (as tests/e2-baseline.js) ----------
 const clones = (over = {}, roles = null, idx = null) => global.FORMATIONS['4-3-3'].map((slot, i) => {
   const player = { id: `c${i}`, name: `C${i}`, ko: 'C', short: 'C', pos: slot.role, ovr: 75, att: 75, pas: 75, def: 75, pac: 75, dri: 75, phy: 75, fk: 75, sho: 75 };
@@ -198,15 +245,30 @@ if (!isMainThread) {
     const home = lineup('4-3-3', STRONG); const away = lineup('4-4-2', WEAKER);
     const acc = { passN: 0, risky: 0, ignored: 0, carry30: 0, carry20: 0, carries: 0, shotN: 0, shot40: 0, shot35: 0, shot30: 0, shotDist: 0, shotOut: 0, shotOutFk: 0, goalOut: 0,
       dist0: 0, dist1: 0, dist2: 0, dist3: 0, dist4: 0, dist5: 0, dist6: 0, ms: 0, ticks: 0, live: 0 };
+    // the pass mix at the moment of the decision: forward within 45 degrees of straight on, backward
+    // within 45 of straight back, the rest sideways (keepers' passes left out)
+    const onBall = Brain.onBall;
+    Brain.onBall = (w, p, out) => {
+      const o = onBall(w, p, out);
+      if (o.action === 'pass' && w.entry[p].slot.role !== 'GK') {
+        const a = Math.atan2(Math.abs(o.ty - w.ball.y), (o.tx - w.ball.x) * (p < 11 ? 1 : -1)) * 180 / Math.PI;
+        acc.pmN = (acc.pmN || 0) + 1;
+        if (a < 45) acc.pmF = (acc.pmF || 0) + 1; else if (a > 135) acc.pmB = (acc.pmB || 0) + 1;
+      }
+      return o;
+    };
+    const live = [];
     for (let s = from; s < to; s++) {
       const t0 = process.hrtime.bigint();
       const m = Engine.create(home, away, s);
       // tick by tick, to time the ball in play (spec 5.3: about 20 min of play, dead time kept short)
-      while (!m.done) { m.advance(m.t + 0.1); acc.ticks++; if (m.world.ball.live) acc.live++; }
+      live.length = 0; live.push(0);
+      while (!m.done) { m.advance(m.t + 0.1); acc.ticks++; if (m.world.ball.live) acc.live++; live.push(m.world.ball.live ? 1 : 0); }
       const r = m.result();
       acc.ms += Number(process.hrtime.bigint() - t0) / 1e6;
       addStats(acc, r);
       screen(r, home, away, acc);
+      extra(r, live, acc);
       if (r.score.home + r.score.away >= 8) acc.big8 = (acc.big8 || 0) + 1; // (the tail: matches of 8 goals or more)
       // scorers by role (and the centre-forwards: a FWD slot within 25 of the middle)
       for (const e of r.events) {
@@ -215,6 +277,21 @@ if (!isMainThread) {
         acc['g' + sl.role] = (acc['g' + sl.role] || 0) + 1; acc.gN = (acc.gN || 0) + 1;
         if (sl.role === 'FWD' && Math.abs(sl.y - 50) < 25) acc.gCF = (acc.gCF || 0) + 1;
         else if (sl.role === 'FWD') acc.gWF = (acc.gWF || 0) + 1; // a wide forward (the 4-3-3 wingers)
+      }
+    }
+    parentPort.postMessage(acc);
+  } else if (mode === 'spread') {
+    // every formation pairing, the strong side and the weaker one: goals by the scorer's role, headers
+    const forms = Object.keys(global.FORMATIONS);
+    const acc = {};
+    for (let s = from; s < to; s++) {
+      const home = lineup(forms[s % 4], STRONG); const away = lineup(forms[(s >> 2) % 4], WEAKER);
+      for (const e of Engine.simulate(home, away, 31000 + s).events) {
+        if (e.type !== 'goal' || e.drift) continue;
+        const role = (e.side === 'home' ? home : away)[e.from].slot.role;
+        acc[role === 'FWD' ? 'f' : role === 'MID' ? 'm' : 'd'] = (acc[role === 'FWD' ? 'f' : role === 'MID' ? 'm' : 'd'] || 0) + 1;
+        acc.n = (acc.n || 0) + 1;
+        if (e.kind === 'header') acc.h = (acc.h || 0) + 1;
       }
     }
     parentPort.postMessage(acc);
@@ -282,7 +359,20 @@ async function matches(N) {
     ['shots from outside the box %', (100 * a.shotOut) / a.shotN, 18, 30],
     ['risky completed passes % (safety < 0.3)', (100 * a.risky) / a.passN, 0, 8],
     ['more open mate ignored %', (100 * a.ignored) / a.passN, 0, 8],
+    ['open-play goals / xG', a.oGoals / a.oXg, 0.8, 1.25],
+    ['players above 5.5 m/s, % of the time', (100 * a.mvFast) / a.mvN, 0, 15],
+    ['goals from an angle, far post / near post', (a.far || 0) / (a.near || 1), 1, 99],
+    ["goals from the 76th minute %", (100 * (a.gLate || 0)) / a.gAll, 13, 100],
+    ['shots on the counter a match', (a.counter || 0) / N, 0.5, 99],
+    ['passes forward at the decision %', (100 * a.pmF) / a.pmN, 30, 100],
+    ['passes backward at the decision %', (100 * a.pmB) / a.pmN, 10, 100],
+    ['passes sideways at the decision %', (100 * (a.pmN - a.pmF - a.pmB)) / a.pmN, 0, 58],
   ];
+  // goals by role over every formation pairing (N more matches, seeds 31001..)
+  const sp = merge(await spread(N, { mode: 'spread' }));
+  rows.push(['goals by forwards %, all pairings', (100 * (sp.f || 0)) / sp.n, 0, 85]);
+  rows.push(['goals by midfielders %, all pairings', (100 * (sp.m || 0)) / sp.n, 12, 100]);
+  rows.push(['headed goals %, all pairings', (100 * (sp.h || 0)) / sp.n, 10, 25]);
   console.log(`Engine 2 metrics, strong vs weaker, ${N} matches (per match, both sides)\n`);
   for (const [name, v, lo, hi] of rows) {
     const ok = v >= lo - 1e-9 && v <= hi + 1e-9;
