@@ -368,11 +368,15 @@ async function matches(N) {
     ['passes backward at the decision %', (100 * a.pmB) / a.pmN, 10, 100],
     ['passes sideways at the decision %', (100 * (a.pmN - a.pmF - a.pmB)) / a.pmN, 0, 58],
   ];
-  // goals by role over every formation pairing (N more matches, seeds 31001..)
-  const sp = merge(await spread(N, { mode: 'spread' }));
-  rows.push(['goals by forwards %, all pairings', (100 * (sp.f || 0)) / sp.n, 0, 85]);
-  rows.push(['goals by midfielders %, all pairings', (100 * (sp.m || 0)) / sp.n, 12, 100]);
-  rows.push(['headed goals %, all pairings', (100 * (sp.h || 0)) / sp.n, 10, 25]);
+  // goals by role over every formation pairing (seeds 31001..). A goal share on N matches sits
+  // inside its own noise (the base's midfielders' share ranges 11.7-13.8 % over blocks of 200), so
+  // these rows are judged on SPREAD_POOL blocks of N, SPREAD_GAP seeds apart - the three offsets
+  // the gate runs at (0 / 5000 / 10000), pooled (at E2_OFF=k the pool is k, k + 5000, k + 10000)
+  const SPREAD_POOL = 3; const SPREAD_GAP = 5000;
+  const sp = merge((await Promise.all(Array.from({ length: SPREAD_POOL }, (_, i) => spread(N, { mode: 'spread' }, i * SPREAD_GAP)))).flat());
+  rows.push([`goals by forwards %, all pairings (${SPREAD_POOL * N})`, (100 * (sp.f || 0)) / sp.n, 0, 85]);
+  rows.push([`goals by midfielders %, all pairings (${SPREAD_POOL * N})`, (100 * (sp.m || 0)) / sp.n, 12, 100]);
+  rows.push([`headed goals %, all pairings (${SPREAD_POOL * N})`, (100 * (sp.h || 0)) / sp.n, 10, 25]);
   console.log(`Engine 2 metrics, strong vs weaker, ${N} matches (per match, both sides)\n`);
   for (const [name, v, lo, hi] of rows) {
     const ok = v >= lo - 1e-9 && v <= hi + 1e-9;
