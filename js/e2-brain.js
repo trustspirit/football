@@ -44,6 +44,8 @@
   const TM_K = 1.5; const TM_T = 3; const TM_AHEAD = 16; const TM_LINE = 3;
   let pressedNow = false;
   const BACK_V = 0.3; const RESET_LEN = 20; const RESET_END = 20;
+  // into touch (onBall): closed down within PUT_R m, within PUT_Y m of the touchline, in his own PUT_D m
+  const PUT_R = 2.5; const PUT_Y = 8; const PUT_D = 45; const PUT_V = 0.9; const PUT_FWD = 8; const PUT_OVER = 4; const PUT_SPEED = 14;
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
   const SOFT = 8; // softmax sharpness on scores (divided by the vision temperature T)
   const T0 = 1.6; const T1 = 30; // vision temperature T = T0 - (pas - 60) / T1 (0.3..2.2): good passers pick the best
@@ -579,13 +581,19 @@
     // (not for ever: after HOLD_FREE s on the ball he has to do something with it)
     const hScore = 0.75 * Math.pow(clamp(press / 5, 0.1, 1), caution) * clamp(1 - (world.t - br.gotT - HOLD_FREE) / HOLD_FADE, 0, 1);
 
+    // into touch: closed down near the touchline in his own half, he can put it out for a throw
+    // (safety first, worth PUT_V: taken when the pass, the carry and the hold are all worse)
+    const lineD = by < GOAL_Y ? by : H - by;
+    const tScore = press < PUT_R && lineD < PUT_Y && depth < PUT_D && e.slot.role !== 'GK' ? PUT_V : -1;
     DBG.m = m; DBG.h = hScore; DBG.d = dScore;
     // ---- vision: softmax over scores, temperature from passing ----
     const T = clamp(T0 - (eff(e, 'pas') - 60) / T1, 0.3, 2.2);
     let top = hScore > dScore ? hScore : dScore;
     if (bestScore > top) top = bestScore;
+    if (tScore > top) top = tScore;
     let sum = Math.exp((SOFT * (hScore - top)) / T);
     if (dScore > 0) sum += Math.exp((SOFT * (dScore - top)) / T);
+    if (tScore > 0) sum += Math.exp((SOFT * (tScore - top)) / T);
     for (let i = 0; i < m; i++) sum += Math.exp((SOFT * (CK[PICK[i]] - top)) / T);
     let r = rng() * sum;
     for (let i = 0; i < m; i++) {
@@ -599,6 +607,11 @@
         if ((CX[c] - bx) * dir < -BACK_D) resetTo(world, side, p, CT[c], CX[c], CY[c]);
         return setOut(out, 'pass', CT[c], CX[c], CY[c], speed, loft);
       }
+    }
+    if (tScore > 0) {
+      r -= Math.exp((SOFT * (tScore - top)) / T);
+      // (struck over the touchline a little up the pitch: their throw, away from his goal)
+      if (r <= 0) return setOut(out, 'touch', -1, clamp(bx + dir * PUT_FWD, 2, W - 2), by < GOAL_Y ? -PUT_OVER : H + PUT_OVER, PUT_SPEED, 0);
     }
     if (dScore > 0) {
       r -= Math.exp((SOFT * (dScore - top)) / T);

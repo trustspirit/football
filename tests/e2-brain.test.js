@@ -379,3 +379,15 @@ test('a long ball struck into the man closing him down is priced like a ground o
   assert.ok(beside > 0.8, `his line clear: the long ball ${beside}`);
   assert.ok(inLane < beside * 0.6, `into the man: ${inLane} (line clear: ${beside})`);
 });
+
+test('closed down by his own touchline with nothing on, he puts it out for a throw; not in the middle, not in their half', () => {
+  // the full-back on it, his one team-mate marked, a man right on him
+  const at = (x, y) => [[1, x, y], [2, x - 8, y + 17], [15, x - 7, y + 18], [16, x + 1.5, y + 1.5]];
+  const w0 = scene(at(28, 3)); giveBall(w0, 1);
+  const own = share(w0, 1, (o) => o.action === 'touch' && o.ty < 0);
+  assert.ok(own > 0.3, `by his own touchline: into touch ${own}`);
+  for (const [x, y, where] of [[28, 34, 'in the middle'], [70, 3, 'in their half']]) {
+    const w = scene(at(x, y)); giveBall(w, 1);
+    assert.equal(share(w, 1, (o) => o.action === 'touch'), 0, where);
+  }
+});

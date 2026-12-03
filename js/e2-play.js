@@ -213,6 +213,7 @@
           kickLoose(M, o, gx - dir * 3, ty, 14 + w.rng() * 6, 0.5);
         } else kickLoose(M, o, out.tx, out.ty, out.speed, out.loft);
         break;
+      case 'touch': kickLoose(M, o, out.tx, out.ty, out.speed, out.loft); break; // (into touch, on purpose)
       case 'shoot': doShot(M, o, out.ty, out.speed, out.placement, null); break;
       case 'dribble':
         w.tx[o] = out.tx; w.ty[o] = out.ty; w.want[o] = out.speed; w.ease[o] = 0;
