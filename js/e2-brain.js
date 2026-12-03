@@ -34,6 +34,16 @@
   // than a forward, who is the one meant to get closer: x the bar)
   const SHOOT_ROLE = { FWD: 1, MID: 0.7, DEF: 0.8 };
   const DIRECTNESS = 1.5; // forward/through passes worth more, square/back passes less
+  // Resets and the re-attack. A ball played back more than BACK_D m is a reset. Closed down (RESET_R m),
+  // a short one (RESET_LEN m) gives up ground at only BACK_V of its worth and is not marked down for
+  // going back (/ DIRECTNESS); the man it goes to has RESET_T s in which he looks forward again - PAT_R
+  // less caution, forward balls x FWD_R - and a third man (TM) goes on a run between the lines for
+  // him: a ball to him x TM_K.
+  const BACK_D = 4; const RESET_R = 6; const RESET_T = 3;
+  const PAT_R = 2.5; const FWD_R = 2;
+  const TM_K = 1.5; const TM_T = 3; const TM_AHEAD = 16; const TM_LINE = 3;
+  let pressedNow = false;
+  const BACK_V = 0.3; const RESET_LEN = 20;
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
   const SOFT = 8; // softmax sharpness on scores (divided by the vision temperature T)
   const T0 = 1.6; const T1 = 30; // vision temperature T = T0 - (pas - 60) / T1 (0.3..2.2): good passers pick the best
@@ -109,7 +119,8 @@
   // Offside: the passer sees a man sprinting in behind where he was LAG s ago (the eye lags a fast
   // runner), and in MISREAD of his decisions (less for good passers) does not see one running in
   // behind up to MISREAD_M m past the line; a man drifting back from offside he always sees.
-  const LAG = 1.1;
+  const LAG = 0.5;
+  const TRACK_M = 0.5; const TRACK_T = 0.5; const RUN_OFF = 0.3; // (offBall: the line read every TRACK_T s)
   const MISREAD = 0.5;
   const MISREAD_M = 3;
   const JUDGE = 0.4; // safety misjudged by up to this much (pas 55; none at 95)
@@ -136,6 +147,8 @@
   const CA = new Uint8Array(24); // lofted
   const CAH = new Uint8Array(24); // ball into space (not to feet)
   const PICK = new Int8Array(24);
+  const CV = new Float64Array(24); // value (valueAt), for the probes
+  const DBG = { m: 0, CX, CY, CT, CK, CS, CV, CA, CAH, PICK, h: 0, d: 0 }; // the last decision's candidates (probes)
   const SPOT = { d: 0, w: 0 };
   const XY = { x: 0, y: 0 };
 
@@ -181,6 +194,8 @@
       // support for an isolated man on the ball (supportFor): per side, when last worked out, the two
       // team-mates who come to show for it (-1 none)
       supT: new Float64Array([-1, -1]), supA: new Int8Array([-1, -1]), supB: new Int8Array([-1, -1]), supC: new Int8Array([-1, -1]), supO: new Int8Array([-1, -1]), supOn: new Float64Array([-9, -9]),
+      // a reset (a ball played back): when, to whom, and the third man who goes on the run for it
+      rsT: new Float64Array([-1e9, -1e9]), rsTo: new Int8Array([-1, -1]), rsFrom: new Int8Array([-1, -1]), tm: new Int8Array([-1, -1]), tmT: new Float64Array([-1e9, -1e9]),
     };
     for (let p = 0; p < 22; p++) {
       // staggered: the 11 of a side are spread over the first half second
@@ -301,13 +316,15 @@
     const sty = Sim.STYLE[tac.style] || Sim.STYLE.balanced;
     const ment = Sim.MENTALITY[tac.mentality] || Sim.MENTALITY.balanced;
     const gx = goalX(side);
-    const adv = (x - bx) * dir;
-    const gain = hypot(gx - bx, GOAL_Y - by) - hypot(gx - x, GOAL_Y - y);
-    const room = clamp(nearestOpp(x, y) / 8, 0, 1);
     const len = hypot(x - bx, y - by);
+    // (closed down, ground given up going back counts BACK_V: the reset keeps the ball)
+    const bk = pressedNow && kind !== 2 && len <= RESET_LEN ? BACK_V : 1; // (a short one, to the outlet: not 40 m back to the centre-backs)
+    const adv0 = (x - bx) * dir; const adv = adv0 < 0 ? adv0 * bk : adv0;
+    const gain0 = hypot(gx - bx, GOAL_Y - by) - hypot(gx - x, GOAL_Y - y); const gain = gain0 < 0 ? gain0 * bk : gain0;
+    const room = clamp(nearestOpp(x, y) / 8, 0, 1);
     const ctr = kind !== 1 && world.brain && counterOn(world, side) ? CTR_FWD : 1; // (on the counter: forward, fast, to feet or on the run)
     let v = 1 + 0.03 * adv * (1 + (ment.forward - 1) * MENT_K) * gsOf(world, side).forward * sty.through * ctr + 0.03 * gain + 0.4 * room;
-    if (adv > 3) v *= DIRECTNESS; else v /= DIRECTNESS; // square or back
+    if (adv > 3) v *= DIRECTNESS; else if (!(adv0 < -BACK_D && bk < 1)) v /= DIRECTNESS; // square or back (a reset, closed down: not)
     // style: possession keeps it short, direct goes long, through balls by the style's taste
     if (kind !== 2) {
       if (len < 15) v *= 1 + sty.short * 5;
@@ -342,6 +359,12 @@
     loadOpp(world, side);
     const press = nearestOpp(world.px[p], world.py[p]);
     const depth = side === 'home' ? bx : W - bx; // from his own goal line
+    pressedNow = press < RESET_R;
+    const kS = side === 'home' ? 0 : 1;
+    const reset = br.rsTo[kS] === p && world.t - br.rsT[kS] < RESET_T && e.slot.role !== 'FWD'; // (the outlet: a midfielder or defender, facing play)
+    const rsFrom = reset ? br.rsFrom[kS] : -1; // (who played it back: closed down, not the one to look for)
+    if (br.rsTo[kS] === p) br.rsTo[kS] = -1;
+    const tmQ = reset && world.t - br.tmT[kS] < TM_T ? br.tm[kS] : -1;
 
     // clear: under pressure in his own box
     if (depth < BOX_X && by > BOX_Y0 && by < BOX_Y1 && press < 4) {
@@ -400,7 +423,7 @@
     const counter = counterOn(world, side);
     let beaten = false; // he has taken a man on and beaten him on this carry
     for (let q = 0; q < 22 && !beaten; q++) if (br.beat[q]) beaten = true;
-    const caution = cautionAt(side, bx) - (counter ? CTR_CAUTION : 0);
+    const caution = Math.max(1, cautionAt(side, bx) - (counter ? CTR_CAUTION : 0) - (reset ? PAT_R : 0));
     const judge = JUDGE * clamp((95 - eff(e, 'pas')) / 40, 0, 1.2);
     let bestScore = -1;
     let bestChance = 0; // best pass, as the chance of a goal it sets up
@@ -425,7 +448,13 @@
       CS[c] = s; CA[c] = air;
       // how safe he judges it: a poor passer misreads the lane (up to +-JUDGE at pas 55)
       s = clamp(s + (rng() - 0.5) * 2 * judge, 0.01, 1);
-      const v = valueAt(world, side, bx, by, x, y, CAH[c]);
+      let v = valueAt(world, side, bx, by, x, y, CAH[c]);
+      if (reset) {
+        const ax = (x - bx) * dir;
+        if (CT[c] === tmQ) v *= TM_K;
+        else if (ax > 3 && CT[c] !== rsFrom) v *= FWD_R;
+      }
+      CV[c] = v;
       const sc = v * Math.pow(s, caution);
       CK[c] = sc;
       if (sc > bestScore) bestScore = sc;
@@ -518,6 +547,7 @@
     // (not for ever: after HOLD_FREE s on the ball he has to do something with it)
     const hScore = 0.75 * Math.pow(clamp(press / 5, 0.1, 1), caution) * clamp(1 - (world.t - br.gotT - HOLD_FREE) / HOLD_FADE, 0, 1);
 
+    DBG.m = m; DBG.h = hScore; DBG.d = dScore;
     // ---- vision: softmax over scores, temperature from passing ----
     const T = clamp(T0 - (eff(e, 'pas') - 60) / T1, 0.3, 2.2);
     let top = hScore > dScore ? hScore : dScore;
@@ -534,6 +564,7 @@
         const loft = CA[c] ? clamp(len / 45, 0.5, 1) : 0;
         // on the ground it should still be moving at ~10 m/s when it gets there
         const speed = CA[c] ? 20 : World.passSpeed(len);
+        if ((CX[c] - bx) * dir < -BACK_D) resetTo(world, side, p, CT[c], CX[c], CY[c]);
         return setOut(out, 'pass', CT[c], CX[c], CY[c], speed, loft);
       }
     }
@@ -548,6 +579,27 @@
       }
     }
     return setOut(out, 'hold', -1, world.px[p], world.py[p], 0, 0);
+  }
+
+  // A ball played back from p to q (to land at x, y): q has his moment to go forward again, and the
+  // third man - of the midfielders and forwards ahead of where it lands, not p, the one nearest
+  // TM_AHEAD m on from it - goes on a run between the lines for him.
+  function resetTo(world, side, p, q, x, y) {
+    const br = world.brain; const k = side === 'home' ? 0 : 1; const dir = dirOf(side);
+    br.rsT[k] = world.t; br.rsTo[k] = q; br.rsFrom[k] = p; br.tm[k] = -1;
+    // (the forwards see it go back and get onside: they look again now)
+    for (let f = firstOf(side), e = f + 11; f < e; f++) if (world.on[f] && world.entry[f].slot.role === 'FWD') br.nextOff[f] = Math.min(br.nextOff[f], world.t);
+    const lo = firstOf(side); const sx = x + dir * TM_AHEAD;
+    let best = -1; let bd = Infinity;
+    for (let c = lo; c < lo + 11; c++) {
+      if (c === p || c === q || !world.on[c] || br.run[c] || br.up[c]) continue;
+      const rl = world.entry[c].slot.role;
+      if (rl !== 'MID' && rl !== 'FWD') continue;
+      if ((world.px[c] - x) * dir < 2) continue;
+      const d = hypot(world.px[c] - sx, world.py[c] - y);
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (best >= 0) { br.tm[k] = best; br.tmT[k] = world.t; br.nextOff[best] = Math.min(br.nextOff[best], world.t); }
   }
 
   // A clearance or headed clearance meant for (tx, ty) goes towards the team-mate nearest that spot
@@ -626,6 +678,15 @@
     // a defender the man on the ball comes near looks again at once (no more than every NEAR_T s)
     if (world.t < br.nextOff[p] - 1e-9 && b.owner >= 0 && sideOf(b.owner) !== sideOf(p) && world.t - br.nearT[p] >= NEAR_T
       && hypot(world.px[p] - b.x, world.py[p] - b.y) < ZONE_NEAR) { br.nearT[p] = world.t; br.nextOff[p] = world.t; }
+    // a forward of the side on the ball reads their line all the time, not only at his decisions: the
+    // moment it comes up to within TRACK_M m of him he looks again (drops back level, or re-spins);
+    // a run whose passer still has it, overtaken by the line stepping up (beyond it by RUN_OFF m), is
+    // bent back along it and started again from onside
+    if (world.entry[p].slot.role === 'FWD' && b.owner >= 0 && sideOf(b.owner) === sideOf(p)) {
+      const sd = sideOf(p); const ln = Rules.offsideLine(world, sd); const ov = (world.px[p] - ln) * dirOf(sd);
+      if (br.run[p] && b.owner === br.runFor[p] && ov > RUN_OFF) { br.run[p] = 0; br.runFor[p] = -1; br.reset[p] = 1; br.nextOff[p] = world.t; }
+      else if (!br.run[p] && ov > -TRACK_M && world.t < br.nextOff[p] - 1e-9 && world.t - br.nearT[p] >= TRACK_T) { br.nearT[p] = world.t; br.nextOff[p] = world.t; }
+    }
     if (world.t < br.nextOff[p] - 1e-9) return;
     br.nextOff[p] = world.t + OFF_T0 + world.rng() * OFF_T1;
     const side = sideOf(p);
@@ -712,7 +773,8 @@
 
     // a run in behind lasts while the passer has it or his pass is on its way; if the passer was due
     // and kept it instead (hold, dribble), the run is dead: back onside
-    if (br.run[p] && (!(owner === br.runFor[p] || (owner < 0 && b.last === br.runFor[p]))
+    // (a ball from him going back is not the pass for the run either)
+    if (br.run[p] && (!(owner === br.runFor[p] || (owner < 0 && b.last === br.runFor[p] && b.vx * dir >= 0))
       || (owner === br.runFor[p] && world.t > br.runAt[p] + RUN_STALE))) {
       if (owner === br.runFor[p]) br.reset[p] = 1;
       br.run[p] = 0; br.runFor[p] = -1;
@@ -721,6 +783,17 @@
     if (br.reset[p] && (line - world.px[p]) * dir >= 0.5 && world.vx[p] * dir < 1) br.reset[p] = 0;
     const depth = side === 'home' ? b.x : W - b.x;
     const wideBall = Math.abs(b.y - GOAL_Y) > 18;
+    // the third man: on his run between the lines, TM_AHEAD m on from the reset, TM_LINE m short of their line
+    const kA = side === 'home' ? 0 : 1;
+    if (br.tm[kA] === p && world.t - br.tmT[kA] < TM_T && (mateOwns || owner < 0)) {
+      const q = br.rsTo[kA] >= 0 ? br.rsTo[kA] : (owner >= 0 ? owner : -1);
+      const rx = q >= 0 ? world.px[q] : b.x; const ry = q >= 0 ? world.py[q] : b.y;
+      let mx = rx + dir * TM_AHEAD; if ((mx - (line - dir * TM_LINE)) * dir > 0) mx = line - dir * TM_LINE;
+      world.tx[p] = clamp(mx, 1, W - 1); world.ty[p] = clamp(ry + (GOAL_Y - ry) * 0.5, 2, H - 2);
+      world.want[p] = top * RUN; world.ease[p] = 0; // (at RUN, not flat out: he is to be found there, not to get in behind)
+      br.nextOff[p] = Math.min(br.nextOff[p], world.t + 0.3);
+      return;
+    }
     // the man on the ball has fewer than SUP_MIN open team-mates: the two best placed come to show
     if (mateOwns && !br.run[p] && supportFor(world, side, owner, p)) {
       supportSpot(world, p, side, owner, line);
@@ -737,7 +810,11 @@
         tx = (world.px[p] - tx) * dir < 0 ? world.px[p] : tx;
         if (br.nextOff[p] > br.onT[p] + TURN_T) br.nextOff[p] = br.onT[p] + TURN_T; // (and looks again once turned)
       }
-      else if ((line - dir - tx) * dir > 0) tx = line - dir;
+      else {
+        // (with the ball just gone back their line steps up: he drops off it further, FWD_DROP m)
+        const hold = world.t - br.rsT[side === 'home' ? 0 : 1] < FWD_DROP_T ? FWD_DROP : FWD_HOLD;
+        if ((line - hold * dir - tx) * dir > 0) tx = line - hold * dir;
+      } // (a stride onside, FWD_HOLD m: with a man between the lines the ball in behind comes more often)
       // a new run only from onside, and not straight on from one that came to nothing
       // (and not the moment he has laid it off himself: he turns first, TURN_T s)
       if (!br.run[p] && !br.reset[p] && mateOwns && depth < W - 22 && (line - world.px[p]) * dir >= 0 && !turning) {
@@ -809,6 +886,18 @@
       } else if (mateOwns && wideMan(e.slot) && p !== owner && depth > W / 2 && depth <= W_IN_D) {
         // the winger holds the width on his own flank in the other half: the outlet, out by the touchline
         ty = flank > 0 ? GOAL_Y + (H / 2 - WIDE_HOLD) : GOAL_Y - (H / 2 - WIDE_HOLD);
+      } else if (mateOwns && role === 'MID' && depth < STAG_D && p === staggerMan(world, side, owner, 1)) {
+        // the staggered shape: one midfielder between the lines, STAG_AHEAD m ahead of the ball and in
+        // off its line...
+        tx = b.x + dir * STAG_AHEAD; ty = b.y + (GOAL_Y - b.y) * STAG_IN;
+        if ((tx - (line - dir * STAG_LINE)) * dir > 0) tx = line - dir * STAG_LINE; // (in front of their back line, not on it)
+        support(world, p, side, tx, ty);
+        tx = XY.x; ty = XY.y;
+      } else if (mateOwns && depth < STAG_D2 && p === staggerMan(world, side, owner, 0)) {
+        // ...and an outlet behind it, STAG_BACK m back on the inside diagonal: the reset
+        tx = b.x - dir * STAG_BACK; ty = b.y + (GOAL_Y - b.y) * STAG_IN;
+        support(world, p, side, tx, ty);
+        tx = XY.x; ty = XY.y;
       } else if (mateOwns && role !== 'FWD') {
         // support: if the lane to his spot is shut, slide to the nearby spot the ball can reach
         support(world, p, side, tx, ty);
@@ -834,6 +923,36 @@
     world.tx[p] = clamp(tx, 1, W - 1);
     world.ty[p] = clamp(ty, 1, H - 1);
     world.want[p] = want; world.ease[p] = ease;
+  }
+
+  // The staggered shape round the man on the ball (owner): kind 0 the outlet behind - the holding
+  // midfielder, or with him on the ball the nearer centre-back; kind 1 the man between the lines - of
+  // the other midfielders the one nearest the spot. Not the owner, a runner or a man up for a set piece.
+  const STAG_D = 70; const STAG_D2 = 88; const STAG_AHEAD = 14; const STAG_BACK = 11; const STAG_IN = 0.35; const STAG_LINE = 6; const FWD_HOLD = 2; const FWD_DROP = 5; const FWD_DROP_T = 4;
+  function staggerMan(world, side, owner, kind) {
+    const br = world.brain; const lo = firstOf(side); const b = world.ball; const dir = dirOf(side);
+    if (kind === 0) {
+      const h = holder(world, side);
+      if (h >= 0 && h !== owner && !br.run[h] && !br.up[h]) return h;
+      let best = -1; let bd = Infinity;
+      for (let q = lo; q < lo + 11; q++) {
+        if (q === owner || !world.on[q] || br.run[q] || br.up[q]) continue;
+        const sl = world.entry[q].slot;
+        if (sl.role !== 'DEF' || Math.abs(sl.y - 50) >= 25) continue;
+        const d = hypot(world.px[q] - b.x, world.py[q] - b.y);
+        if (d < bd) { bd = d; best = q; }
+      }
+      return best;
+    }
+    const h = holder(world, side);
+    const sx = b.x + dir * STAG_AHEAD; const sy = b.y + (GOAL_Y - b.y) * STAG_IN;
+    let best = -1; let bd = Infinity;
+    for (let q = lo; q < lo + 11; q++) {
+      if (q === owner || q === h || !world.on[q] || br.run[q] || br.up[q] || world.entry[q].slot.role !== 'MID') continue;
+      const d = hypot(world.px[q] - sx, world.py[q] - sy);
+      if (d < bd) { bd = d; best = q; }
+    }
+    return best;
   }
 
   // Support. A man on the ball with fewer than SUP_MIN team-mates within SUP_OPEN m to whom the lane
@@ -1240,7 +1359,7 @@
     br.upT = world.t;
   }
 
-  const api = { setPieceUp, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
+  const api = { DBG, setPieceUp, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Brain = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

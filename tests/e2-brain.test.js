@@ -265,10 +265,10 @@ test('mirrored for the away side: the forward holds the line, the keeper guards 
   let reached = false; let past = Infinity;
   for (let i = 0; i < 80; i++) {
     Brain.offBall(w, 20); World.stepPlayers(w, DT);
-    if (Math.abs(w.px[20] - (line + 1)) < 0.3) reached = true;
+    if (Math.abs(w.px[20] - (line + 2)) < 0.3) reached = true; // (a stride onside: 2 m)
     past = Math.min(past, w.px[20]);
   }
-  assert.ok(reached, `away forward never on line + 1 (at ${w.px[20].toFixed(2)}, line ${line})`);
+  assert.ok(reached, `away forward never on line + 2 (at ${w.px[20].toFixed(2)}, line ${line})`);
   assert.ok(past >= line, `away forward stepped offside: ${past.toFixed(2)}, line ${line}`);
   Brain.keeper(w, 11);
   const off = 105 - w.tx[11];

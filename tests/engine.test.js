@@ -2044,3 +2044,25 @@ test('the referee keeps his distance: off the ball\'s path, 12-18 m from it, nev
   assert.ok(fast / frames <= 0.01, `referee over 7 m/s ${(100 * fast / frames).toFixed(2)}%`);
   assert.ok(med >= 10 && med <= 20, `median referee-ball distance ${med.toFixed(1)} m`);
 });
+
+test('pass choice: forward when it is on, a reset back when it is not, not endless square balls', () => {
+  // At the moment of the decision: forward within 45 degrees of straight on, backward within 45 of
+  // straight back, the rest sideways (keepers' passes left out).
+  const Brain = require('../js/e2-brain.js');
+  const { onBall } = Brain;
+  let n = 0; let fwd = 0; let back = 0;
+  Brain.onBall = (w, p, out) => {
+    const o = onBall(w, p, out);
+    if (o.action === 'pass' && w.entry[p].slot.role !== 'GK') {
+      const dir = p < 11 ? 1 : -1;
+      const a = Math.atan2(Math.abs(o.ty - w.ball.y), (o.tx - w.ball.x) * dir) * 180 / Math.PI;
+      n++; if (a < 45) fwd++; else if (a > 135) back++;
+    }
+    return o;
+  };
+  try { for (let seed = 41; seed <= 48; seed++) Engine.simulate(strong, weaker, seed); } finally { Brain.onBall = onBall; }
+  assert.ok(n > 8 * 200, `pass decisions ${n}`);
+  assert.ok(fwd / n >= 0.3, `forward ${(100 * fwd / n).toFixed(1)}%`);
+  assert.ok(back / n >= 0.1, `backward ${(100 * back / n).toFixed(1)}%`);
+  assert.ok((n - fwd - back) / n <= 0.58, `sideways ${(100 * (n - fwd - back) / n).toFixed(1)}%`);
+});
