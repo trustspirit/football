@@ -457,9 +457,11 @@
         const sa = Shape.passSafetyXY(bx, by, x, y, OX, OY, OS, nOpp, true) * AIR_K; // harder to control
         if (sa > s || len > GROUND_MAX) { s = sa; air = 1; } // (a long one along the ground dies on the way)
       }
-      if (!air) {
+      {
         // a man closing him down stands across the first BLK_L m of it: the ball may hit him (the
-        // lane model gives him no time to react; at the kick he does not need any)
+        // lane model gives him no time to react; at the kick he does not need any). A lofted ball
+        // too: it leaves his foot below the man's knees and rises only after (the engine deflects
+        // it the same, below AIR_TOUCH), so chipping it does not take it over him
         const L = Math.min(BLK_L, len); const ux = (x - bx) / len; const uy = (y - by) / len;
         for (let k = 0; k < nOpp; k++) {
           const t = (OX[k] - bx) * ux + (OY[k] - by) * uy;

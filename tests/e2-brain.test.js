@@ -366,3 +366,16 @@ test('a reset, its third man and the runs do not outlive the passage: cleared wh
   Brain.deadBall(w2);
   cleared(w2, 'dead ball');
 });
+
+test('a long ball struck into the man closing him down is priced like a ground one: chipping it does not take it over him', () => {
+  // a long ball (lofted: 36 m) to the striker, onside; the presser right in front of the ball's
+  // line, or beside him (his line clear)
+  const longBall = (px, py) => {
+    const w = scene([[6, 40, 34], [9, 76, 34], [14, 82, 26], [15, 82, 42], [13, px, py]]);
+    giveBall(w, 6);
+    return share(w, 6, (o) => o.action === 'pass' && o.to === 9);
+  };
+  const inLane = longBall(41.6, 34); const beside = longBall(40, 35.8);
+  assert.ok(beside > 0.8, `his line clear: the long ball ${beside}`);
+  assert.ok(inLane < beside * 0.6, `into the man: ${inLane} (line clear: ${beside})`);
+});
