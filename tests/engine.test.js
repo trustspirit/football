@@ -1328,8 +1328,9 @@ const STREAM = lazy(() => pool(1, 41, (c, s) => {
     else { const m = e.minute + (e.plus || 0) / 100; if (m < clock) bad.push(`clock ${m} after ${clock}`); clock = m; }
     if (e.side) n[e.side][e.type] = (n[e.side][e.type] || 0) + 1;
     if (['pass', 'intercept', 'dribble', 'goal', 'save', 'miss', 'offside'].includes(e.type)) {
-      // (offside on a rebound names the man who struck it: look from before the save or the post)
-      const skip = e.type === 'offside' ? ['added', 'sub', 'foul', 'save', 'miss'] : ['added', 'sub', 'foul'];
+      // (offside on a rebound names the man who struck it: look from before the save or the post; a
+      // pass deflected off a man is still the passer's - nobody played it there)
+      const skip = e.type === 'offside' ? ['added', 'sub', 'foul', 'deflect', 'save', 'miss'] : ['added', 'sub', 'foul', 'deflect'];
       const prev = r.events.slice(0, i).reverse().find((x) => !skip.includes(x.type));
       const f0 = prev ? Math.round(prev.t * 10) - 1 : 0;
       if (!near(pid(e.side, e.from), f0, Math.round(e.t * 10))) bad.push(`${e.type} at ${e.t}: ${e.side} ${e.from} never had the ball`);
@@ -1807,7 +1808,7 @@ test('the centre-backs go up for corners and a header is worth less than a shot 
 const SET_PIECES = lazy(() => pool(1, 41, (c, s) => {
   let blocked = 0; let corners = 0; let spShots = 0; let lastSp = -99;
   for (const e of c.Engine.simulate(c.strong, c.weaker, s).events) {
-    if (e.type === 'intercept' && e.blocked) blocked++;
+    if (e.type === 'intercept' && e.blocked && e.kind === 'cross') blocked++; // (a cross into the man closing the crosser down)
     if (e.type === 'corner') corners++;
     if (e.type === 'corner' || e.type === 'freekick') lastSp = e.t;
     if (['goal', 'save', 'miss'].includes(e.type) && e.t - lastSp < 15) spShots++;

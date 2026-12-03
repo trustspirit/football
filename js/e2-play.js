@@ -668,16 +668,21 @@
     const win = CAND.length === 1 ? CAND[0] : Rules.contest(w, CAND, air ? 'air' : 'ground');
     if (air) for (let i = 0; i < CAND.length; i++) M.jumpN[CAND[i]] = 6;
     // a pass struck into a man closing the passer down (BLOCK_T ticks): it comes off him, not to his
-    // feet - a deflection, loose, slower and off its line (only a slow one he can stop dead)
+    // feet - a deflection, loose, slower and off its line (only a slow one he can stop dead). Nobody
+    // has won it yet: a 'deflect' event (no change of possession: ratings, commentary and the stats
+    // pass it by), and the pass is remembered (M.df*) and counts as intercepted only if his side then
+    // gets the loose ball (gain); if the passer's side does, it was a ricochet they kept
     if (!air && fl.type === PASS && sideOf(win) !== fl.side && M.n - M.kickN <= BLOCK_T && speed > DEFL_V
       && w.entry[win].slot.role !== 'GK') {
-      M.emit({ type: 'intercept', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(win), blocked: true });
-      if (M.offN) { M.OFF.fill(0); M.offN = 0; }
+      M.emit({ type: 'deflect', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(win) });
+      M.dfSide = fl.side; M.dfFrom = fl.from; M.dfTo = fl.to; M.dfKind = fl.kind; M.dfMis = M.fumble;
+      M.dfOt = !isRestart(fl.kind) && Label.oneTwo(w, M.lp, fl.from, fl.to, M.n);
       const a = Math.atan2(b.vy, b.vx) + (rng() - 0.5) * 2 * DEFL_ANG;
       const sp = speed * (DEFL_K0 + DEFL_K1 * rng());
       segDist(M.pbx, M.pby, b.x, b.y, w.px[win], w.py[win]);
       b.x = SEG.x; b.y = SEG.y; b.owner = -1; b.last = win;
       kickLoose(M, win, b.x + Math.cos(a) * sp, b.y + Math.sin(a) * sp, sp, 0);
+      M.dfN = M.kickN;
       return;
     }
     // he takes it where it reached him on its way
@@ -702,6 +707,16 @@
     const dirA = dirOf(side);
     const layOff = fl.type === PASS && side === fl.side && fl.kind === 'short' && fl.from !== p && (w.px[fl.from] - b.x) * dirA > LAY_BACK;
     const second = fl.type === LOOSE && fl.side !== side;
+    if (fl.type === LOOSE && M.dfN === M.kickN) {
+      // the loose ball off a deflected pass (pickup): won by the other side, the pass was intercepted
+      M.dfN = -1;
+      if (side !== M.dfSide) {
+        const ev = { type: 'intercept', kind: M.dfKind, side: M.dfSide, from: idxOf(M.dfFrom), to: idxOf(M.dfTo), by: idxOf(p), deflected: true };
+        if (M.dfOt) ev.onetwo = true;
+        if (M.dfMis) ev.miscontrol = true;
+        M.emit(ev);
+      }
+    }
     if (fl.type === PASS) {
       if (side === fl.side) {
         // `to` is the player who actually took it (nearly always the intended one): the ratings' key

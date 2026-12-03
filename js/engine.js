@@ -119,6 +119,8 @@
       OFF: new Uint8Array(22), OFFX: new Float64Array(22), OFFY: new Float64Array(22), offN: 0, offFrom: -1, offKind: 'short',
       oneTime: -1, // he strikes a worked free kick first time
       fumble: false, // the man the pass was for let it run under his foot (e2-play)
+      // a pass deflected off a man (e2-play): the loose ball's kick, the pass's side, passer, receiver, kind, flags
+      dfN: -1, dfSide: 'home', dfFrom: -1, dfTo: -1, dfKind: 'short', dfOt: false, dfMis: false,
       penLate: false, // a penalty taken after time was up: blow once it is over
       booked: new Uint8Array(22), downN: new Uint8Array(22),
       ghost: new Uint8Array(22), ghostY: new Float64Array(22), // sent off, walking to the touchline
