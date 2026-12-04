@@ -334,15 +334,22 @@ const merge = (parts) => {
 const fmt = (v, d = 2) => (typeof v === 'string' ? v : Number.isFinite(v) ? v.toFixed(d) : String(v));
 
 const PEN_N = 1000;
+// (a few rows sit within one block's noise of their bars - over 200 matches the goals mean moves by
+// about +-0.12, a goal share by +-1 point: those rows are judged on POOL blocks of N matches, GAP
+// seeds apart - the gate's three offsets 0 / 5000 / 10000 and the three after them, about 1200
+// matches at N = 200 (the goals mean to about +-0.05). At E2_OFF=k the pool starts at k)
+const POOL = 6; const GAP = 5000;
 async function matches(N) {
-  const a = merge(await spread(N, { mode: 'match' }));
+  const blocks = (await Promise.all(Array.from({ length: POOL }, (_, i) => spread(N, { mode: 'match' }, i * GAP)))).map(merge);
+  const a = blocks[0];
   const pm = (k) => (a[k] || 0) / N;
+  const pool = merge(blocks);
   // (about 0.18 penalties a match: conversion is judged on at least PEN_N matches, the extra ones
   // played for it alone. 200 matches give it an error of about 7 points, 1000 about 3)
   const extra = N < PEN_N ? merge(await spread(PEN_N - N, { mode: 'match' }, N)) : {};
   const penN = Math.max(N, PEN_N);
   const rows = [
-    ['goals', pm('goals'), 2.4, 3.1],
+    [`goals (pooled, ${POOL * N})`, pool.goals / (POOL * N), 2.4, 3.1],
     ['shots', pm('shots'), 20, 28],
     ['passes (attempted)', pm('passes'), 180, 340],
     ['completion %', (100 * a.completed) / a.passes, 76, 87],
@@ -360,7 +367,7 @@ async function matches(N) {
     ['risky completed passes % (safety < 0.3)', (100 * a.risky) / a.passN, 0, 8],
     ['more open mate ignored %', (100 * a.ignored) / a.passN, 0, 8],
     ['open-play goals / xG', a.oGoals / a.oXg, 0.8, 1.25],
-    ['players above 5.5 m/s, % of the time', (100 * a.mvFast) / a.mvN, 0, 15],
+    [`players above 5.5 m/s, % of the time (pooled, ${POOL * N})`, (100 * pool.mvFast) / pool.mvN, 0, 15],
     ['goals from an angle, far post / near post', (a.far || 0) / (a.near || 1), 1, 99],
     ["goals from the 76th minute %", (100 * (a.gLate || 0)) / a.gAll, 13, 100],
     ['shots on the counter a match', (a.counter || 0) / N, 0.5, 99],
@@ -370,20 +377,23 @@ async function matches(N) {
   ];
   // goals by role over every formation pairing (seeds 31001..). A goal share on N matches sits
   // inside its own noise (the base's midfielders' share ranges 11.7-13.8 % over blocks of 200), so
-  // these rows are judged on SPREAD_POOL blocks of N, SPREAD_GAP seeds apart - the three offsets
-  // the gate runs at (0 / 5000 / 10000), pooled (at E2_OFF=k the pool is k, k + 5000, k + 10000)
-  const SPREAD_POOL = 3; const SPREAD_GAP = 5000;
-  const sp = merge((await Promise.all(Array.from({ length: SPREAD_POOL }, (_, i) => spread(N, { mode: 'spread' }, i * SPREAD_GAP)))).flat());
-  rows.push([`goals by forwards %, all pairings (${SPREAD_POOL * N})`, (100 * (sp.f || 0)) / sp.n, 0, 85]);
-  rows.push([`goals by midfielders %, all pairings (${SPREAD_POOL * N})`, (100 * (sp.m || 0)) / sp.n, 12, 100]);
-  rows.push([`headed goals %, all pairings (${SPREAD_POOL * N})`, (100 * (sp.h || 0)) / sp.n, 10, 25]);
+  // these rows are judged on the same POOL blocks of N, GAP seeds apart
+  const spB = (await Promise.all(Array.from({ length: POOL }, (_, i) => spread(N, { mode: 'spread' }, i * GAP)))).map(merge);
+  const sp = merge(spB);
+  rows.push([`goals by forwards %, all pairings (pooled, ${POOL * N})`, (100 * (sp.f || 0)) / sp.n, 0, 85]);
+  rows.push([`goals by midfielders %, all pairings (pooled, ${POOL * N})`, (100 * (sp.m || 0)) / sp.n, 12, 100]);
+  rows.push([`headed goals %, all pairings (pooled, ${POOL * N})`, (100 * (sp.h || 0)) / sp.n, 10, 25]);
   console.log(`Engine 2 metrics, strong vs weaker, ${N} matches (per match, both sides)\n`);
   for (const [name, v, lo, hi] of rows) {
     const ok = v >= lo - 1e-9 && v <= hi + 1e-9;
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name.padEnd(42)} ${fmt(v).padStart(8)}   [${lo}..${hi}]`);
   }
   console.log('\ninfo:');
+  const by = (f) => blocks.map((b, i) => f(b, spB[i]).toFixed(2)).join(' / ');
   const info = {
+    [`by block of ${N} (E2_OFF + 0 / ${GAP} / ...): goals`]: by((b) => b.goals / N),
+    'players above 5.5 m/s %': by((b) => (100 * b.mvFast) / b.mvN),
+    'goals by forwards / midfielders / headed % (all pairings)': ['f', 'm', 'h'].map((k) => by((b, c) => (100 * (c[k] || 0)) / c.n)).join('  |  '),
     'on target': pm('onTarget'), xG: pm('xg'), 'goals / xG': a.goals / a.xg, 'shot dist avg m': a.shotDist / a.shotN,
     'shots > 30 m %': (100 * a.shot30) / a.shotN,
     'outside-box shots (open play) a match': (a.shotOut - a.shotOutFk) / N, 'outside-box goals a match': a.goalOut / N,
