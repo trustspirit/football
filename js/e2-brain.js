@@ -83,6 +83,7 @@
   const LINE_HOLD = 10; const LINE_GAP = 10;
   const BACK_RUN = 6; // m: further than this in front of his zone, he runs back into the block
   const LINE_RUN = 3; // m: a defender further than this from his place in the line runs to it
+  const LANE_RANK = 100; const LANE_LAST = 10; const LANE_KEEP = 0.75; // (m per s of laneT: time first, distance between equals; LANE_LAST: the man on him who has lost the lane)
   const PRESS_SPEED = { high: 0.85, mid: 0.76, low: 0.64 }; // share of top speed closing down
   // Shape moves the block by mentality and (out of possession) by the press; here the press and the
   // pass choice do much of that, so the block moves only part of the way (SHIFT_K, MSHIFT_K of it),
@@ -183,6 +184,7 @@
       reset: new Uint8Array(22), // 1 = a run came to nothing: get back and settle before the next
       nearT: new Float64Array(22), // when the man on the ball last made him look again (offBall)
       beat: new Uint8Array(22), // 1 = beaten by the current owner on this carry (e2-play)
+      laneT: new Float64Array(22), // s: soonest he gets goal side of the carrier's path (e2-play laneTick, each tick on the ball; Infinity = he cannot; 0 until worked out)
       up: new Uint8Array(22), upT: -1e9, // the men who went up for the last corner / crossed free kick, and when it was struck (setPieceUp)
       carryX: 0, carryY: 0, gotT: 0, // where and when the current owner got the ball
       possSide: '', possT: 0, // the side last seen in possession and since when
@@ -671,10 +673,11 @@
     const depth = p < 11 ? world.ball.x : W - world.ball.x;
     return World.topSpeed(world, p) * (depth > (2 * W) / 3 ? CONTROL_FINAL : CONTROL);
   }
-  // m/s: the man on the ball with the defender jockeying him (e2-play engage: goal side, on him) cannot
-  // run through him, only probe at this share of his pace until he beats him (a take-on) or passes.
-  // Held to the pace it was before the carry itself got quicker (0.4 / 0.5 of the old 0.68 cap at dri
-  // 70): the jockey sets it, not the dribbler's legs; the nearest defender still backs off at <= 2.5 m/s.
+  // m/s: the man on the ball with the defender jockeying him (e2-play engage: within CONTROL_R m and
+  // goal side of him, e2-play goalSide) cannot run through him, only probe at this share of his pace
+  // until he beats him (a take-on) or passes. Held to the pace it was before the carry itself got
+  // quicker - 0.4 / 0.5 of the old 0.68 cap, exactly so at dri 70 (within 2.3 % from dri 60 to 100):
+  // the jockey sets it, not the dribbler's legs; the nearest defender still backs off at <= 2.5 m/s.
   const HELD = 0.34; const HELD_FINAL = 0.425;
   function heldSpeed(world, p) {
     const depth = p < 11 ? world.ball.x : W - world.ball.x;
@@ -1234,14 +1237,32 @@
       if (!world.on[q]) continue;
       const rq = world.entry[q].slot.role;
       if (rq === 'GK' || (rq === 'DEF' && !defIn)) continue;
+      // (on the ball: only a man who can still get goal side of the carrier's path before him goes to
+      // him - one he has gone past, or one too far off to get across, holds his place and recovers)
+      // (the man already going to him stays on him while he is goal side of him: the look along the
+      // path swings with each touch, his place in front of the man does not)
+      const onHim = q === old && (world.px[q] - ownGx) * dir <= ballD + 0.5;
+      if (b.owner >= 0 && !(br.laneT[q] < Infinity) && !onHim) continue;
       let d = hypot(world.px[q] - b.x, world.py[q] - b.y);
       if (q === old) d -= PRESS_SWAP;
+      // (on the ball the man who gets goal side of him soonest goes, the nearer of two as soon)
+      // (and the man going already keeps it unless another gets there a whole look-step sooner)
+      if (b.owner >= 0) d += LANE_RANK * ((br.laneT[q] < Infinity ? br.laneT[q] : LANE_LAST) - (q === old ? LANE_KEEP : 0));
       if (d < d1) { p2 = p1; d2 = d1; p1 = q; d1 = d; } else if (d < d2) { p2 = q; d2 = d; }
     }
     br.presser[k] = p1; br.cover[k] = p2;
     if (p1 >= 0) unmark(br, p1); // (the men going to the ball leave their marks)
     if (p2 >= 0) unmark(br, p2);
     return k;
+  }
+
+  // m/s: the top pace that covers d in t s, speeding up from v0 at acc and then holding it (Infinity if
+  // even flat out does not): t = (v - v0) / acc + (d - (v^2 - v0^2) / (2 acc)) / v, for v
+  function arriveSpeed(d, v0, acc, t) {
+    if (d <= v0 * t) return v0 > 0 ? d / t : 0; // (no need to speed up)
+    const k = v0 + acc * t;
+    const disc = k * k - v0 * v0 - 2 * acc * d;
+    return disc < 0 ? Infinity : k - Math.sqrt(disc);
   }
 
   function defend(world, p, side) {
@@ -1265,7 +1286,16 @@
     if (rank === 0) {
       world.tx[p] = clamp(b.x + gx * PRESS_DIST[pk], 1, W - 1);
       world.ty[p] = clamp(b.y + gy * PRESS_DIST[pk], 1, H - 1);
-      world.want[p] = top * PRESS_SPEED[pk]; world.ease[p] = 0; // (close to the man, e2-play jockeys him)
+      // (on the ball, a man who gets there in time anyway runs at the pace that has him there when he
+      // is due - laneT, speeding up from his pace now at his acceleration - not at PRESS_SPEED; one
+      // with no time to spare goes at PRESS_SPEED. Close to the man, e2-play jockeys him)
+      let want = top * PRESS_SPEED[pk];
+      const due = br.laneT[p];
+      if (b.owner >= 0 && due > 0 && due < Infinity) {
+        const v = arriveSpeed(hypot(world.tx[p] - world.px[p], world.ty[p] - world.py[p]), hypot(world.vx[p], world.vy[p]), World.ACC * world.accK[p], due);
+        if (v < want) want = Math.max(v, jogOf(top));
+      }
+      world.want[p] = want; world.ease[p] = 0;
       return;
     }
     if (rank === 1) {
@@ -1345,7 +1375,7 @@
     const back = depthOf(world.tx[p]) < depthOf(world.px[p]) - 4;
     if (role === 'DEF' && away > LINE_RUN && (world.px[p] - b.x) * dir > 0) { world.want[p] = top; world.ease[p] = 0; } // caught upfield: flat out
     // (and against a counter anyone caught upfield of the ball gets back at once; the back line drops
-    // or steps up at a sprint, but slides across with the ball at a run - with the carry quicker a
+    // or steps up at RECOVER of his pace, but slides across with the ball at a run - with the carry quicker a
     // flat-out shuffle at every step it takes was most of the time spent above 5.5 m/s)
     else if ((behind && away > 4) || (role === 'DEF' && away > LINE_RUN && Math.abs(depthOf(world.tx[p]) - depthOf(world.px[p])) > LINE_RUN)
       || (away > 4 && (world.px[p] - b.x) * dir > 0 && counterOn(world, side === 'home' ? 'away' : 'home'))) { world.want[p] = top * RECOVER; world.ease[p] = 0; }

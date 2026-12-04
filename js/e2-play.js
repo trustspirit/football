@@ -19,6 +19,7 @@
   const POST_HI = 37.66;
   const G = 9.8;
   const DRIB_RUN = 12; // m: how far on a dribbler aims his run (he decides again well before)
+  const HOLD_BACK = 0.5; // m: a jockey holds a man only from goal side of him (goalSide)
   const KICKER_OFF = 4; // ticks after his kick before the kicker may touch it again
   const REACH = 1; // m: a player gets a touch on a ball this close...
   const REACH_H = 2; // ...and no higher (a keeper in his box: GK_REACH, GK_REACH_H)
@@ -142,6 +143,8 @@
       const out = Brain.onBall(w, o, M.out);
       execute(M, o, out);
     }
+    // (every LANE_EVERY ticks, and at once for a new man on the ball)
+    if (b.owner >= 0 && (M.n % LANE_EVERY === 0 || M.laneO !== b.owner)) { M.laneO = b.owner; laneTick(M); }
     // loose ball: one man of each side goes for it (the intended receiver for the passing side)
     let chH = -1; let chA = -1; let chM = -1;
     if (b.owner < 0 && !M.sh.on) {
@@ -230,7 +233,8 @@
         {
           // he runs on through the point he chose (he looks again before he gets there), not braking onto it
           const dx = out.tx - w.px[o]; const dy = out.ty - w.py[o]; const d = hypot(dx, dy);
-          const k = d > 0.5 && d < DRIB_RUN ? DRIB_RUN / d : 1;
+          // (not a turn back towards his own goal: that stays the few metres he chose)
+          const k = d > 0.5 && d < DRIB_RUN && dx * dirOf(sideOf(o)) >= 0 ? DRIB_RUN / d : 1;
           w.tx[o] = clamp(w.px[o] + dx * k, 1, W - 1); w.ty[o] = clamp(w.py[o] + dy * k, 1, H - 1);
         }
         w.want[o] = out.speed; w.ease[o] = 0;
@@ -963,11 +967,52 @@
     const want = clamp(vo * JOCKEY_MATCH + (close > 0 ? close * APPROACH[pk] : 0), 0, cap);
     steerTo(M, best, lx + ux * jd, ly + uy * jd, want);
     w.ease[best] = JOCKEY_EASE; // (shuffling with him, not lunging at each step he takes)
-    // a man jockeyed close is held up: he probes (Brain.heldSpeed), unless he is taking him on
-    if (dc < Brain.CONTROL_R && !q0(M, o, best)) {
+    // a man jockeyed close is held up: he probes (Brain.heldSpeed), unless he is taking him on - and
+    // only by a man goal side of him (goalSide); one he
+    // has left behind is chasing him, not holding him
+    if (dc < Brain.CONTROL_R && !q0(M, o, best) && goalSide(w, o, best)) {
       const ctl = Brain.heldSpeed(w, o);
       if (w.want[o] > ctl) w.want[o] = ctl;
     }
+  }
+  // For each defender: the soonest he gets LANE_GS m goal side of where the carrier will be, along his
+  // path at his present velocity, looked at every LANE_DT s up to LANE_N steps (the carrier decides again
+  // well inside that) - at his own reaction, acceleration and pace (runTime). Infinity when he cannot:
+  // beaten (left behind) or too far off to get across. Brain.block presses only with men in time.
+  const LANE_DT = 0.5; const LANE_N = 6; const LANE_GS = 1; const LANE_EVERY = 2;
+  const laneX = new Float64Array(LANE_N + 1); const laneY = new Float64Array(LANE_N + 1);
+  function laneTick(M) {
+    const w = M.world; const o = w.ball.owner; const lt = w.brain.laneT;
+    const olo = firstOf(other(sideOf(o)));
+    const gx = o < 11 ? W : 0;
+    const cx = w.px[o]; const cy = w.py[o]; const vx = w.vx[o]; const vy = w.vy[o];
+    for (let k = 0; k <= LANE_N; k++) {
+      const t = k * LANE_DT;
+      const lx = clamp(cx + vx * t, 0, W); const ly = clamp(cy + vy * t, 0, H);
+      const ux = gx - lx; const uy = GOAL_Y - ly; const ul = hypot(ux, uy);
+      laneX[k] = ul > LANE_GS ? lx + (ux / ul) * LANE_GS : gx; laneY[k] = ul > LANE_GS ? ly + (uy / ul) * LANE_GS : GOAL_Y;
+    }
+    // (every lane point is within v t + LANE_GS of the carrier - the clamp to the pitch only brings it
+    // nearer him: a man farther from him than that, plus his own run at full pace, over the whole look
+    // cannot be in time at any point - runBound would turn each one down)
+    const T = LANE_N * LANE_DT; const reach = LANE_GS + T * hypot(vx, vy) + 0.01;
+    for (let q = olo; q < olo + 11; q++) {
+      lt[q] = Infinity;
+      if (!w.on[q] || w.entry[q].slot.role === 'GK') continue;
+      const top = World.topSpeed(w, q);
+      if (hypot(w.px[q] - cx, w.py[q] - cy) > reach + (T * top) / LB) continue;
+      for (let k = 0; k <= LANE_N; k++) {
+        const t = k * LANE_DT;
+        if (runBound(w.px[q], w.py[q], laneX[k], laneY[k], top) > t) continue;
+        if (runTime(w, q, laneX[k], laneY[k]) <= t) { lt[q] = t; break; }
+      }
+    }
+  }
+  // d is goal side of the man on the ball o: no more than HOLD_BACK m behind him along the pitch. (Not
+  // an angle to the goal's centre: a full-back showing a winger down the line is beside that line, and
+  // he holds him all the same - with that angle the winger ran free and his full-back never got past.)
+  function goalSide(w, o, d) {
+    return (w.px[d] - w.px[o]) * dirOf(sideOf(o)) >= -HOLD_BACK;
   }
   // the man on the ball is in the penalty area he attacks: a chance on, the defender has to go in
   function danger(w, o) {

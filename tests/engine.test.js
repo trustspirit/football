@@ -1461,10 +1461,16 @@ const MOVE = (() => {
         else { if (run >= 15) lonely++; run = 0; }
         if (h < 0) continue;
         const hx = P[i * 44 + 2 * h] / SC; const hy = P[i * 44 + 2 * h + 1] / SC;
-        // the nearest defender 1.5-4 m from the man on the ball
+        // the nearest defender 1.5-4 m from the man on the ball, jockeying him: facing him - not one he
+        // has left more than 1 m behind him (chasing; home attacks x = W, no end swap) - and holding
+        // his distance, within 1 m of what it was 0.5 s before on the same man (not a man running in
+        // to him - a cover arriving, a new presser closing - nor one being left)
         const lo = h < 11 ? 11 : 0; let best = -1; let bd = Infinity;
         for (let k = lo; k < lo + 11; k++) { const x = P[i * 44 + 2 * k]; if (x === OFF) continue; const d = Math.hypot(x / SC - hx, P[i * 44 + 2 * k + 1] / SC - hy); if (d < bd) { bd = d; best = k; } }
-        if (best >= 0 && bd >= 1.5 && bd < 4 && P[(i - 1) * 44 + 2 * best] !== OFF) {
+        const ahead = best >= 0 && (P[i * 44 + 2 * best] / SC - hx) * (h < 11 ? 1 : -1) > -1;
+        const j = i - 5; const was = j >= 0 && best >= 0 && ownerAt(tr, j) === h && P[j * 44 + 2 * best] !== OFF
+          ? Math.hypot(P[j * 44 + 2 * best] - P[j * 44 + 2 * h], P[j * 44 + 2 * best + 1] - P[j * 44 + 2 * h + 1]) / SC : NaN;
+        if (best >= 0 && ahead && Math.abs(bd - was) < 1 && bd >= 1.5 && bd < 4 && P[(i - 1) * 44 + 2 * best] !== OFF) {
           jockey.push(Math.hypot(P[i * 44 + 2 * best] - P[(i - 1) * 44 + 2 * best], P[i * 44 + 2 * best + 1] - P[(i - 1) * 44 + 2 * best + 1]) / SC / 0.1);
         }
         if (i % 5) continue;
