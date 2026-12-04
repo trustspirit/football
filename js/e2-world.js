@@ -129,7 +129,8 @@
     let v = Shape.topSpeed(pac);
     if (world.ball.owner === p) {
       const dri = effTech(entry, 'dri'); // (as the brain judges his carry: Rules.eff)
-      v *= clamp(0.68 + (dri - 70) / 250, 0.64, 0.8);
+      // (a fine dribbler in space runs with it at 85-92 % of his sprint; touches slow a poor one more)
+      v *= clamp(0.80 + (dri - 70) / 250, 0.76, 0.92);
     }
     return v;
   }

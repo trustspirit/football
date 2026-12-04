@@ -18,6 +18,7 @@
   const POST_LO = 30.34;
   const POST_HI = 37.66;
   const G = 9.8;
+  const DRIB_RUN = 12; // m: how far on a dribbler aims his run (he decides again well before)
   const KICKER_OFF = 4; // ticks after his kick before the kicker may touch it again
   const REACH = 1; // m: a player gets a touch on a ball this close...
   const REACH_H = 2; // ...and no higher (a keeper in his box: GK_REACH, GK_REACH_H)
@@ -226,7 +227,13 @@
       case 'touch': kickLoose(M, o, out.tx, out.ty, out.speed, out.loft); break; // (into touch, on purpose)
       case 'shoot': doShot(M, o, out.ty, out.speed, out.placement, null); break;
       case 'dribble':
-        w.tx[o] = out.tx; w.ty[o] = out.ty; w.want[o] = out.speed; w.ease[o] = 0;
+        {
+          // he runs on through the point he chose (he looks again before he gets there), not braking onto it
+          const dx = out.tx - w.px[o]; const dy = out.ty - w.py[o]; const d = hypot(dx, dy);
+          const k = d > 0.5 && d < DRIB_RUN ? DRIB_RUN / d : 1;
+          w.tx[o] = clamp(w.px[o] + dx * k, 1, W - 1); w.ty[o] = clamp(w.py[o] + dy * k, 1, H - 1);
+        }
+        w.want[o] = out.speed; w.ease[o] = 0;
         if (out.takeOn >= 0) { M.toAtt = o; M.toDef = out.takeOn; M.toN = M.n; }
         break;
       default: w.tx[o] = w.px[o]; w.ty[o] = w.py[o]; break;
@@ -956,9 +963,9 @@
     const want = clamp(vo * JOCKEY_MATCH + (close > 0 ? close * APPROACH[pk] : 0), 0, cap);
     steerTo(M, best, lx + ux * jd, ly + uy * jd, want);
     w.ease[best] = JOCKEY_EASE; // (shuffling with him, not lunging at each step he takes)
-    // a man jockeyed close is kept honest: close control, unless he is taking him on
+    // a man jockeyed close is held up: he probes (Brain.heldSpeed), unless he is taking him on
     if (dc < Brain.CONTROL_R && !q0(M, o, best)) {
-      const ctl = Brain.controlSpeed(w, o);
+      const ctl = Brain.heldSpeed(w, o);
       if (w.want[o] > ctl) w.want[o] = ctl;
     }
   }

@@ -671,6 +671,15 @@
     const depth = p < 11 ? world.ball.x : W - world.ball.x;
     return World.topSpeed(world, p) * (depth > (2 * W) / 3 ? CONTROL_FINAL : CONTROL);
   }
+  // m/s: the man on the ball with the defender jockeying him (e2-play engage: goal side, on him) cannot
+  // run through him, only probe at this share of his pace until he beats him (a take-on) or passes.
+  // Held to the pace it was before the carry itself got quicker (0.4 / 0.5 of the old 0.68 cap at dri
+  // 70): the jockey sets it, not the dribbler's legs; the nearest defender still backs off at <= 2.5 m/s.
+  const HELD = 0.34; const HELD_FINAL = 0.425;
+  function heldSpeed(world, p) {
+    const depth = p < 11 ? world.ball.x : W - world.ball.x;
+    return World.topSpeed(world, p) * (depth > (2 * W) / 3 ? HELD_FINAL : HELD);
+  }
 
   // A shot from (bx, by): into the side away from the keeper, placed and struck by his shooting.
   function shoot(world, out, bx, by, gx, sho) {
@@ -1335,8 +1344,10 @@
     // (getting back goal side into the block, or a defender rejoining the line, is urgent)
     const back = depthOf(world.tx[p]) < depthOf(world.px[p]) - 4;
     if (role === 'DEF' && away > LINE_RUN && (world.px[p] - b.x) * dir > 0) { world.want[p] = top; world.ease[p] = 0; } // caught upfield: flat out
-    // (and against a counter anyone caught upfield of the ball gets back at once)
-    else if ((behind && away > 4) || (role === 'DEF' && away > LINE_RUN)
+    // (and against a counter anyone caught upfield of the ball gets back at once; the back line drops
+    // or steps up at a sprint, but slides across with the ball at a run - with the carry quicker a
+    // flat-out shuffle at every step it takes was most of the time spent above 5.5 m/s)
+    else if ((behind && away > 4) || (role === 'DEF' && away > LINE_RUN && Math.abs(depthOf(world.tx[p]) - depthOf(world.px[p])) > LINE_RUN)
       || (away > 4 && (world.px[p] - b.x) * dir > 0 && counterOn(world, side === 'home' ? 'away' : 'home'))) { world.want[p] = top * RECOVER; world.ease[p] = 0; }
     else if (away > (role === 'DEF' ? LINE_RUN : back ? BACK_RUN : ZONE_RUN)
       || (!danger && role !== 'DEF' && away > 1 && hypot(world.px[p] - b.x, world.py[p] - b.y) < ZONE_CLEAR)) { world.want[p] = top * RUN; world.ease[p] = 0; } // (out of the presser's way at once)
@@ -1404,7 +1415,7 @@
     br.upT = world.t;
   }
 
-  const api = { DBG, setPieceUp, deadBall, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
+  const api = { DBG, setPieceUp, deadBall, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, heldSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Brain = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

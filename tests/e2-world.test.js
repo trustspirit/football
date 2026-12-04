@@ -54,7 +54,7 @@ test('with the ball at his feet he is slower than without it', () => {
   const free = World.topSpeed(w, 9);
   w.ball.owner = 9;
   const carry = World.topSpeed(w, 9);
-  assert.ok(Math.abs(carry / free - 0.68) < 0.01, `ratio ${carry / free}`);
+  assert.ok(Math.abs(carry / free - 0.8) < 0.01, `ratio ${carry / free}`);
 });
 
 test('fatigue and form lower the top speed when stamina is on', () => {
