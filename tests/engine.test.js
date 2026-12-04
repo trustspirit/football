@@ -23,6 +23,9 @@ const H = 68;
 const cache = {};
 const play = (seed) => (cache[seed] = cache[seed] || Engine.simulate(strong, weaker, seed));
 const SEEDS = [1, 2, 3, 4, 5, 6];
+// (shares that move several points between six-match samples - the goal-kick split, blocked shots -
+// are judged on more)
+const WIDE_SEEDS = Array.from({ length: 24 }, (_, i) => i + 1);
 // Every many-match run (worker threads, below) is declared with lazy(): kickAll() queues them all at
 // once, right after the budget test has been timed, so the workers are busy while the other tests run.
 const LAZY = [];
@@ -1825,7 +1828,7 @@ test('set pieces come from blocked crosses and clearances, and lead to shots', a
 
 test('shots are blocked by the men in the way, misses are often narrow, the woodwork is rare', () => {
   let shots = 0; let blocked = 0; let wood = 0; let narrow = 0;
-  for (const s of SEEDS) {
+  for (const s of WIDE_SEEDS) {
     for (const e of play(s).events) {
       if (!['goal', 'save', 'miss'].includes(e.type) || e.kind === 'penalty') continue;
       shots++;
@@ -1834,7 +1837,7 @@ test('shots are blocked by the men in the way, misses are often narrow, the wood
       if (e.type === 'miss' && !e.over && !e.woodwork && !e.deflected && Math.abs(e.aimY - 50) <= 15.3) narrow++;
     }
   }
-  const n = SEEDS.length;
+  const n = WIDE_SEEDS.length;
   assert.ok(blocked / shots >= 0.1 && blocked / shots <= 0.35, `blocked ${blocked} of ${shots}`);
   assert.ok(wood / n <= 1.5, `woodwork ${(wood / n).toFixed(2)} a match`);
   assert.ok(narrow / n >= 1, `near misses ${(narrow / n).toFixed(2)} a match`);
@@ -1917,11 +1920,9 @@ test('late on legs fade for everyone, more for the men who have done the running
   for (let p = 0; p < 22; p++) assert.equal(s.world.fade[p], 1, 'no fade on top of the stamina model');
 });
 
-// (the short/long split moves several points between six-match samples: judged on GK_SEEDS)
-const GK_SEEDS = Array.from({ length: 24 }, (_, i) => i + 1);
 test('goal kicks: short only when it is on, otherwise long into the middle third; the opposition out of the box', () => {
   let n = 0; let short = 0; let long = 0; let inBox = 0;
-  for (const s of GK_SEEDS) {
+  for (const s of WIDE_SEEDS) {
     const r = play(s); const tr = r.track;
     for (const e of r.events) {
       if (e.type !== 'goalkick') continue;
@@ -1943,7 +1944,7 @@ test('goal kicks: short only when it is on, otherwise long into the middle third
       if (far >= 40) long++;
     }
   }
-  assert.ok(n >= 6 * GK_SEEDS.length, `goal kicks ${n}`);
+  assert.ok(n >= 6 * WIDE_SEEDS.length, `goal kicks ${n}`);
   assert.ok(short / n > 0.2 && short / n < 0.65, `short goal kicks ${(100 * short / n).toFixed(1)}%`);
   assert.ok(long / n > 0.2 && long / n < 0.65, `long goal kicks ${(100 * long / n).toFixed(1)}%`); // (real ~40-50 %)
   assert.ok(inBox / n < 0.2, `opponents in the box at the kick, per kick ${(inBox / n).toFixed(2)}`);
