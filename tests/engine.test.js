@@ -1917,9 +1917,11 @@ test('late on legs fade for everyone, more for the men who have done the running
   for (let p = 0; p < 22; p++) assert.equal(s.world.fade[p], 1, 'no fade on top of the stamina model');
 });
 
+// (the short/long split moves several points between six-match samples: judged on GK_SEEDS)
+const GK_SEEDS = Array.from({ length: 24 }, (_, i) => i + 1);
 test('goal kicks: short only when it is on, otherwise long into the middle third; the opposition out of the box', () => {
   let n = 0; let short = 0; let long = 0; let inBox = 0;
-  for (const s of SEEDS) {
+  for (const s of GK_SEEDS) {
     const r = play(s); const tr = r.track;
     for (const e of r.events) {
       if (e.type !== 'goalkick') continue;
@@ -1941,7 +1943,7 @@ test('goal kicks: short only when it is on, otherwise long into the middle third
       if (far >= 40) long++;
     }
   }
-  assert.ok(n >= 6 * 6, `goal kicks ${n}`);
+  assert.ok(n >= 6 * GK_SEEDS.length, `goal kicks ${n}`);
   assert.ok(short / n > 0.2 && short / n < 0.65, `short goal kicks ${(100 * short / n).toFixed(1)}%`);
   assert.ok(long / n > 0.2 && long / n < 0.65, `long goal kicks ${(100 * long / n).toFixed(1)}%`); // (real ~40-50 %)
   assert.ok(inBox / n < 0.2, `opponents in the box at the kick, per kick ${(inBox / n).toFixed(2)}`);
