@@ -52,6 +52,8 @@
   const ASSIST_T = 100; // ticks: the last pass counts as the assist within 10 s
   const NS = 16; // samples (0.2 s apart) when working out where a player meets a loose ball
   const CHASE_LOSE = 1; const CHASE_SECOND = 0.7; // s later than the other side's man: he follows it up at this share of top speed
+  const CHASE_GAP = 0.4; // s: a team-mate this much quicker to a pass than the man it was for goes for it too
+  const CHASE_READ_N = 4; // ticks after a pass before a team-mate reads that it is going astray
   const CHASE_EVERY = 3; // ticks between choosing who goes for a loose ball
   const REACT = 0.15; // s before a player starts moving to a new point
   // (late on, as his legs fade, a little slower to react: up to REACT_FADE s for a 10 % fade)
@@ -140,7 +142,7 @@
       execute(M, o, out);
     }
     // loose ball: one man of each side goes for it (the intended receiver for the passing side)
-    let chH = -1; let chA = -1;
+    let chH = -1; let chA = -1; let chM = -1;
     if (b.owner < 0 && !M.sh.on) {
       // who goes for it is looked at again every CHASE_EVERY ticks (and on every new kick)
       if (M.n - M.chN >= CHASE_EVERY || M.chN <= M.kickN || M.chType !== M.fl.type) {
@@ -150,12 +152,20 @@
         if (M.chH !== recv) M.chHT = M.chT;
         M.chA = recv >= 0 && M.fl.side === 'away' ? recv : bestChaser(M, 'away');
         if (M.chA !== recv) M.chAT = M.chT;
+        // a pass going astray: a team-mate who gets to it CHASE_GAP s before the man it was for goes too
+        M.chM = -1;
+        // (once he has read it: CHASE_READ s after the kick; he runs from where he is then)
+        if (recv >= 0 && M.n - M.kickN >= CHASE_READ_N) {
+          // (only men who could beat that are timed: the bound prunes the rest)
+          M.chM = bestChaser(M, M.fl.side, interceptPoint(w, recv, 0) - CHASE_GAP, recv);
+        }
         M.chN = M.n; M.chType = M.fl.type;
       }
-      chH = M.chH; chA = M.chA;
+      chH = M.chH; chA = M.chA; chM = M.chM;
     }
     for (let p = 0; p < 22; p++) {
       if (!w.on[p] || p === b.owner) continue;
+      if (p === chM) { interceptPoint(w, p, 0); steerTo(M, p, IP.x, IP.y, World.topSpeed(w, p)); continue; }
       if (p === chH || p === chA) {
         if (M.fl.type === PASS && p === M.fl.to) receiverTarget(M, p);
         else {
@@ -1200,16 +1210,17 @@
   }
 
   // The man of `side` who gets to the loose ball first (not one who already missed this pass).
-  function bestChaser(M, side) {
+  // (limit: only a man there sooner than that; skip: a man not to count)
+  function bestChaser(M, side, limit = Infinity, skip = -1) {
     const w = M.world;
     const lo = firstOf(side);
     const b = w.ball;
     // where the ball ends up (flight, bounces, roll): a man far from that whole line cannot win
     predSetup(b);
     const ex = PR.ex; const ey = PR.ey;
-    let best = -1; let bt = Infinity;
+    let best = -1; let bt = limit;
     for (let p = lo; p < lo + 11; p++) {
-      if (!w.on[p]) continue;
+      if (!w.on[p] || p === skip) continue;
       if (M.fl.type === PASS && M.roll[p] === 2) continue;
       // lower bound: straight there at top speed, no turning or speeding up
       const lb = REACT + Math.max(0, segDist(b.x, b.y, ex, ey, w.px[p], w.py[p]) - GK_REACH) / World.topSpeed(w, p);

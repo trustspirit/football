@@ -97,7 +97,7 @@
       roll: new Uint8Array(22), // this ball: 0 not tried yet, 1 gets a touch, 2 missed it
       pbx: W / 2, pby: H / 2, pbh: 0, // ball before this tick's step
       rcvP: -1, rcvX: 0, rcvY: 0, // the receiver's meeting point
-      chH: -1, chA: -1, chN: -1, chType: 0, chHT: 0, chAT: 0, chT: 0, // who goes for the loose ball, chosen at tick chN
+      chH: -1, chA: -1, chM: -1, chN: -1, chType: 0, chHT: 0, chAT: 0, chT: 0, // who goes for the loose ball, chosen at tick chN
       dkx: 0, dky: 0, dtx: 0, dty: 0, // keeper's dive: take-off this tick, target
       lp: { side: '', from: -1, to: -1, n: -1, ax: 0, ot: false }, // last completed pass (ax: where the passer stood)
       passY: 0, passFrom: 0, swS: 0, // the pass in flight: where it was played from, the flank it was drawn to
