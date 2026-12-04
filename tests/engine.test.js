@@ -1464,7 +1464,11 @@ const MOVE = (() => {
         // the nearest defender 1.5-4 m from the man on the ball, jockeying him: facing him - not one he
         // has left more than 1 m behind him (chasing; home attacks x = W, no end swap) - and holding
         // his distance, within 1 m of what it was 0.5 s before on the same man (not a man running in
-        // to him - a cover arriving, a new presser closing - nor one being left)
+        // to him - a cover arriving, a new presser closing - nor one being left).
+        // Measured when this sample replaced "nearest defender 1.5-4 m" (seeds 1-6 / 7-12):
+        // old sample f29e892 2.42 / 2.37, e258e9a 2.72 / 2.73 (cover runs counted as jockeying);
+        // this sample f29e892 2.11, e258e9a 2.37 - real jockeying is ~0.25 m/s quicker since the
+        // presser is picked by who reaches the carrier's lane in time; the 2.5 bar is unchanged.
         const lo = h < 11 ? 11 : 0; let best = -1; let bd = Infinity;
         for (let k = lo; k < lo + 11; k++) { const x = P[i * 44 + 2 * k]; if (x === OFF) continue; const d = Math.hypot(x / SC - hx, P[i * 44 + 2 * k + 1] / SC - hy); if (d < bd) { bd = d; best = k; } }
         const ahead = best >= 0 && (P[i * 44 + 2 * best] / SC - hx) * (h < 11 ? 1 : -1) > -1;
