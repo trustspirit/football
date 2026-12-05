@@ -937,6 +937,7 @@
     if (mateOwns && !br.run[p] && supportFor(world, side, owner, p)) {
       supportSpot(world, p, side, owner, line);
       spread(world, p, XY.x, XY.y, false, owner, MATE_SEP);
+      if ((XY.x - (line - dir)) * dir > 0) XY.x = line - dir; // (spread may have pushed him past the line: onside)
       world.tx[p] = XY.x; world.ty[p] = XY.y;
       world.want[p] = top * (nearestOpp(world.px[owner], world.py[owner]) < SUP_PRESS ? Math.max(RUN, SUP_V) : SUP_V); world.ease[p] = 0;
       return;
