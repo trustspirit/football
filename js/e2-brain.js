@@ -210,7 +210,7 @@
       // a reset (a ball played back): when, to whom, and the third man who goes on the run for it
       rsT: new Float64Array([-1e9, -1e9]), rsTo: new Int8Array([-1, -1]), rsFrom: new Int8Array([-1, -1]), tm: new Int8Array([-1, -1]), tmT: new Float64Array([-1e9, -1e9]),
       // the last pass each side chose in open play: by whom, when, from where (onBall: a flat return)
-      gave: new Int8Array([-1, -1]), gaveT: new Float64Array([-1e9, -1e9]), gaveX: new Float64Array(2),
+      gave: new Int8Array([-1, -1]), gaveTo: new Int8Array([-1, -1]), gaveT: new Float64Array([-1e9, -1e9]), gaveX: new Float64Array(2),
     };
     for (let p = 0; p < 22; p++) {
       // staggered: the 11 of a side are spread over the first half second
@@ -506,7 +506,10 @@
       }
       // straight back to the man who has just given it him, when he has not moved on since (no
       // one-two, no reset): two men knocking it to and fro going nowhere
-      if (CT[c] === br.gave[kS] && world.t - br.gaveT[kS] < RET_T && (x - br.gaveX[kS]) * dir < RET_FWD) v *= RET_K;
+      // (only for the man that pass was to, so not after a loose ball or a turnover; and not a
+      // forward's lay-off, back to goal: received coming towards the ball, not going on)
+      if (CT[c] === br.gave[kS] && br.gaveTo[kS] === p && world.t - br.gaveT[kS] < RET_T && (x - br.gaveX[kS]) * dir < RET_FWD
+        && !(e.slot.role === 'FWD' && world.vx[p] * dir <= 0)) v *= RET_K;
       // (as a carry: short of the final third and not on the counter, a ball to where he will have
       // nobody to give it to - no other team-mate within ALONE_R m, the passer counted - is worth less,
       // when he will be closed down there too (a man within ALONE_TIGHT m of it). Not a switch,
@@ -654,7 +657,7 @@
         // on the ground it should still be moving at ~10 m/s when it gets there
         const speed = CA[c] ? 20 : World.passSpeed(len);
         if ((CX[c] - bx) * dir < -BACK_D) resetTo(world, side, p, CT[c], CX[c], CY[c]);
-        br.gave[kS] = p; br.gaveT[kS] = world.t; br.gaveX[kS] = bx;
+        br.gave[kS] = p; br.gaveTo[kS] = CT[c]; br.gaveT[kS] = world.t; br.gaveX[kS] = bx;
         return setOut(out, 'pass', CT[c], CX[c], CY[c], speed, loft);
       }
     }
