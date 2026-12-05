@@ -68,7 +68,7 @@
   // in the 1v1 zone (final third, or wide past halfway: ZONE_WIDE m off centre) a man with dribbling
   // over TAKE_DRI0 (full at + TAKE_DRI_W) tries it TRY_ZONE more often and rates it 1 + TAKE_ZONE x higher
   const ZONE_WIDE = 18; const TAKE_DRI0 = 30; const TAKE_DRI_W = 45; const TRY_ZONE = 0.3; const TAKE_ZONE = 2.0;
-  const ALONE_D = 70; const ALONE_R = 12; const ALONE_K = 0.03; const ALONE_MIN = 0.7; // (a carry into isolation)
+  const ALONE_D = 70; const ALONE_R = 12; const ALONE_R2 = ALONE_R * ALONE_R; const ALONE_K = 0.03; const ALONE_MIN = 0.7; // (a carry into isolation)
   const BEAT_ON = 8; const BEAT_SHOOT = 1.2; const DRIVE_GOAL = 0.3; // past his man: carries on BEAT_ON m more, shoots sooner
   const TRY0 = 0.45; const TRY_K = 200; // with a man close, he thinks of taking him on in TRY0 + (dri - 75) / TRY_K of looks
   const HOLD_FREE = 4; const HOLD_FADE = 4; // s on the ball before holding it loses its appeal, gone after another HOLD_FADE
@@ -506,6 +506,17 @@
       // straight back to the man who has just given it him, when he has not moved on since (no
       // one-two, no reset): two men knocking it to and fro going nowhere
       if (CT[c] === br.gave[kS] && world.t - br.gaveT[kS] < RET_T && (x - br.gaveX[kS]) * dir < RET_FWD) v *= RET_K;
+      // (as a carry: short of the final third and not on the counter, a ball to where he will have
+      // nobody to give it to - no other team-mate within ALONE_R m, the passer counted - is worth less)
+      if (!counter && (side === 'home' ? x : W - x) < ALONE_D) {
+        let n2 = (bx - x) * (bx - x) + (by - y) * (by - y);
+        for (let q = lo; q < lo + 11 && n2 > ALONE_R2; q++) {
+          if (q === p || q === CT[c] || !world.on[q] || world.entry[q].slot.role === 'GK') continue;
+          const ux = world.px[q] - x; const uy = world.py[q] - y; const d2 = ux * ux + uy * uy;
+          if (d2 < n2) n2 = d2;
+        }
+        if (n2 > ALONE_R2) v *= Math.max(ALONE_MIN, 1 - (Math.sqrt(n2) - ALONE_R) * ALONE_K);
+      }
       CV[c] = v;
       const sc = v * Math.pow(s, caution);
       CK[c] = sc;
