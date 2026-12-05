@@ -1464,8 +1464,10 @@
         else tx = b.x - dir * ZONE_CLEAR;
       }
     }
-    // (not where a team-mate is going: a man in the line keeps its depth and moves along it)
-    spread(world, p, tx, ty, role === 'DEF' && !(mk >= 0 && depthOf(world.px[mk]) < lineD - 1), -1, danger ? MATE_SEP_DEEP : MATE_SEP);
+    // (not where a team-mate is going: a man in the line keeps its depth and moves along it. A man
+    // on his man keeps him: only MARK_SEP m off a team-mate's spot, so that two on men stood side by
+    // side are not on one spot, and none is pushed far off his man)
+    spread(world, p, tx, ty, role === 'DEF' && !(mk >= 0 && depthOf(world.px[mk]) < lineD - 1), -1, mk >= 0 ? MARK_SEP : danger ? MATE_SEP_DEEP : MATE_SEP);
     world.tx[p] = clamp(XY.x, 1, W - 1);
     world.ty[p] = clamp(XY.y, 1, H - 1);
     // recovery: the ball behind him (nearer his goal) in his own third, he sprints back; out of his
@@ -1489,7 +1491,7 @@
   // `sep` m from it (two passes): MATE_SEP, or MATE_SEP_DEEP defending near his own goal, where the
   // block is tight. lineOnly: a man in the back line keeps its depth and slides along it. Team-mates
   // converge only on the ball (the presser, the chasers), never on one patch of grass.
-  const MATE_SEP = 5; const MATE_SEP_DEEP = 3;
+  const MATE_SEP = 5; const MARK_SEP = 2; const MATE_SEP_DEEP = 3;
   function spread(world, p, x, y, lineOnly, skip, sep, ylo = 1, yhi = H - 1) {
     const lo = p < 11 ? 0 : 11; const S2 = sep * sep;
     const tx = world.tx; const ty = world.ty;
