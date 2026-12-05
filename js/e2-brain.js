@@ -893,10 +893,15 @@
       const gx = goalX(side);
       if ((gx - world.px[p]) * dir > UP_X) {
         // (coming back in to UP_X m out: not all onto the one line, each MATE_SEP m off the others' spots)
-        spread(world, p, gx - dir * UP_X, clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y), false, b.owner, MATE_SEP);
-        tx = XY.x; ty = clamp(XY.y, GOAL_Y - UP_Y, GOAL_Y + UP_Y);
+        // (the band given to spread: pushed out of it he goes the other way, not back onto the same spot)
+        spread(world, p, gx - dir * UP_X, clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y), false, b.owner, MATE_SEP, GOAL_Y - UP_Y, GOAL_Y + UP_Y);
+        tx = XY.x; ty = XY.y;
       }
-      else { tx = world.px[p]; ty = clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y); }
+      else {
+        // (in already: where he is, MATE_SEP m off the other men's spots)
+        spread(world, p, world.px[p], clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y), false, b.owner, MATE_SEP, GOAL_Y - UP_Y, GOAL_Y + UP_Y);
+        tx = XY.x; ty = XY.y;
+      }
       world.tx[p] = tx; world.ty[p] = ty; world.want[p] = jogOf(top); world.ease[p] = EASE;
       return;
     }
@@ -1484,7 +1489,7 @@
   // block is tight. lineOnly: a man in the back line keeps its depth and slides along it. Team-mates
   // converge only on the ball (the presser, the chasers), never on one patch of grass.
   const MATE_SEP = 5; const MATE_SEP_DEEP = 3;
-  function spread(world, p, x, y, lineOnly, skip, sep) {
+  function spread(world, p, x, y, lineOnly, skip, sep, ylo = 1, yhi = H - 1) {
     const lo = p < 11 ? 0 : 11; const S2 = sep * sep;
     const tx = world.tx; const ty = world.ty;
     for (let it = 0; it < 2; it++) {
@@ -1501,7 +1506,7 @@
           const s = dy > 1e-6 ? 1 : dy < -1e-6 ? -1 : world.py[p] >= world.py[q] ? 1 : -1;
           // (into the pitch: off the touchline, the other way)
           let ny = ry + s * need;
-          if (ny < 1 || ny > H - 1) ny = ry - s * need;
+          if (ny < ylo || ny > yhi) ny = ry - s * need;
           y = ny;
           continue;
         }
@@ -1513,11 +1518,11 @@
           if (l > 1e-6) { ux /= l; uy /= l; } else { ux = 0; uy = p < q ? -1 : 1; }
         }
         x = rx + ux * sep; y = ry + uy * sep;
-        if (x < 1 || x > W - 1 || y < 1 || y > H - 1) { x = rx - ux * sep; y = ry - uy * sep; } // (not off the pitch)
+        if (x < 1 || x > W - 1 || y < ylo || y > yhi) { x = rx - ux * sep; y = ry - uy * sep; } // (not off the pitch, nor out of his band)
       }
       if (!moved) break;
     }
-    XY.x = clamp(x, 1, W - 1); XY.y = clamp(y, 1, H - 1);
+    XY.x = clamp(x, 1, W - 1); XY.y = clamp(y, ylo, yhi);
     return XY;
   }
 
