@@ -852,7 +852,11 @@
     const ballDp = side === 'home' ? b.x : W - b.x;
     if (br.up[p] && world.t - br.upT < UP_T && ballDp > UP_D && p !== b.owner) {
       const gx = goalX(side);
-      if ((gx - world.px[p]) * dir > UP_X) { tx = gx - dir * UP_X; ty = clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y); }
+      if ((gx - world.px[p]) * dir > UP_X) {
+        // (coming back in to UP_X m out: not all onto the one line, each MATE_SEP m off the others' spots)
+        spread(world, p, gx - dir * UP_X, clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y), false, b.owner, MATE_SEP);
+        tx = XY.x; ty = clamp(XY.y, GOAL_Y - UP_Y, GOAL_Y + UP_Y);
+      }
       else { tx = world.px[p]; ty = clamp(world.py[p], GOAL_Y - UP_Y, GOAL_Y + UP_Y); }
       world.tx[p] = tx; world.ty[p] = ty; world.want[p] = jogOf(top); world.ease[p] = EASE;
       return;
