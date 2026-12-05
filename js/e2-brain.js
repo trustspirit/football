@@ -48,6 +48,7 @@
   const PUT_R = 2.5; const PUT_Y = 8; const PUT_D = 45; const PUT_V = 0.9; const PUT_FWD = 8; const PUT_OVER = 4; const PUT_SPEED = 14;
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
   const SOFT = 8; // softmax sharpness on scores (divided by the vision temperature T)
+  const CHOICE_REF = 1; // ...on score differences, or on differences over the best score below this
   const T0 = 1.6; const T1 = 30; // vision temperature T = T0 - (pas - 60) / T1 (0.3..2.2): good passers pick the best
   // safety exponent by zone (own half, middle third, final third): how much a risky pass costs
   const CAUTION = [3.3, 2.8, 1.8];
@@ -63,6 +64,7 @@
   // in the 1v1 zone (final third, or wide past halfway: ZONE_WIDE m off centre) a man with dribbling
   // over TAKE_DRI0 (full at + TAKE_DRI_W) tries it TRY_ZONE more often and rates it 1 + TAKE_ZONE x higher
   const ZONE_WIDE = 18; const TAKE_DRI0 = 30; const TAKE_DRI_W = 45; const TRY_ZONE = 0.3; const TAKE_ZONE = 2.0;
+  const ALONE_D = 70; const ALONE_R = 12; const ALONE_K = 0.03; const ALONE_MIN = 0.7; // (a carry into isolation)
   const BEAT_ON = 8; const BEAT_SHOOT = 1.2; const DRIVE_GOAL = 0.3; // past his man: carries on BEAT_ON m more, shoots sooner
   const TRY0 = 0.45; const TRY_K = 200; // with a man close, he thinks of taking him on in TRY0 + (dri - 75) / TRY_K of looks
   const HOLD_FREE = 4; const HOLD_FADE = 4; // s on the ball before holding it loses its appeal, gone after another HOLD_FADE
@@ -578,7 +580,21 @@
         // poor dribbler still tries now and then), and a last resort
         takeOn = OP[closeOpp];
         dScore *= Math.pow(Rules.beatP(world, p, takeOn), TAKE_POW) * TAKE_ON * (1 + TAKE_ZONE * flair);
-      } else dScore *= Math.pow(clamp(room / 8, 0.25, 1), caution) * (counter && (dX - bx) * dir > 3 ? CTR_DRIVE : 1); // (driving into space on the counter)
+      } else {
+        dScore *= Math.pow(clamp(room / 8, 0.25, 1), caution) * (counter && (dX - bx) * dir > 3 ? CTR_DRIVE : 1); // (driving into space on the counter)
+        // (short of the final third and not on the counter, a carry that ends with nobody to give it
+        // to - no team-mate within ALONE_R m of where it takes him - is worth less: he runs himself
+        // out of options)
+        if (!counter && depth < ALONE_D) {
+          let near = 99;
+          for (let q = lo; q < lo + 11; q++) {
+            if (q === p || !world.on[q] || world.entry[q].slot.role === 'GK') continue;
+            const dq = hypot(world.px[q] - dX, world.py[q] - dY);
+            if (dq < near) near = dq;
+          }
+          if (near > ALONE_R) dScore *= Math.max(ALONE_MIN, 1 - (near - ALONE_R) * ALONE_K);
+        }
+      }
     }
     // hold: shield it and wait
     // (not for ever: after HOLD_FREE s on the ball he has to do something with it)
@@ -594,14 +610,17 @@
     let top = hScore > dScore ? hScore : dScore;
     if (bestScore > top) top = bestScore;
     if (tScore > top) top = tScore;
-    let sum = Math.exp((SOFT * (hScore - top)) / T);
-    if (dScore > 0) sum += Math.exp((SOFT * (dScore - top)) / T);
-    if (tScore > 0) sum += Math.exp((SOFT * (tScore - top)) / T);
-    for (let i = 0; i < m; i++) sum += Math.exp((SOFT * (CK[PICK[i]] - top)) / T);
+    // (on differences relative to the best when every option is poor - closed down in his own half,
+    // all of them worth little - so that there too the clearly worse choice stays rare, not a coin toss)
+    const K = SOFT / (T * (top < CHOICE_REF ? Math.max(top, 1e-3) / CHOICE_REF : 1));
+    let sum = Math.exp(K * (hScore - top));
+    if (dScore > 0) sum += Math.exp(K * (dScore - top));
+    if (tScore > 0) sum += Math.exp(K * (tScore - top));
+    for (let i = 0; i < m; i++) sum += Math.exp(K * (CK[PICK[i]] - top));
     let r = rng() * sum;
     for (let i = 0; i < m; i++) {
       const c = PICK[i];
-      r -= Math.exp((SOFT * (CK[c] - top)) / T);
+      r -= Math.exp(K * (CK[c] - top));
       if (r <= 0) {
         const len = hypot(CX[c] - bx, CY[c] - by);
         const loft = CA[c] ? clamp(len / 45, 0.5, 1) : 0;
@@ -612,12 +631,12 @@
       }
     }
     if (tScore > 0) {
-      r -= Math.exp((SOFT * (tScore - top)) / T);
+      r -= Math.exp(K * (tScore - top));
       // (struck over the touchline a little up the pitch: their throw, away from his goal)
       if (r <= 0) return setOut(out, 'touch', -1, clamp(bx + dir * PUT_FWD, 2, W - 2), by < GOAL_Y ? -PUT_OVER : H + PUT_OVER, PUT_SPEED, 0);
     }
     if (dScore > 0) {
-      r -= Math.exp((SOFT * (dScore - top)) / T);
+      r -= Math.exp(K * (dScore - top));
       if (r <= 0) {
         // (pressed and not taking the man on: close control, the ball kept near; in space: at pace)
         const ds = takeOn < 0 && press < CONTROL_R ? controlSpeed(world, p) : World.topSpeed(world, p);
