@@ -44,6 +44,9 @@
   const TM_K = 1.5; const TM_T = 3; const TM_AHEAD = 16; const TM_LINE = 3;
   let pressedNow = false;
   const BACK_V = 0.3; const RESET_LEN = 20; const RESET_END = 20;
+  // a flat return: to the man who passed to him within RET_T s and is no more than RET_FWD m further on
+  // than where he played it from, worth RET_K
+  const RET_T = 4; const RET_FWD = 3; const RET_K = 0.6;
   // into touch (onBall): closed down within PUT_R m, within PUT_Y m of the touchline, in his own PUT_D m
   const PUT_R = 2.5; const PUT_Y = 8; const PUT_D = 45; const PUT_V = 0.9; const PUT_FWD = 8; const PUT_OVER = 4; const PUT_SPEED = 14;
   const MAX_CAND = 8; // pass candidates kept for the pitch-control check
@@ -59,6 +62,7 @@
   // a man on the move is judged by eye as if he ran at this speed (m/s): a quick one gets there with
   // time to spare, a slow one is caught by a ball into space
   const NOMINAL = 7;
+  const RECV_START = 0.4; const RECV_RUN = 4; // (a ball into space for a man who is not yet running there)
   const TAKE_ON = 0.4; // taking a man on scores this share of a free run: the last resort
   const TAKE_POW = 0.15; // ...times his chance of beating the man to this power (a poor dribbler still tries now and then)
   // in the 1v1 zone (final third, or wide past halfway: ZONE_WIDE m off centre) a man with dribbling
@@ -204,6 +208,8 @@
       supT: new Float64Array([-1, -1]), supA: new Int8Array([-1, -1]), supB: new Int8Array([-1, -1]), supC: new Int8Array([-1, -1]), supO: new Int8Array([-1, -1]), supOn: new Float64Array([-9, -9]),
       // a reset (a ball played back): when, to whom, and the third man who goes on the run for it
       rsT: new Float64Array([-1e9, -1e9]), rsTo: new Int8Array([-1, -1]), rsFrom: new Int8Array([-1, -1]), tm: new Int8Array([-1, -1]), tmT: new Float64Array([-1e9, -1e9]),
+      // the last pass each side chose in open play: by whom, when, from where (onBall: a flat return)
+      gave: new Int8Array([-1, -1]), gaveT: new Float64Array([-1e9, -1e9]), gaveX: new Float64Array(2),
     };
     for (let p = 0; p < 22; p++) {
       // staggered: the 11 of a side are spread over the first half second
@@ -479,8 +485,12 @@
       }
       if (CAH[c]) {
         // into space: the receiver has to get there too (he is already moving, so a short reaction)
+        // (a man standing, or going another way, first has to turn and set off: up to RECV_START s
+        // more, none for one already running that way at RECV_RUN m/s)
         const q = CT[c];
-        const tRecv = 0.3 + hypot(x - world.px[q], y - world.py[q]) / NOMINAL; // (he judges the run by eye, not by the man's pace)
+        const rx = x - world.px[q]; const ry = y - world.py[q]; const rd = hypot(rx, ry);
+        const along = rd > 0.1 ? (world.vx[q] * rx + world.vy[q] * ry) / rd : RECV_RUN;
+        const tRecv = 0.3 + RECV_START * (1 - clamp(along / RECV_RUN, 0, 1)) + rd / NOMINAL; // (he judges the run by eye, not by the man's pace)
         const tBall = (air ? 0.6 : 0.15) + len / (air ? 19 : 17);
         s *= Shape.first(tRecv, tBall + 0.3);
       }
@@ -493,6 +503,9 @@
         if (CT[c] === tmQ) v *= TM_K;
         else if (ax > 3 && CT[c] !== rsFrom) v *= FWD_R;
       }
+      // straight back to the man who has just given it him, when he has not moved on since (no
+      // one-two, no reset): two men knocking it to and fro going nowhere
+      if (CT[c] === br.gave[kS] && world.t - br.gaveT[kS] < RET_T && (x - br.gaveX[kS]) * dir < RET_FWD) v *= RET_K;
       CV[c] = v;
       const sc = v * Math.pow(s, caution);
       CK[c] = sc;
@@ -627,6 +640,7 @@
         // on the ground it should still be moving at ~10 m/s when it gets there
         const speed = CA[c] ? 20 : World.passSpeed(len);
         if ((CX[c] - bx) * dir < -BACK_D) resetTo(world, side, p, CT[c], CX[c], CY[c]);
+        br.gave[kS] = p; br.gaveT[kS] = world.t; br.gaveX[kS] = bx;
         return setOut(out, 'pass', CT[c], CX[c], CY[c], speed, loft);
       }
     }
