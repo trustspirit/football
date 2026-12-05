@@ -661,9 +661,17 @@ test('the penalty area and arc are clear when a penalty is taken, without waitin
         const home = e.side === 'home';
         const spotX = home ? W - 11 : 11;
         const taker = pidOf(e.side, e.holder);
+        // (with the defending keeper sent off before it, the defender strongest in the air is in goal
+        // for it: a keeper too)
+        const dside = home ? 'away' : 'home'; const dlu = home ? weaker : strong;
+        let standIn = -1;
+        if (r.events.slice(0, i).some((x) => x.type === 'foul' && x.card === 'red' && x.side === dside && x.by === 0)) {
+          let phy = -1;
+          dlu.forEach((en, k) => { if (en.slot.role === 'DEF' && en.player.phy > phy) { phy = en.player.phy; standIn = pidOf(dside, k); } });
+        }
         for (let p = 0; p < 22; p++) {
           // (not a man just sent off, walking to the touchline: he is no longer in the game)
-          if (p === taker || isOff(tr, f, p) || (tr.flags[f * 22 + p] & Track.LEAVING)) continue;
+          if (p === taker || p === standIn || isOff(tr, f, p) || (tr.flags[f * 22 + p] & Track.LEAVING)) continue;
           const lu = p < 11 ? strong : weaker;
           if (lu[p < 11 ? p : p - 11].slot.role === 'GK') continue;
           const q = posAt(tr, f, p);
