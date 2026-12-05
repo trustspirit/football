@@ -1196,18 +1196,27 @@
     const other = br.supA[k] === p ? br.supB[k] : br.supA[k]; const third = br.supC[k] === p ? br.supB[k] : br.supC[k];
     loadOpp(world, side);
     let best = -Infinity; XY.x = world.px[p]; XY.y = world.py[p];
+    const mid = world.entry[p].slot.role === 'MID';
     for (let r = SUP_R0; r <= SUP_R1 + 0.01; r += (SUP_R1 - SUP_R0) / 2) {
       for (let a = 0; a < SUP_ANG; a++) {
         const ang = (a * 2 * Math.PI) / SUP_ANG + 0.3;
         const x = clamp(ox + Math.cos(ang) * r * dir, 2, W - 2); const y = clamp(oy + Math.sin(ang) * r, 2, H - 2);
         if ((x - (line - dir)) * dir > 0) continue; // (onside)
-        let s = Shape.passSafetyXY(ox, oy, x, y, OX, OY, OS, nOpp, false);
-        s += 0.004 * (x - ox) * dir; // (a ball forward rather than back, all else equal)
-        s -= 0.006 * hypot(x - world.px[p], y - world.py[p]);
+        const fwd = 0.004 * (x - ox) * dir; // (a ball forward rather than back, all else equal)
+        const far = 0.006 * hypot(x - world.px[p], y - world.py[p]);
         // (a midfielder in the final third shows at the edge of the box: the lay-off he can hit first time)
-        if (world.entry[p].slot.role === 'MID') { const gd = hypot(goalX(side) - x, GOAL_Y - y); if (gd >= SUP_EDGE0 && gd <= SUP_EDGE1) s += SUP_EDGE; }
-        if (other >= 0 && hypot(x - world.tx[other], y - world.ty[other]) < 8) s -= 0.3;
-        if (third >= 0 && third !== other && hypot(x - world.tx[third], y - world.ty[third]) < 8) s -= 0.3;
+        let edge = 0;
+        if (mid) { const gd = hypot(goalX(side) - x, GOAL_Y - y); if (gd >= SUP_EDGE0 && gd <= SUP_EDGE1) edge = SUP_EDGE; }
+        const o1 = other >= 0 && hypot(x - world.tx[other], y - world.ty[other]) < 8;
+        const o3 = third >= 0 && third !== other && hypot(x - world.tx[third], y - world.ty[third]) < 8;
+        // (the lane's safety is at most 1: a spot that cannot beat the best even so is not timed)
+        if (1 + fwd - far + edge - (o1 ? 0.3 : 0) - (o3 ? 0.3 : 0) + 1e-9 <= best) continue;
+        let s = Shape.passSafetyXY(ox, oy, x, y, OX, OY, OS, nOpp, false);
+        s += fwd;
+        s -= far;
+        s += edge;
+        if (o1) s -= 0.3;
+        if (o3) s -= 0.3;
         if (s > best) { best = s; XY.x = x; XY.y = y; }
       }
     }
