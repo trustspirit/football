@@ -649,7 +649,8 @@ test('the penalty area and arc are clear when a penalty is taken, without waitin
   let n = 0;
   withBoxFouls(() => {
     for (let s = 301; s <= 310; s++) {
-      const r = Engine.simulate(strong, weaker, s);
+      const m = Engine.create(strong, weaker, s); m.advance(Infinity);
+      const r = m.result();
       const tr = r.track;
       r.events.forEach((e, i) => {
         if (e.type !== 'penalty') return;
@@ -661,14 +662,15 @@ test('the penalty area and arc are clear when a penalty is taken, without waitin
         const home = e.side === 'home';
         const spotX = home ? W - 11 : 11;
         const taker = pidOf(e.side, e.holder);
-        // (with the defending keeper sent off before it, the defender strongest in the air is in goal
-        // for it: a keeper too)
-        const dside = home ? 'away' : 'home'; const dlu = home ? weaker : strong;
-        let standIn = -1;
-        if (r.events.slice(0, i).some((x) => x.type === 'foul' && x.card === 'red' && x.side === dside && x.by === 0)) {
-          let phy = -1;
-          dlu.forEach((en, k) => { if (en.slot.role === 'DEF' && en.player.phy > phy) { phy = en.player.phy; standIn = pidOf(dside, k); } });
-        }
+        // (with the defending keeper sent off before it, the man the engine put in goal - his entry
+        // re-roled 'GK' - is a keeper too: on his line for it)
+        const dlo = home ? 11 : 0; let standIn = -1;
+        for (let q = dlo; q < dlo + 11; q++) if (m.world.entry[q].roleOverride === 'GK') standIn = q;
+        const dlu = home ? weaker : strong; const dside = home ? 'away' : 'home';
+        if (standIn >= 0 && r.events.slice(0, i).some((x) => x.type === 'foul' && x.card === 'red' && x.side === dside && dlu[x.by].slot.role === 'GK')) {
+          const q = posAt(tr, f, standIn);
+          assert.ok((home ? W - q.x : q.x) < 2, `seed ${s}: the stand-in keeper ${(home ? W - q.x : q.x).toFixed(1)} m off his line`);
+        } else standIn = -1;
         for (let p = 0; p < 22; p++) {
           // (not a man just sent off, walking to the touchline: he is no longer in the game)
           if (p === taker || p === standIn || isOff(tr, f, p) || (tr.flags[f * 22 + p] & Track.LEAVING)) continue;
