@@ -121,7 +121,7 @@
   const CAND = [];
   const KICK = { x0: 0, y0: 0, tx: 0, ty: 0, loft: 0, restart: null };
   const KOPT = { speed: 0, loft: 0 };
-  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null, blockers: 0, blockP: null };
+  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null, blockers: 0, blockP: null, rush: 0 };
   const IP = { x: 0, y: 0, ok: false };
   const XY2 = { x: 0, y: 0 };
   const SEG = { x: 0, y: 0, t: 0 };
@@ -228,7 +228,7 @@
         } else kickLoose(M, o, out.tx, out.ty, out.speed, out.loft);
         break;
       case 'touch': kickLoose(M, o, out.tx, out.ty, out.speed, out.loft); break; // (into touch, on purpose)
-      case 'shoot': doShot(M, o, out.ty, out.speed, out.placement, null); break;
+      case 'shoot': doShot(M, o, out.ty, out.speed, out.placement, null, undefined, out.rush); break;
       case 'dribble':
         {
           // he runs on through the point he chose (he looks again before he gets there), not braking onto it
@@ -335,7 +335,7 @@
   // outcome needs it (inside the posts, wide, over, at the woodwork) and the event comes when it
   // gets there. aimY: where the brain aims across the goal; kind: null = by distance, or 'header',
   // 'freekick', 'penalty'; skill: replaces his sho in the draw (set-piece takers mix in fk).
-  function doShot(M, p, aimY, speed, placement, kind, skill) {
+  function doShot(M, p, aimY, speed, placement, kind, skill, rush) {
     const w = M.world; const b = w.ball; const rng = w.rng;
     const side = sideOf(p); const dir = dirOf(side);
     const gx = side === 'home' ? W : 0;
@@ -365,7 +365,7 @@
       wsum += BLK_P[i];
     }
     const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers, kind === 'header');
-    SHOT.x = bx; SHOT.y = by; SHOT.speed = speed; SHOT.placement = placement;
+    SHOT.x = bx; SHOT.y = by; SHOT.speed = speed; SHOT.placement = placement; SHOT.rush = rush || 0;
     SHOT.skill = skill != null ? skill : null; SHOT.kind = kind || null;
     SHOT.blockers = kind === 'penalty' ? 0 : blockers;
     SHOT.blockP = kind === 'penalty' || kind === 'freekick' ? null : 1 - open;

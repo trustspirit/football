@@ -375,7 +375,7 @@
 
   function setOut(out, action, to, tx, ty, speed, loft) {
     out.action = action; out.to = to; out.tx = tx; out.ty = ty; out.speed = speed; out.loft = loft;
-    out.placement = 0; out.takeOn = -1;
+    out.placement = 0; out.rush = 0; out.takeOn = -1;
     return out;
   }
 
@@ -548,18 +548,18 @@
       }
       const xg = Rules.xg(bx, by, blockers);
       const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3) * (gdist <= BOX_X + 2 ? SHOOT_ROLE[e.slot.role] || 1 : 1)) / shootK;
-      if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) return shoot(world, out, bx, by, gx, sho, press);
+      if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) return shoot(world, out, bx, by, gx, sho);
       // (no more than MID_ANGLE off the line through the middle of goal: from the side of the box too)
       if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= (gdist < BOX_X ? MID_BLOCK + 1 : MID_BLOCK) && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= MID_ANGLE * Math.abs(gx - bx)) {
         // (arriving at the edge with a clear sight of goal - nobody in the way - he is likelier to go: STRIKE_CLEAR)
         const pk = STRIKE_K * (xg / MID_XG) * clamp((sho - MID_SHO0) / MID_SHO_W, 0, 1.5) * shootK * (STRIKE_ROLE[e.slot.role] || 1) * (blockers === 0 && gdist >= BOX_X ? STRIKE_CLEAR : 1);
-        if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho, press);
+        if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho);
       }
       // a wide man at the side of the box (more than WIDE_Y m off the middle, WIDE_MAX m out at most):
       // with the cut-back or the cross no better (bestChance), he has a go himself, across the keeper
       if (Math.abs(e.slot.y - 50) >= 25 && gdist <= WIDE_MAX && Math.abs(by - GOAL_Y) > WIDE_Y && blockers <= 1 && press >= MID_PRESS && xg >= WIDE_MIN && xg >= bestChance * WIDE_PASS) {
         const pk = WIDE_K * (xg / MID_XG) * clamp((sho - MID_SHO0) / MID_SHO_W, 0.2, 1.5) * shootK;
-        if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho, press);
+        if (rng() < Math.min(STRIKE_MAX, pk)) return shoot(world, out, bx, by, gx, sho);
       }
     }
 
@@ -736,12 +736,20 @@
   }
 
   // A shot from (bx, by): into the side away from the keeper, placed and struck by his shooting.
-  const RUSH_D = 2.5; const RUSH_K = 0.4;
-  function shoot(world, out, bx, by, gx, sho, press) {
+  // (with an outfield man on him, RUSH_D m or nearer, the shot is snatched: 0 .. 1 as he closes, and
+  // Rules.shotOutcome sends it off target more often. Not the keeper: he is the target, not in the way,
+  // as for the blockers)
+  const RUSH_D = 1.5;
+  function shoot(world, out, bx, by, gx, sho) {
     const rng = world.rng;
-    // (with a man on him, RUSH_D m or nearer, the shot is snatched: placed less well, down to RUSH_K
-    // less with him touching)
-    const placement = clamp(0.35 + (sho - 70) / 100 + rng() * 0.4, 0, 1) * (1 - RUSH_K * clamp((RUSH_D - press) / RUSH_D, 0, 1));
+    const placement = clamp(0.35 + (sho - 70) / 100 + rng() * 0.4, 0, 1);
+    let near = 99;
+    for (let i = 0; i < nOpp; i++) {
+      if (world.entry[OP[i]].slot.role === 'GK') continue;
+      const d = hypot(OX[i] - bx, OY[i] - by);
+      if (d < near) near = d;
+    }
+    const rush = clamp((RUSH_D - near) / RUSH_D, 0, 1);
     let gkY = GOAL_Y; let gkX = gx;
     for (let i = 0; i < nOpp; i++) if (world.entry[OP[i]].slot.role === 'GK') { gkX = OX[i]; gkY = OY[i]; }
     // where he stands as seen from the ball, projected onto the goal line: aim at the bigger gap
@@ -755,7 +763,7 @@
       sideY = (yk - GOAL_Y) * far > AIM_NEAR ? -far : far;
     }
     out = setOut(out, 'shoot', -1, gx, GOAL_Y + sideY * 3.2 * placement, 22 + (sho - 60) / 5, 0);
-    out.placement = placement;
+    out.placement = placement; out.rush = rush;
     return out;
   }
 

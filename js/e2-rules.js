@@ -204,6 +204,7 @@
   }
 
   // The chance a shot not blocked is on target: from close in and with a clear sight of goal more often.
+  const RUSH_ON = 0.2;
   function onTargetP(q, dist, sho, placement, kind) {
     return clamp(ON0 + ON_Q * q - ON_D * (dist - 11) + (sho - SHO_REF) / (sho < SHO_REF ? 150 : 400) - placement * 0.08 - (kind === 'freekick' ? 0.12 : 0), 0.15, 0.9);
   }
@@ -235,7 +236,9 @@
     // (shot.blockP: from where the men in the way stand, Play.doShot)
     const pBlock = shot.blockP != null ? clamp(shot.blockP, 0, 0.55) : shot.blockers == null ? 0.06 : clamp(BLOCK0 + BLOCK1 * shot.blockers, 0, 0.3);
     if (rng() < pBlock) { out.deflected = true; return out; }
-    const pOn = onTargetP(q, dist, sho, placement, shot.kind);
+    // (snatched, with a man on him: skewed wide or over more often, RUSH_ON less on target at worst;
+    // the reference reach below is an unhurried shot's, so these chances come out under their xG)
+    const pOn = Math.max(0.1, onTargetP(q, dist, sho, placement, shot.kind) - RUSH_ON * (shot.rush || 0));
     if (rng() >= pOn) { out.woodwork = rng() < 0.035; return out; }
     if (rng() < 0.012) { out.woodwork = true; return out; } // post or bar: not on target
     out.onTarget = true;
