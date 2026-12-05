@@ -167,6 +167,8 @@
       }
       chH = M.chH; chA = M.chA; chM = M.chM;
     }
+    // (the man a pass in flight is for: World keeps team-mates only MATE_BALL_R off him, not MATE_R)
+    w.recv = b.owner < 0 && !M.sh.on && M.fl.type === PASS && w.on[M.fl.to] ? M.fl.to : -1;
     for (let p = 0; p < 22; p++) {
       if (!w.on[p] || p === b.owner) continue;
       if (p === chM) { interceptPoint(w, p, 0); steerTo(M, p, IP.x, IP.y, World.topSpeed(w, p)); continue; }

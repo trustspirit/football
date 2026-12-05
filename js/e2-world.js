@@ -16,8 +16,8 @@
   // inside, at most AVOID_MAX. Only a true overlap (under OVERLAP m) is still nudged apart directly,
   // at no more than NUDGE m/s. In open play two team-mates off the ball keep MATE_R m apart (they do
   // not run in a pair along one line); MATE_BALL_R when one of them is on the ball (a lay-off, the
-  // full-back going round him), when both are in a penalty area (crowded at every cross) and while
-  // the ball is dead (lined up for the restart).
+  // full-back going round him) or the man a pass is for (going to meet it), when both are in a
+  // penalty area (crowded at every cross) and while the ball is dead (lined up for the restart).
   const MATE_R = 3.0; const MATE_BALL_R = 2.0; const OPP_R = 0.9; const CARRIER_R = 1.6;
   const AVOID = 4; const AVOID_MAX = 3;
   const RMAX2 = Math.max(MATE_R, OPP_R, CARRIER_R) ** 2; const ROPP2 = Math.max(OPP_R, CARRIER_R) ** 2;
@@ -55,11 +55,12 @@
       // pacing (s): > 0 = no hurry, he aims to get there in about this long (speed <= distance / ease),
       // so he eases into his spot at a walk; 0 = as fast as want allows (a run with a purpose)
       ease: new Float64Array(22),
-      sx: new Float64Array(22), sy: new Float64Array(22), // wanted velocity / overlap nudge this tick (scratch)
+      sx: new Float64Array(22), sy: new Float64Array(22), // wanted velocity this tick (scratch)
       ax: new Float64Array(22), ay: new Float64Array(22), // easing away from men too close this tick (scratch)
       nx: new Float64Array(22), ny: new Float64Array(22), // overlap nudge this tick (scratch)
       fx: new Float64Array(22), fy: new Float64Array(22), // facing (unit vector)
       on: new Uint8Array(22),
+      recv: -1, // the man a pass in flight is for (Play sets it each tick), or -1
       group: new Uint8Array(22), // players of one group (> 0, e.g. a free-kick wall) do not push each other
       lead: -1, // the man going to take a restart: everyone makes way for him, he does not for them
       entry: new Array(22),
@@ -166,6 +167,7 @@
     const ax = world.ax; const ay = world.ay; const lead = world.lead;
     const nx = world.nx; const ny = world.ny; // (a true overlap, found in the same pass: below)
     const live = world.ball.live; // (a dead ball: men line up for it as close as the restart needs)
+    const recv = world.recv;
     ax.fill(0); ay.fill(0); nx.fill(0); ny.fill(0);
     for (let a = 0; a < 22; a++) {
       if (!on[a]) continue;
@@ -186,7 +188,7 @@
         const mate = (a < 11) === (b < 11);
         if (!mate && d2 >= ROPP2) continue;
         // (off the man on the ball, CARRIER_R: his tackler comes in from in front of him)
-        const mr = mate && (!live || a === owner || b === owner || (inBox(pa, qa) && inBox(px[b], py[b]))) ? MATE_BALL_R : MATE_R;
+        const mr = mate && (!live || a === owner || b === owner || a === recv || b === recv || (inBox(pa, qa) && inBox(px[b], py[b]))) ? MATE_BALL_R : MATE_R;
         const ra = mate ? mr : b === owner ? CARRIER_R : OPP_R; // a's space from b
         const rb = mate ? mr : a === owner ? CARRIER_R : OPP_R;
         if (d2 >= ra * ra && d2 >= rb * rb) continue;
