@@ -1165,10 +1165,11 @@
   // A winger: a forward 25 or more off the middle of the formation, or a wide midfielder (30 or more).
   const wideMan = (sl) => (sl.role === 'FWD' && Math.abs(sl.y - 50) >= 25) || (sl.role === 'MID' && Math.abs(sl.y - 50) >= 30);
   const WIDE_HOLD = 5; // m in from the touchline: where a winger holds the width
-  // overlaps: the winger on the ball OVL_D0..OVL_D1 m up with a man within OVL_ENGAGE m: the full-back
+  // overlaps: the winger on the ball OVL_D0..OVL_D1 m up with a man within OVL_ENGAGE m (coming to him:
+  // the full-back sets off as the duel starts, so that he is there by the time it is on): the full-back
   // goes OVL_AHEAD m past him, OVL_OUT m in from the line, or OVL_IN m off the middle if the winger
   // hugs the line (more than OVL_LINE m off the middle)
-  const OVL_D0 = 50; const OVL_D1 = 92; const OVL_ENGAGE = 5; const OVL_AHEAD = 9; const OVL_OUT = 4; const OVL_IN = 15; const OVL_LINE = 26;
+  const OVL_D0 = 50; const OVL_D1 = 92; const OVL_ENGAGE = 6.5; const OVL_AHEAD = 9; const OVL_OUT = 4; const OVL_IN = 15; const OVL_LINE = 26;
 
   // The far-post man: of the forwards not on the ball, the one furthest across from it.
   const CROSS_D = 82; // m from his own goal line: the ball wide and this far up, crossing position
