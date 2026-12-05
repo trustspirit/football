@@ -81,6 +81,7 @@
   const ZONE_RUN = 8; const ZONE_EASE = 0.25; const DEF_STEP = 4; const ZONE_CLEAR = 16; const DANGER = 35;
   const BLOCK_LEN = 40; const LINE_BALL = 6; const LINE_MEET = 99; const PRESS_SWAP = 1;
   const LINE_HOLD = 10; const LINE_GAP = 10;
+  const LINE_SEP = 7; const FWD_SEP = 14; // m: midfield / the front men at least this far in front of the back line
   const BACK_RUN = 6; // m: further than this in front of his zone, he runs back into the block
   const LINE_RUN = 3; // m: a defender further than this from his place in the line runs to it
   const LANE_RANK = 100; const LANE_LAST = 10; const LANE_KEEP = 0.75; // (m per s of laneT: time first, distance between equals; LANE_LAST: the man on him who has lost the lane)
@@ -854,6 +855,7 @@
     // the man on the ball has fewer than SUP_MIN open team-mates: the two best placed come to show
     if (mateOwns && !br.run[p] && supportFor(world, side, owner, p)) {
       supportSpot(world, p, side, owner, line);
+      spread(world, p, XY.x, XY.y, false, owner, MATE_SEP);
       world.tx[p] = XY.x; world.ty[p] = XY.y;
       world.want[p] = top * (nearestOpp(world.px[owner], world.py[owner]) < SUP_PRESS ? Math.max(RUN, SUP_V) : SUP_V); world.ease[p] = 0;
       return;
@@ -968,7 +970,12 @@
         if ((bx - tx) * dir > 0) tx = (bx - (line - dir)) * dir > 0 ? line - dir : bx; // (onside: the run in behind is the forward's own)
         want = top * RUN_FAST; ease = 0;
       }
+      // (taking up a position, not where a team-mate is going: the man on the ball aside, every
+      // team-mate's target is kept MATE_SEP m off, still onside. A run into the box goes where it goes)
       if (ease > 0) {
+        spread(world, p, tx, ty, false, owner, MATE_SEP);
+        tx = XY.x; ty = XY.y;
+        if ((tx - (line - dir)) * dir > 0) tx = line - dir;
         // a counter: just won it and his spot is well ahead, he gets up the pitch; far out of
         // position, he runs; otherwise he jogs into it
         const ahead = (tx - world.px[p]) * dir;
@@ -1301,7 +1308,8 @@
     if (rank === 1) {
       // the second man covers behind the first, at a jog unless he is well out of place
       const c = PRESS_DIST[pk] + COVER[pk];
-      const cx = clamp(b.x + gx * c, 1, W - 1); const cy = clamp(b.y + gy * c + (GOAL_Y - b.y) * 0.1, 1, H - 1);
+      spread(world, p, b.x + gx * c, b.y + gy * c + (GOAL_Y - b.y) * 0.1, false, -1, depthOf(b.x) < DANGER ? MATE_SEP_DEEP : MATE_SEP);
+      const cx = XY.x; const cy = XY.y;
       world.tx[p] = cx; world.ty[p] = cy;
       const far = hypot(cx - world.px[p], cy - world.py[p]) > COVER_FAR;
       world.want[p] = far ? top * RUN : jogOf(top); world.ease[p] = far ? 0 : EASE;
@@ -1313,7 +1321,13 @@
     // the lines close up on the back line (COMPACT of the distance), the block slides across to the
     // ball side and narrows (BLOCK_Y of the way to the ball)
     if (role === 'DEF') tx = line;
-    else tx = line + (tx - line) * COMPACT;
+    else {
+      tx = line + (tx - line) * COMPACT;
+      // (a bank in front of the back four, never on it: LINE_SEP m at least - FWD_SEP for the front
+      // men - however far the line has stepped up or the block has dropped)
+      const sep = role === 'FWD' ? FWD_SEP : LINE_SEP;
+      if (depthOf(tx) < lineD + sep) tx = ownGx + dir * (lineD + sep);
+    }
     ty += (b.y - ty) * BLOCK_Y;
     const zx = tx; const zy = ty;
     // with the ball within DANGER m of our goal everyone marks tight and nobody stands off it
@@ -1365,8 +1379,10 @@
         else tx = b.x - dir * ZONE_CLEAR;
       }
     }
-    world.tx[p] = clamp(tx, 1, W - 1);
-    world.ty[p] = clamp(ty, 1, H - 1);
+    // (not where a team-mate is going: a man in the line keeps its depth and moves along it)
+    spread(world, p, tx, ty, role === 'DEF' && !(mk >= 0 && depthOf(world.px[mk]) < lineD - 1), -1, danger ? MATE_SEP_DEEP : MATE_SEP);
+    world.tx[p] = clamp(XY.x, 1, W - 1);
+    world.ty[p] = clamp(XY.y, 1, H - 1);
     // recovery: the ball behind him (nearer his goal) in his own third, he sprints back; out of his
     // zone by more than ZONE_RUN m he runs; otherwise he shuffles across with the play
     const behind = (world.px[p] - b.x) * dir > 3 && depthOf(b.x) < W / 3;
@@ -1382,6 +1398,48 @@
     else if (away > (role === 'DEF' ? LINE_RUN : back ? BACK_RUN : ZONE_RUN)
       || (!danger && role !== 'DEF' && away > 1 && hypot(world.px[p] - b.x, world.py[p] - b.y) < ZONE_CLEAR)) { world.want[p] = top * RUN; world.ease[p] = 0; } // (out of the presser's way at once)
     else { world.want[p] = jogOf(top); world.ease[p] = ZONE_EASE; }
+  }
+
+  // Into XY: (x, y) moved off any team-mate's target - where he is going, not where he is - to
+  // `sep` m from it (two passes): MATE_SEP, or MATE_SEP_DEEP defending near his own goal, where the
+  // block is tight. lineOnly: a man in the back line keeps its depth and slides along it. Team-mates
+  // converge only on the ball (the presser, the chasers), never on one patch of grass.
+  const MATE_SEP = 5; const MATE_SEP_DEEP = 3;
+  function spread(world, p, x, y, lineOnly, skip, sep) {
+    const lo = p < 11 ? 0 : 11; const S2 = sep * sep;
+    const tx = world.tx; const ty = world.ty;
+    for (let it = 0; it < 2; it++) {
+      let moved = false;
+      for (let q = lo; q < lo + 11; q++) {
+        if (q === p || q === skip || !world.on[q]) continue;
+        const rx = tx[q]; const ry = ty[q];
+        const dx = x - rx; const dy = y - ry;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= S2) continue;
+        moved = true;
+        if (lineOnly) {
+          const need = Math.sqrt(S2 - dx * dx);
+          const s = dy > 1e-6 ? 1 : dy < -1e-6 ? -1 : world.py[p] >= world.py[q] ? 1 : -1;
+          // (into the pitch: off the touchline, the other way)
+          let ny = ry + s * need;
+          if (ny < 1 || ny > H - 1) ny = ry - s * need;
+          y = ny;
+          continue;
+        }
+        let ux; let uy;
+        if (d2 > 1e-12) { const d = Math.sqrt(d2); ux = dx / d; uy = dy / d; } else {
+          // (on the same spot: the way he is from the team-mate, else across the pitch)
+          ux = world.px[p] - world.px[q]; uy = world.py[p] - world.py[q];
+          const l = Math.sqrt(ux * ux + uy * uy);
+          if (l > 1e-6) { ux /= l; uy /= l; } else { ux = 0; uy = p < q ? -1 : 1; }
+        }
+        x = rx + ux * sep; y = ry + uy * sep;
+        if (x < 1 || x > W - 1 || y < 1 || y > H - 1) { x = rx - ux * sep; y = ry - uy * sep; } // (not off the pitch)
+      }
+      if (!moved) break;
+    }
+    XY.x = clamp(x, 1, W - 1); XY.y = clamp(y, 1, H - 1);
+    return XY;
   }
 
   // Shared x of the back line: the mean of the defenders' base spots.

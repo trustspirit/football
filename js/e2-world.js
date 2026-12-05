@@ -14,11 +14,16 @@
   // change of pace): closer than MATE_R m to a team-mate or OPP_R m to an opponent (duels, jockeying
   // and tackles need closeness; the man on the ball is kept CARRIER_R off), he stops closing in on him and eases away at AVOID m/s per meter
   // inside, at most AVOID_MAX. Only a true overlap (under OVERLAP m) is still nudged apart directly,
-  // at no more than NUDGE m/s.
-  const MATE_R = 2.0; const OPP_R = 0.9; const CARRIER_R = 1.6;
+  // at no more than NUDGE m/s. In open play two team-mates off the ball keep MATE_R m apart (they do
+  // not run in a pair along one line); MATE_BALL_R when one of them is on the ball (a lay-off, the
+  // full-back going round him), when both are in a penalty area (crowded at every cross) and while
+  // the ball is dead (lined up for the restart).
+  const MATE_R = 3.0; const MATE_BALL_R = 2.0; const OPP_R = 0.9; const CARRIER_R = 1.6;
   const AVOID = 4; const AVOID_MAX = 3;
-  const RMAX2 = Math.max(MATE_R, OPP_R, CARRIER_R) ** 2;
+  const RMAX2 = Math.max(MATE_R, OPP_R, CARRIER_R) ** 2; const ROPP2 = Math.max(OPP_R, CARRIER_R) ** 2;
   const OVERLAP = 0.4; const NUDGE = 1;
+  // (in a penalty area men stand close: the box is crowded at every cross and every scramble)
+  const inBox = (x, y) => (x < 16.5 || x > W - 16.5) && y > 13.84 && y < H - 13.84;
   const ROLL_DEC = 2.2; // m/s^2 friction of a rolling ball
   const GRAVITY = 9.8;
   const BOUNCE = 0.35;
@@ -160,6 +165,7 @@
     // personal space: what he wants towards a man too close is dropped, and he eases away (ax, ay)
     const ax = world.ax; const ay = world.ay; const lead = world.lead;
     const nx = world.nx; const ny = world.ny; // (a true overlap, found in the same pass: below)
+    const live = world.ball.live; // (a dead ball: men line up for it as close as the restart needs)
     ax.fill(0); ay.fill(0); nx.fill(0); ny.fill(0);
     for (let a = 0; a < 22; a++) {
       if (!on[a]) continue;
@@ -178,9 +184,11 @@
           nx[b] += ux * NUDGE; ny[b] += uy * NUDGE;
         }
         const mate = (a < 11) === (b < 11);
+        if (!mate && d2 >= ROPP2) continue;
         // (off the man on the ball, CARRIER_R: his tackler comes in from in front of him)
-        const ra = mate ? MATE_R : b === owner ? CARRIER_R : OPP_R; // a's space from b
-        const rb = mate ? MATE_R : a === owner ? CARRIER_R : OPP_R;
+        const mr = mate && (!live || a === owner || b === owner || (inBox(pa, qa) && inBox(px[b], py[b]))) ? MATE_BALL_R : MATE_R;
+        const ra = mate ? mr : b === owner ? CARRIER_R : OPP_R; // a's space from b
+        const rb = mate ? mr : a === owner ? CARRIER_R : OPP_R;
         if (d2 >= ra * ra && d2 >= rb * rb) continue;
         let d = Math.sqrt(d2);
         if (d < 1e-6) { dx = 1; dy = 0; d = 0; } else { dx /= d; dy /= d; } // stacked: lower pid goes -x
