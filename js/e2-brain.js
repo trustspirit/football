@@ -613,10 +613,10 @@
         dScore *= Math.pow(Rules.beatP(world, p, takeOn), TAKE_POW) * TAKE_ON * (1 + TAKE_ZONE * flair);
       } else {
         dScore *= Math.pow(clamp(room / 8, 0.25, 1), caution) * (counter && (dX - bx) * dir > 3 ? CTR_DRIVE : 1); // (driving into space on the counter)
-        // (short of the final third and not on the counter, a carry that ends with nobody to give it
-        // to - no team-mate within ALONE_R m of where it takes him - is worth less: he runs himself
-        // out of options)
-        if (!counter && depth < ALONE_D) {
+        // (ending short of the final third and not on the counter, a carry that ends with nobody to
+        // give it to - no team-mate within ALONE_R m of where it takes him - is worth less: he runs
+        // himself out of options)
+        if (!counter && (side === 'home' ? dX : W - dX) < ALONE_D) { // (where it ends, as for a pass)
           let near = 99;
           for (let q = lo; q < lo + 11; q++) {
             if (q === p || !world.on[q] || world.entry[q].slot.role === 'GK') continue;
