@@ -298,7 +298,8 @@
 
   // Base position (Shape.shapeSpot with the ball LEAD s on) in pitch meters, into out {x, y}.
   const LEAD = 0.8;
-  const ADJUST_AT = 1.5; const ADJUST = 2.5; // m
+  const ADJUST_AT = 1.5; const ADJUST = 1; // m
+  const HOLD_R = 2; // m: a new spot this near the old one is not taken up (hysteresis)
   const OFF_T0 = 0.5; const OFF_T1 = 0.5;
   const NEAR_T = 0.3; const ZONE_NEAR = 11; // s, m // s between off-ball decisions: OFF_T0 + up to OFF_T1
   function homeSpot(world, p, out, inPoss) {
@@ -810,18 +811,28 @@
     br.nextOff[p] = world.t + OFF_T0 + world.rng() * OFF_T1;
     const side = sideOf(p);
     const ip = possOf(world) === side;
+    const ox = world.tx[p]; const oy = world.ty[p]; const wasPos = world.ease[p] > 0;
     if (ip) attack(world, p, side);
     else defend(world, p, side);
-    // already in his spot with the ball in play: he does not stand still but keeps adjusting, a
-    // step or two (ADJUST m) across or up and down; a defender in the line only across, and with the
+    if (!b.live || world.ease[p] <= 0) return;
+    const line = !ip && world.entry[p].slot.role === 'DEF';
+    // taking up a position: a spot that has barely moved (HOLD_R m) is not a new one - he keeps the
+    // one he is going to or standing on, instead of chasing every small shift (a defender in the line
+    // keeps only his place across it: the line's depth is the line's)
+    if (wasPos && hypot(world.tx[p] - ox, world.ty[p] - oy) < HOLD_R) {
+      if (!line) world.tx[p] = ox;
+      world.ty[p] = oy;
+      return;
+    }
+    // a new spot, and already in it with the ball in play: a small step (ADJUST m at most) across or
+    // up and down, so the shape is not frozen; a defender in the line only across, and with the
     // ball never upfield (a man on the offside line would step past it)
-    if (b.live && world.ease[p] > 0 && hypot(world.tx[p] - world.px[p], world.ty[p] - world.py[p]) < ADJUST_AT) {
-      const a = world.rng() * 2 * Math.PI;
-      const line = !ip && world.entry[p].slot.role === 'DEF';
-      let sx = Math.cos(a) * ADJUST;
+    if (hypot(world.tx[p] - world.px[p], world.ty[p] - world.py[p]) < ADJUST_AT) {
+      const a = world.rng() * 2 * Math.PI; const r = ADJUST * world.rng();
+      let sx = Math.cos(a) * r;
       if (ip && sx * dirOf(side) > 0) sx = -sx;
       if (!line) world.tx[p] = clamp(world.tx[p] + sx, 1, W - 1);
-      world.ty[p] = clamp(world.ty[p] + Math.sin(a) * ADJUST, 1, H - 1);
+      world.ty[p] = clamp(world.ty[p] + Math.sin(a) * r, 1, H - 1);
     }
   }
 
