@@ -52,6 +52,7 @@
       ease: new Float64Array(22),
       sx: new Float64Array(22), sy: new Float64Array(22), // wanted velocity / overlap nudge this tick (scratch)
       ax: new Float64Array(22), ay: new Float64Array(22), // easing away from men too close this tick (scratch)
+      nx: new Float64Array(22), ny: new Float64Array(22), // overlap nudge this tick (scratch)
       fx: new Float64Array(22), fy: new Float64Array(22), // facing (unit vector)
       on: new Uint8Array(22),
       group: new Uint8Array(22), // players of one group (> 0, e.g. a free-kick wall) do not push each other
@@ -158,7 +159,8 @@
     }
     // personal space: what he wants towards a man too close is dropped, and he eases away (ax, ay)
     const ax = world.ax; const ay = world.ay; const lead = world.lead;
-    ax.fill(0); ay.fill(0);
+    const nx = world.nx; const ny = world.ny; // (a true overlap, found in the same pass: below)
+    ax.fill(0); ay.fill(0); nx.fill(0); ny.fill(0);
     for (let a = 0; a < 22; a++) {
       if (!on[a]) continue;
       const pa = px[a]; const qa = py[a]; const ga = group[a];
@@ -167,6 +169,14 @@
         let dx = px[b] - pa; let dy = py[b] - qa; // from a to b
         const d2 = dx * dx + dy * dy;
         if (d2 >= RMAX2) continue;
+        if (d2 < OVERLAP * OVERLAP) {
+          // a true overlap (dropped on one spot): a small nudge apart, outside momentum
+          const d = Math.sqrt(d2);
+          let ux = dx; let uy = dy;
+          if (d < 1e-6) { ux = 1; uy = 0; } else { ux /= d; uy /= d; }
+          nx[a] -= ux * NUDGE; ny[a] -= uy * NUDGE;
+          nx[b] += ux * NUDGE; ny[b] += uy * NUDGE;
+        }
         const mate = (a < 11) === (b < 11);
         // (off the man on the ball, CARRIER_R: his tackler comes in from in front of him)
         const ra = mate ? MATE_R : b === owner ? CARRIER_R : OPP_R; // a's space from b
@@ -201,30 +211,15 @@
       vx[p] += dvx;
       vy[p] += dvy;
     }
-    // a true overlap (dropped on one spot): a small nudge apart, outside momentum
-    sx.fill(0); sy.fill(0);
-    for (let a = 0; a < 22; a++) {
-      if (!on[a]) continue;
-      const ga = group[a];
-      for (let b = a + 1; b < 22; b++) {
-        if (!on[b] || (ga && ga === group[b])) continue;
-        let dx = px[b] - px[a]; let dy = py[b] - py[a];
-        const d2 = dx * dx + dy * dy;
-        if (d2 >= OVERLAP * OVERLAP) continue;
-        const d = Math.sqrt(d2);
-        if (d < 1e-6) { dx = 1; dy = 0; } else { dx /= d; dy /= d; }
-        sx[a] -= dx * NUDGE; sy[a] -= dy * NUDGE;
-        sx[b] += dx * NUDGE; sy[b] += dy * NUDGE;
-      }
-    }
     for (let p = 0; p < 22; p++) {
       if (!on[p]) continue;
-      const sh = Math.sqrt(sx[p] * sx[p] + sy[p] * sy[p]);
-      if (sh > NUDGE) { sx[p] *= NUDGE / sh; sy[p] *= NUDGE / sh; }
-      const nx = px[p] + (vx[p] + sx[p]) * dt; const ny = py[p] + (vy[p] + sy[p]) * dt;
+      let gx = nx[p]; let gy = ny[p];
+      const sh = Math.sqrt(gx * gx + gy * gy);
+      if (sh > NUDGE) { gx *= NUDGE / sh; gy *= NUDGE / sh; }
+      const qx = px[p] + (vx[p] + gx) * dt; const qy = py[p] + (vy[p] + gy) * dt;
       // (at the edge of the area he can stand on, his pace into it is gone too)
-      if (nx < 0.5 || nx > W - 0.5) { px[p] = clamp(nx, 0.5, W - 0.5); vx[p] = 0; } else px[p] = nx;
-      if (ny < 0.5 || ny > H - 0.5) { py[p] = clamp(ny, 0.5, H - 0.5); vy[p] = 0; } else py[p] = ny;
+      if (qx < 0.5 || qx > W - 0.5) { px[p] = clamp(qx, 0.5, W - 0.5); vx[p] = 0; } else px[p] = qx;
+      if (qy < 0.5 || qy > H - 0.5) { py[p] = clamp(qy, 0.5, H - 0.5); vy[p] = 0; } else py[p] = qy;
       const s = Math.sqrt(vx[p] * vx[p] + vy[p] * vy[p]);
       if (s > 0.3) { fx[p] = vx[p] / s; fy[p] = vy[p] / s; }
     }
