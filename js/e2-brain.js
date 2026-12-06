@@ -824,6 +824,8 @@
     if (wasPos && !nearGoal && hypot(world.tx[p] - ox, world.ty[p] - oy) < HOLD_R) {
       if (!line) world.tx[p] = ox;
       world.ty[p] = oy;
+      // (the line may have stepped up since: the spot he keeps is onside too)
+      if (ip) { const ln = Rules.offsideLine(world, side); const d = dirOf(side); if ((world.tx[p] - (ln - d)) * d > 0) world.tx[p] = ln - d; }
       return;
     }
     // a new spot, and already in it with the ball in play: a small step (ADJUST m at most) across or
