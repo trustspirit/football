@@ -1191,7 +1191,7 @@
   // Into XY: where p shows for the man on the ball: SUP_R0..SUP_R1 m from him, off his line to goal,
   // onside, with the lane open (pitch control: passSafetyXY), not where the other supporter goes, and
   // not far from where p is.
-  const SUP_ANG = 10; const SUP_LEAD = 1.5;
+  const SUP_ANG = 10; const SUP_LEAD = 1.5; const SUP_SIDE = 4;
   function supportSpot(world, p, side, owner, line) {
     const br = world.brain; const k = side === 'home' ? 0 : 1; const dir = dirOf(side);
     // (where he will be by the time the supporter gets there, SUP_LEAD s on: a man running with it
@@ -1204,7 +1204,8 @@
     for (let r = SUP_R0; r <= SUP_R1 + 0.01; r += (SUP_R1 - SUP_R0) / 2) {
       for (let a = 0; a < SUP_ANG; a++) {
         const ang = (a * 2 * Math.PI) / SUP_ANG + 0.3;
-        const x = clamp(ox + Math.cos(ang) * r * dir, 2, W - 2); const y = clamp(oy + Math.sin(ang) * r, 2, H - 2);
+        // (SUP_SIDE m in from the touchline at most: the wide outlet, not a man stood on the line)
+        const x = clamp(ox + Math.cos(ang) * r * dir, 2, W - 2); const y = clamp(oy + Math.sin(ang) * r, SUP_SIDE, H - SUP_SIDE);
         if ((x - (line - dir)) * dir > 0) continue; // (onside)
         const fwd = 0.004 * (x - ox) * dir; // (a ball forward rather than back, all else equal)
         const far = 0.006 * hypot(x - world.px[p], y - world.py[p]);
