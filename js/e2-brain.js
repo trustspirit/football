@@ -819,7 +819,9 @@
     // taking up a position: a spot that has barely moved (HOLD_R m) is not a new one - he keeps the
     // one he is going to or standing on, instead of chasing every small shift (a defender in the line
     // keeps only his place across it: the line's depth is the line's)
-    if (wasPos && hypot(world.tx[p] - ox, world.ty[p] - oy) < HOLD_R) {
+    // (not a marker with the ball near his goal: he stays goal side of his man, every step)
+    const nearGoal = !ip && world.brain.markOf[p] >= 0 && (side === 'home' ? b.x : W - b.x) < DANGER;
+    if (wasPos && !nearGoal && hypot(world.tx[p] - ox, world.ty[p] - oy) < HOLD_R) {
       if (!line) world.tx[p] = ox;
       world.ty[p] = oy;
       return;
