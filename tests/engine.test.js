@@ -646,10 +646,14 @@ test('an outfield player goes in goal when the keeper is sent off', () => {
 });
 
 test('the penalty area and arc are clear when a penalty is taken, without waiting for the time-out', () => {
-  let n = 0;
+  let n = 0; let nStand = 0;
   withBoxFouls(() => {
-    for (let s = 301; s <= 310; s++) {
-      const m = Engine.create(strong, weaker, s); m.advance(Infinity);
+    // (and six with the away keeper sent off early, so that a stand-in keeper faces a penalty)
+    const runs = [];
+    for (let s = 301; s <= 310; s++) runs.push([s, null]);
+    for (let s = 301; s <= 306; s++) runs.push([s, { forceRed: { pid: 11, t: 200 } }]);
+    for (const [s, opts] of runs) {
+      const m = Engine.create(strong, weaker, s, null, opts); m.advance(Infinity);
       const r = m.result();
       const tr = r.track;
       r.events.forEach((e, i) => {
@@ -670,6 +674,7 @@ test('the penalty area and arc are clear when a penalty is taken, without waitin
         if (standIn >= 0 && r.events.slice(0, i).some((x) => x.type === 'foul' && x.card === 'red' && x.side === dside && dlu[x.by].slot.role === 'GK')) {
           const q = posAt(tr, f, standIn);
           assert.ok((home ? W - q.x : q.x) < 2, `seed ${s}: the stand-in keeper ${(home ? W - q.x : q.x).toFixed(1)} m off his line`);
+          nStand++;
         } else standIn = -1;
         for (let p = 0; p < 22; p++) {
           // (not a man just sent off, walking to the touchline: he is no longer in the game)
@@ -686,6 +691,7 @@ test('the penalty area and arc are clear when a penalty is taken, without waitin
     }
   });
   assert.ok(n >= 5, `only ${n} penalties`);
+  assert.ok(nStand >= 1, 'no penalty faced by a stand-in keeper');
 });
 
 test('a rebound to a man who was offside when the shot was struck is offside', () => {
