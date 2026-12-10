@@ -117,7 +117,7 @@ function createGame(seed, options = {}, perfStep = 0) {
   }
   return {
     Match: win.Match, frame, errors, byId,
-    flags: () => Flags.list(win.localStorage),
+    flags: () => Flags.list(win.localStorage), win,
     setSpeed: (s) => speedButtons.find((b) => b.dataset.speed === String(s)).handlers.click(),
     finished: () => byId['#result'] && byId['#result'].hidden === false,
   };
@@ -585,5 +585,22 @@ test('flagging a moment keeps the seed, the time on screen and both sides; befor
   assert.ok(a.events.length > 0);
   game.byId['#flag'].handlers.click();
   assert.equal(game.flags().length, 2);
+  assert.deepEqual(game.errors, []);
+});
+
+test('a flag that could not be kept says so and shows its text, instead of claiming it was saved', async () => {
+  const game = createGame(78, { engine2: true });
+  game.Match.start(team('Home', '4-3-3', 0, TACTICS[0]), team('Away', '4-4-2', 1, TACTICS[1]));
+  for (let i = 0; i < 30; i++) await game.frame();
+  const lines = () => game.byId['#log'].children.map((li) => li.children[1].textContent);
+  game.byId['#flag'].handlers.click();
+  await game.frame();
+  assert.ok(lines().some((l) => l.includes('1개 저장됨')), lines()[0]);
+  game.win.localStorage.setItem = () => { throw new Error('quota'); };
+  game.byId['#flag'].handlers.click();
+  await game.frame();
+  const top = lines().find((l) => l.includes('⚑'));
+  assert.ok(!top.includes('저장됨'), top);
+  assert.ok(top.includes('"seed":'), top); // (no storage and no clipboard here: the text itself is shown)
   assert.deepEqual(game.errors, []);
 });

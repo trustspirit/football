@@ -2366,11 +2366,21 @@
     });
     let storage = null;
     try { storage = window.localStorage; } catch (_) { /* blocked */ }
-    const n = Flags.add(storage, flag).length;
+    const kept = Flags.add(storage, flag);
+    const text = Flags.text(flag);
+    const minute = live.minute;
+    // what really happened is said: kept on the device, copied, or neither - then the text itself
+    // is shown so it can still be copied by hand
+    const say = (copied) => log(minute, kept.saved
+      ? `⚑ 이상한 장면으로 표시했습니다 (${kept.list.length}개 저장됨${copied ? ', 클립보드에 복사됨' : ''})`
+      : copied ? '⚑ 기기에 저장하지 못했지만 클립보드에 복사했습니다'
+        : `⚑ 저장하지 못했습니다. 이 텍스트를 복사해 두세요: ${text}`, null);
+    let copying = null;
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard) navigator.clipboard.writeText(Flags.text(flag)).catch(() => {});
+      if (typeof navigator !== 'undefined' && navigator.clipboard) copying = navigator.clipboard.writeText(text);
     } catch (_) { /* no clipboard */ }
-    log(live.minute, `⚑ 이상한 장면으로 표시했습니다 (${n}개 저장됨)`, null);
+    if (copying && typeof copying.then === 'function') copying.then(() => say(true), () => say(false));
+    else say(false);
   });
   // the pitch can change size (rotation, split view): keep the meter -> px scale right
   if (window.ResizeObserver) new ResizeObserver(() => { pxPerM = ($('#pitch').clientWidth || 1155) / W; draw(); }).observe($('#pitch'));

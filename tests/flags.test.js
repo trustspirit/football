@@ -25,6 +25,12 @@ test('a flag holds what replays the moment: engine, seed, time, both sides by pl
   assert.ok(typeof f.at === 'number');
 });
 
+test('a flag names the build it was made on, the service worker cache version', () => {
+  const sw = require('node:fs').readFileSync(require('node:path').join(__dirname, '../sw.js'), 'utf8');
+  assert.strictEqual(Flags.BUILD, /const VERSION = '([^']+)'/.exec(sw)[1]);
+  assert.strictEqual(Flags.build(match()).build, Flags.BUILD);
+});
+
 test('a flag before kick-off has time 0, never a negative or missing one', () => {
   assert.strictEqual(Flags.build(match({ t: -3 })).t, 0);
   assert.strictEqual(Flags.build(match({ t: NaN })).t, 0);
@@ -39,7 +45,7 @@ test('a flag from the classic engine has no time: it cannot be replayed to a mom
 
 test('flags are kept newest first, 50 at most', () => {
   const s = store();
-  for (let i = 0; i < 55; i++) Flags.add(s, Flags.build(match({ seed: i })));
+  for (let i = 0; i < 55; i++) assert.strictEqual(Flags.add(s, Flags.build(match({ seed: i }))).saved, true);
   const list = Flags.list(s);
   assert.strictEqual(list.length, 50);
   assert.strictEqual(list[0].seed, 54);
@@ -49,12 +55,12 @@ test('flags are kept newest first, 50 at most', () => {
 test('a store that throws or holds rubbish loses nothing but the list', () => {
   const broken = { getItem() { throw new Error('private mode'); }, setItem() { throw new Error('full'); } };
   const f = Flags.build(match());
-  assert.deepStrictEqual(Flags.add(broken, f), [f]);
+  assert.deepStrictEqual(Flags.add(broken, f), { list: [f], saved: false });
   assert.deepStrictEqual(Flags.list(broken), []);
   const rubbish = store(); rubbish.setItem(Flags.KEY, '{not json');
   assert.deepStrictEqual(Flags.list(rubbish), []);
-  assert.strictEqual(Flags.add(rubbish, f).length, 1);
-  assert.deepStrictEqual(Flags.add(null, f), [f]);
+  assert.deepStrictEqual(Flags.add(rubbish, f), { list: [f], saved: true });
+  assert.deepStrictEqual(Flags.add(null, f), { list: [f], saved: false });
 });
 
 test('the text of a flag reads back as the flag', () => {
@@ -68,8 +74,9 @@ global.window = global;
 const { replay } = require('./e2-replay.js');
 const realFlag = (over) => {
   const ids = ['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'];
-  const side = (name) => ({ name, tactic: {}, bench: [], lineup: global.FORMATIONS['4-3-3'].map((slot, i) => ({ id: ids[i], slot })) });
-  return { v: 1, engine: 'e2', seed: 5, t: 30, minute: 2, stamina: false, home: side('A'), away: side('B'), ...over };
+  const others = ['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son'];
+  const side = (name, list) => ({ name, tactic: {}, bench: [], lineup: global.FORMATIONS['4-3-3'].map((slot, i) => ({ id: list[i], slot })) });
+  return { v: 1, build: Flags.BUILD, engine: 'e2', seed: 5, t: 30, minute: 2, stamina: false, home: side('A', ids), away: side('B', others), ...over };
 };
 
 test('a flag replays to its moment: events around it and the ball every half second', () => {
@@ -84,4 +91,25 @@ test('a classic-engine flag, or one naming a player who is gone, is refused with
   assert.throws(() => replay(realFlag({ engine: 'sim', t: null })), /Engine 2/);
   const f = realFlag(); f.home.lineup[4].id = 'nobody-fc';
   assert.throws(() => replay(f), /nobody-fc/);
+});
+
+test('a flag from another build still replays, with a warning that the match may differ', () => {
+  assert.strictEqual(replay(realFlag(), 10, 5).warning, null);
+  assert.match(replay(realFlag({ build: 'mdc-v1' }), 10, 5).warning, /mdc-v1/);
+  const old = realFlag(); delete old.build;
+  assert.match(replay(old, 10, 5).warning, /build/);
+});
+
+test('after a substitution the replay names the man who came on, before it the man who started', () => {
+  const bench = ['alisson', 'walker', 'dias', 'pedri', 'kane'];
+  const f = realFlag({ stamina: true, seed: 3, t: 1150 }); f.home.bench = bench; f.away.bench = [];
+  const r = replay(f, 1150, 5); // (the whole match up to the flag)
+  const subs = r.events.filter((e) => e.type === 'sub' && e.side === 'home');
+  assert.ok(subs.length > 0, 'no substitution in this match');
+  const s0 = subs[0];
+  assert.strictEqual(r.name('home', s0.i, s0.t - 1), s0.out);
+  assert.strictEqual(r.name('home', s0.i, s0.t + 1), s0.in);
+  const later = r.ball.filter((b) => b.t > subs[subs.length - 1].t && b.holder);
+  const offNow = new Set(subs.map((e) => e.out)); subs.forEach((e) => offNow.delete(e.in));
+  assert.ok(later.every((b) => !offNow.has(b.holder)), 'a man who went off is named on the ball');
 });

@@ -103,9 +103,11 @@ function detect(r) {
     if (e.type !== 'pass' || RESTART_KINDS.has(e.kind) || n === 0) continue;
     const fp = e.side === 'home' ? e.from : 11 + e.from;
     const fe = frameOf(e.t);
+    // (back over the ball's flight to the last man who had it: the passer, or - a pass played first
+    // time, a restart - nobody this detector can place, and it is left out)
     let k = fe - 1;
-    while (k > 0 && fe - k < 80 && holder[k] !== fp) k--;
-    if (k < 0 || holder[k] !== fp) continue; // (a restart taken without holding it)
+    while (k > 0 && fe - k < 80 && holder[k] < 0) k--;
+    if (k < 0 || holder[k] !== fp) continue;
     const dir = e.side === 'home' ? 1 : -1;
     const depth = e.side === 'home' ? bx(k) : W - bx(k);
     if (depth <= BACK_DEPTH || (bx(k) - bx(fe)) * dir <= BACK_D) continue;
