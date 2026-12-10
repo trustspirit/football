@@ -136,3 +136,14 @@ test('a match with no events, and one with a man sent off, give empty lists and 
     assert.strictEqual(d.counts.corners, 0);
   }
 });
+
+// ---- the engine held to the detectors: seeds 1..8, strong vs weaker (one run, shared) ----
+let pooled = null;
+const pool = () => pooled || (pooled = Sense.run(1, 9));
+
+test('no more than one corner in ten is followed by another within 15 s', () => {
+  const t = pool();
+  assert.ok(t.corners >= 40, `only ${t.corners} corners in 8 matches`);
+  const share = t.cornerChain.length / t.corners;
+  assert.ok(share <= 0.10, `${t.cornerChain.length} of ${t.corners} corners (${(100 * share).toFixed(1)} %) were followed by another`);
+});

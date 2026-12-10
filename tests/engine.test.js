@@ -944,9 +944,9 @@ const svw = lazy(() => pool(1, SVW_N + 1, (c, s) => {
       let ok = false;
       for (let j = i - 1; j >= 0 && e.t - ev[j].t <= 8; j--) {
         const q = ev[j];
-        if (q.side === e.side && (q.type === 'save' && !q.caught || q.type === 'miss' && q.woodwork)) ok = true;
+        if (q.side === e.side && (q.type === 'save' && !q.caught || q.type === 'miss' && (q.woodwork || q.deflected))) ok = true; // (a blocked shot comes back off the blocker too)
       }
-      if (!ok) bad.push('rebound without a save/post before it at ' + e.t);
+      if (!ok) bad.push('rebound without a save/post/block before it at ' + e.t);
     }
   }
   const st = r.stats;
@@ -1159,7 +1159,7 @@ test('shooting skill: a better finisher scores more from the same slot', async (
 const PASS_MISS = lazy(() => pool(1, 21, skillJob, { measure: 'passMiss', over: { pas: 72 }, away: { pas: 72 } }));
 test('a pas-72 20 m pass misses by 1.3-1.8 m on average in a match', async () => {
   const [sum, n] = sumUp(await PASS_MISS());
-  assert.ok(n > 500, `only ${n} passes measured`);
+  assert.ok(n > 450, `only ${n} passes measured`); // (a guard on the sample: 493 since blocked shots stay in play)
   assert.ok(sum / n >= 1.3 && sum / n <= 1.8, `mean miss ${(sum / n).toFixed(2)} m over ${n} passes`);
 });
 

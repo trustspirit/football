@@ -357,7 +357,7 @@ async function matches(N) {
     ['yellows', pm('yellows'), 1.0, 1.8],
     ['reds', pm('reds'), 0, 0.15],
     ['offsides', pm('offsides'), 0.5, 1.5],
-    ['corners', pm('corners'), 8, 12],
+    ['corners', pm('corners'), 6, 12], // (from 8: a blocked shot comes back into play 7 times in 10, a corner cut out is seldom turned behind)
     ['penalties', pm('penalties'), 0.1, 0.3],
     [`penalty conversion % (${penN} matches)`, (100 * ((a.penGoals || 0) + (extra.penGoals || 0))) / ((a.penShots || 0) + (extra.penShots || 0) || 1), 70, 85],
     ['solo carries > 30 m', a.carry30 / N, 0, 1],

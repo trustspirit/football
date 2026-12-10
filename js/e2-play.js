@@ -71,6 +71,13 @@
   const DEFL_V = 4; const DEFL_ANG = 1.1; const DEFL_K0 = 0.3; const DEFL_K1 = 0.4; // ...and it comes off him: m/s, rad off its line, share of its pace kept
   const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
   const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
+  // (a corner or a free kick into the box he is set for: turned or headed behind far less often -
+  // one corner in five led straight to the next, up to four in a row)
+  const SET_OUT = 0.25; const SET_HEAD_OUT = 0.15;
+  const SET_BALLS = new Set(['corner', 'fkcross']);
+  // a blocked shot goes behind off the blocker this often; the rest come back off him into play
+  // (every block used to fly on past the post for a corner)
+  const BLK_BEHIND = 0.3;
   const SLICE = 0.45; const SLICE_R = 1.5; const SLICE_D = 4; // clearances sliced behind (sliced)
   const PARRY_OUT = 0.7; // a parry wide of the middle: this often round the post
   const PARRY_V0 = 4; const PARRY_V1 = 3; // m/s behind him, round the post (2-4 died on the line half the time)
@@ -375,7 +382,7 @@
     const S = M.sh;
     const saved = res.save || res.caught; // (a catch is a save too)
     S.goal = res.goal || (saved && gk < 0); S.save = saved && gk >= 0; S.caught = res.caught;
-    S.woodwork = res.woodwork; S.deflected = false; S.over = false; S.bar = false;
+    S.woodwork = res.woodwork; S.deflected = false; S.over = false; S.bar = false; S.back = false;
     let y = aimY;
     let defl = -1;
     if (S.goal || S.save) y = clamp(y, POST_LO + 0.45, POST_HI - 0.45);
@@ -394,6 +401,7 @@
       }
       if (defl >= 0) {
         S.deflected = true; S.blockBy = idxOf(defl);
+        S.blockP = defl; S.back = rng() >= BLK_BEHIND; // (back: it comes back off him, shotTick)
         // (a man on the higher-y side of the line sends it to the lower post, and the other way round)
         const toLo = off === 0 ? rng() < 0.5 : (off > 0) !== (dir > 0);
         y = toLo ? POST_LO - 1 - rng() * 6 : POST_HI + 1 + rng() * 6;
@@ -608,6 +616,23 @@
         }
         return;
       }
+    } else if (S.deflected && S.back && (!w.on[S.blockP] || (b.x - w.px[S.blockP]) * dir >= 0)) {
+      // blocked: it has reached the man who threw himself in front of it and comes back off him,
+      // a loose ball in the box (DEFL_ANG rad either side of straight back, some of its pace kept)
+      S.on = false;
+      const ev = shotEvent(M, 'miss');
+      ev.deflected = true; ev.by = S.blockBy;
+      M.emit(ev);
+      const q = S.blockP;
+      const sp = hypot(b.vx, b.vy);
+      const a = Math.atan2(-b.vy, -b.vx) + (rng() * 2 - 1) * DEFL_ANG;
+      const v = DEFL_V + sp * (DEFL_K0 + DEFL_K1 * rng()) * 0.5;
+      b.vx = Math.cos(a) * v; b.vy = Math.sin(a) * v;
+      b.h = Math.max(b.h, 0.3); b.vh = 1 + rng() * 3;
+      b.last = q; b.owner = -1;
+      M.fl.type = LOOSE; M.fl.side = sideOf(q); M.fl.from = q; M.kickN = M.n; M.roll.fill(0);
+      M.rbN = M.n; M.rbSide = S.side;
+      return;
     } else if (S.woodwork && toLine <= 0.15) {
       S.on = false;
       const ev = shotEvent(M, 'miss');
@@ -726,6 +751,7 @@
     const ot = M.oneTime; // a worked free kick: struck first time by the man it was laid off to
     M.oneTime = -1;
     const crossIn = fl.type === PASS && side !== fl.side && CROSSES.has(fl.kind); // a ball into the box cut out
+    const setIn = crossIn && SET_BALLS.has(fl.kind); // (from a corner or a free kick)
     // (for a first-time strike from the edge: a lay-off - a short ball back to him from a team-mate
     // nearer goal - or a second ball - one the other side cleared, won by him)
     const dirA = dirOf(side);
@@ -777,7 +803,7 @@
     // (only from where a shot is on: a free kick laid back out of range he just plays on)
     if (ot === p && !air && hypot((side === 'home' ? W : 0) - b.x, GOAL_Y - b.y) <= SHOOT_MAX - 1) { firstTime(M, p); return; }
     if ((layOff || second) && w.entry[p].slot.role !== 'GK' && edgeStrike(M, p, layOff ? LAY_P : VOLLEY_P)) { firstTime(M, p); return; }
-    if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < CROSS_OUT) {
+    if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < (setIn ? SET_OUT : CROSS_OUT)) {
       // stretching to cut out a ball across his box: he turns it behind
       const dir = dirOf(side); const gx = side === 'home' ? 0 : W;
       kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
@@ -799,7 +825,7 @@
     } else if (depth < 35) {
       // a defender heads it away; close to his own line it may go behind
       const gx = side === 'home' ? 0 : W;
-      if (depth < 12 && w.rng() < HEAD_OUT) kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
+      if (depth < 12 && w.rng() < (setIn ? SET_HEAD_OUT : HEAD_OUT)) kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
       else if (crossIn) {
         // a cross headed out under pressure: a second ball, 10-20 m out, around the edge of the box
         kickLoose(M, p, b.x + dir * (10 + w.rng() * 10), clamp(b.y + (w.rng() - 0.5) * 24, 6, 62), 13, 0.9);
