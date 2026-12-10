@@ -24,6 +24,7 @@ const E2 = {
   Player: require('../js/e2-player.js'),
 };
 
+const Flags = require('../js/flags.js');
 const SRC = fs.readFileSync(path.join(__dirname, '../js/match.js'), 'utf8');
 const FRAME_MS = 33;
 
@@ -69,7 +70,8 @@ function createGame(seed, options = {}, perfStep = 0) {
   const byId = {};
   const speedButtons = [1, 2, 4].map((s) => { const b = stubElement(); b.dataset.speed = String(s); return b; });
   const errors = [];
-  const win = { addEventListener() {}, scrollTo() {} };
+  const stored = {};
+  const win = { addEventListener() {}, scrollTo() {}, localStorage: { getItem: (k) => (k in stored ? stored[k] : null), setItem: (k, v) => { stored[k] = String(v); } } };
   const doc = {
     body: stubElement(),
     querySelector: (s) => byId[s] || (byId[s] = stubElement()),
@@ -97,6 +99,7 @@ function createGame(seed, options = {}, perfStep = 0) {
     Engine,
     E2,
     Track: E2.Track,
+    Flags,
   };
   new Function(...Object.keys(env), SRC)(...Object.values(env));
 
@@ -114,6 +117,7 @@ function createGame(seed, options = {}, perfStep = 0) {
   }
   return {
     Match: win.Match, frame, errors, byId,
+    flags: () => Flags.list(win.localStorage),
     setSpeed: (s) => speedButtons.find((b) => b.dataset.speed === String(s)).handlers.click(),
     finished: () => byId['#result'] && byId['#result'].hidden === false,
   };
@@ -559,4 +563,27 @@ test('every script in index.html exists and is cached by the service worker', ()
 test('the settings list has the engine 2 switch', () => {
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   assert.match(html, /data-opt="engine2"/);
+});
+
+test('flagging a moment keeps the seed, the time on screen and both sides; before a match it does nothing', async () => {
+  const game = createGame(77, { engine2: true });
+  game.byId['#flag'].handlers.click(); // no match yet
+  assert.deepEqual(game.flags(), []);
+  const home = team('Home', '4-3-3', 0, TACTICS[0]); const away = team('Away', '4-4-2', 1, TACTICS[1]);
+  game.Match.start(home, away);
+  for (let i = 0; i < 90; i++) await game.frame();
+  game.byId['#flag'].handlers.click();
+  const [f] = game.flags();
+  assert.equal(f.engine, 'e2');
+  assert.ok(f.t > 5 && f.t < 30, `t ${f.t}`);
+  assert.deepEqual(f.home.lineup.map((e) => e.id), home.lineup.map((e) => e.player.id));
+  assert.deepEqual(f.away.tactic, TACTICS[1]);
+  // the same seed plays the same match: the flagged moment can be replayed
+  const lineup = (t) => t.lineup.map((e) => ({ player: global.PLAYER_BY_ID[e.id], slot: e.slot }));
+  const a = Engine.create(lineup(f.home), lineup(f.away), f.seed, { home: f.home.tactic, away: f.away.tactic }, { stamina: f.stamina, bench: { home: [], away: [] } });
+  a.advance(f.t);
+  assert.ok(a.events.length > 0);
+  game.byId['#flag'].handlers.click();
+  assert.equal(game.flags().length, 2);
+  assert.deepEqual(game.errors, []);
 });

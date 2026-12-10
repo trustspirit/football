@@ -1,8 +1,8 @@
 // Service worker: offline app shell + cached player photos and fonts.
-const VERSION = 'mdc-v56';
+const VERSION = 'mdc-v57';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'js/players.js', 'js/formations.js', 'js/photos.js', 'js/shape.js', 'js/sim.js', 'js/e2-world.js', 'js/e2-track.js', 'js/e2-rules.js', 'js/e2-brain.js', 'js/e2-label.js', 'js/e2-play.js', 'js/e2-referee.js', 'js/e2-setpiece.js', 'js/e2-squad.js', 'js/engine.js', 'js/e2-player.js', 'js/options.js', 'js/sound.js', 'js/match.js', 'js/draft.js',
+  'js/players.js', 'js/formations.js', 'js/photos.js', 'js/shape.js', 'js/sim.js', 'js/e2-world.js', 'js/e2-track.js', 'js/e2-rules.js', 'js/e2-brain.js', 'js/e2-label.js', 'js/e2-play.js', 'js/e2-referee.js', 'js/e2-setpiece.js', 'js/e2-squad.js', 'js/engine.js', 'js/e2-player.js', 'js/options.js', 'js/flags.js', 'js/sound.js', 'js/match.js', 'js/draft.js',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
 ];
 const RUNTIME = 'mdc-runtime-v2'; // v1 held opaque photo responses that break CORS <img> loads

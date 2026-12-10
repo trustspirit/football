@@ -30,4 +30,6 @@ Player photos are loaded at runtime from the Wikipedia / Wikimedia Commons API (
 node --test
 ```
 
+Engine 2 has two more reports: `node tests/e2-metrics.js` (match numbers against real-football ranges) and `node tests/e2-sense.js` (scenes that make no football sense — a corner straight after a corner, a man in front of goal running the ball to the corner flag — with the seed and time of each). The ⚑ button on the match screen marks the moment on screen as odd; its text (also copied to the clipboard) replays that exact moment with `node tests/e2-replay.js '<text>'`.
+
 Ratings are rough illustrative numbers, not official data.

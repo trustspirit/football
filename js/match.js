@@ -2238,6 +2238,7 @@
   }
 
   let original = null;
+  let played = null; // { seed, stamina } of the match on screen (for a flag)
   function start(home, away) {
     disposeE2(); // a replay mid-match: the old Engine 2 match is dropped before the new one starts
     original = { home, away };
@@ -2254,6 +2255,7 @@
     const tactics = { home: home.tactic, away: away.tactic };
     const opts = { stamina, bench: { home: home.bench || [], away: away.bench || [] } };
     engineName = Options.get('engine2') ? 'e2' : 'sim';
+    played = { seed, stamina };
     // Engine 2 is computed during playback (startE2); the old engine plays a finished event list
     result = engineName === 'e2' ? null : Sim.simulate(home.lineup, away.lineup, seed, tactics, opts);
     live.stamina = stamina;
@@ -2353,6 +2355,22 @@
     Sound.setEnabled(on);
     if (on && $('#result').hidden) Sound.crowdStart();
     syncMute();
+  });
+  // "이 장면 이상함": the moment on screen is kept (seed, sim time, both sides) so it can be replayed
+  // exactly (tests/e2-replay.js); its text goes to the clipboard where there is one
+  $('#flag').addEventListener('click', () => {
+    if (!played || !original || !$('#result').hidden) return; // no match on screen
+    const flag = Flags.build({
+      engine: engineName, seed: played.seed, t: e2 ? e2.t : 0, minute: live.minute, stamina: played.stamina,
+      home: original.home, away: original.away,
+    });
+    let storage = null;
+    try { storage = window.localStorage; } catch (_) { /* blocked */ }
+    const n = Flags.add(storage, flag).length;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard) navigator.clipboard.writeText(Flags.text(flag)).catch(() => {});
+    } catch (_) { /* no clipboard */ }
+    log(live.minute, `⚑ 이상한 장면으로 표시했습니다 (${n}개 저장됨)`, null);
   });
   // the pitch can change size (rotation, split view): keep the meter -> px scale right
   if (window.ResizeObserver) new ResizeObserver(() => { pxPerM = ($('#pitch').clientWidth || 1155) / W; draw(); }).observe($('#pitch'));
