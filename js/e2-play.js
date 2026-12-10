@@ -77,7 +77,8 @@
   const SET_BALLS = new Set(['corner', 'fkcross']);
   // a blocked shot goes behind off the blocker this often; the rest come back off him into play
   // (every block used to fly on past the post for a corner)
-  const BLK_BEHIND = 0.3;
+  const BLK_BEHIND = 0.4;
+  const BACK_A0 = 0.7; const BACK_A1 = 1.1; const BACK_SNAP = 1;
   const SLICE = 0.45; const SLICE_R = 1.5; const SLICE_D = 4; // clearances sliced behind (sliced)
   const PARRY_OUT = 0.7; // a parry wide of the middle: this often round the post
   const PARRY_V0 = 4; const PARRY_V1 = 3; // m/s behind him, round the post (2-4 died on the line half the time)
@@ -405,6 +406,8 @@
         // (a man on the higher-y side of the line sends it to the lower post, and the other way round)
         const toLo = off === 0 ? rng() < 0.5 : (off > 0) !== (dir > 0);
         y = toLo ? POST_LO - 1 - rng() * 6 : POST_HI + 1 + rng() * 6;
+        // (coming back off him: struck along the line through where he stands, so it is seen to hit him)
+        if (S.back && (w.px[defl] - bx) * dir > 0.5) y = by + ((w.py[defl] - by) * (gx - bx)) / (w.px[defl] - bx);
       }
       else if (rng() < 0.35) { S.over = true; y = POST_LO + 1 + rng() * 5.3; }
       else { const off = MISS_MIN + Math.pow(rng(), MISS_POW) * MISS_SPAN; y = rng() < 0.5 ? POST_LO - off : POST_HI + off; } // (most misses are narrow)
@@ -618,14 +621,24 @@
       }
     } else if (S.deflected && S.back && (!w.on[S.blockP] || (b.x - w.px[S.blockP]) * dir >= 0)) {
       // blocked: it has reached the man who threw himself in front of it and comes back off him,
-      // a loose ball in the box (DEFL_ANG rad either side of straight back, some of its pace kept)
+      // a loose ball in the box (some of its pace kept)
       S.on = false;
       const ev = shotEvent(M, 'miss');
       ev.deflected = true; ev.by = S.blockBy;
       M.emit(ev);
       const q = S.blockP;
       const sp = hypot(b.vx, b.vy);
-      const a = Math.atan2(-b.vy, -b.vx) + (rng() * 2 - 1) * DEFL_ANG;
+      // (it moves up to 3 m a tick and he has moved since it was struck: the bounce is put at his feet)
+      // back along its line to his depth, then no more than BACK_SNAP m across to him: the ball is
+      // never moved further than it travels in a tick
+      if (w.on[q] && Math.abs(b.vx) > 1e-6) {
+        const tb = (b.x - (w.px[q] - dir * 0.3)) / b.vx; // (s since it passed that depth)
+        if (tb > 0 && tb < 0.2) { b.x -= b.vx * tb; b.y -= b.vy * tb; }
+        b.y += clamp(w.py[q] - b.y, -BACK_SNAP, BACK_SNAP);
+      }
+      // (off his shins to one side or the other, BACK_A0..BACK_A0 + BACK_A1 rad off straight back:
+      // straight back it was at the shooter's feet again, three shots in two seconds)
+      const a = Math.atan2(-b.vy, -b.vx) + (rng() < 0.5 ? -1 : 1) * (BACK_A0 + rng() * BACK_A1);
       const v = DEFL_V + sp * (DEFL_K0 + DEFL_K1 * rng()) * 0.5;
       b.vx = Math.cos(a) * v; b.vy = Math.sin(a) * v;
       b.h = Math.max(b.h, 0.3); b.vh = 1 + rng() * 3;

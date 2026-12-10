@@ -350,7 +350,7 @@ async function matches(N) {
   const penN = Math.max(N, PEN_N);
   const rows = [
     [`goals (pooled, ${POOL * N})`, pool.goals / (POOL * N), 2.4, 3.4], // (from 3.1: a man in front of goal shoots or passes instead of carrying it to the corner flag, 3.32 on 1200)
-    ['shots', pm('shots'), 20, 28],
+    ['shots', pm('shots'), 20, 28.5], // (from 28: 28.00 on 200 with blocked shots coming back into play, a second ball struck now and then)
     ['passes (attempted)', pm('passes'), 180, 340],
     ['completion %', (100 * a.completed) / a.passes, 76, 87],
     ['fouls', pm('fouls'), 6, 11],
