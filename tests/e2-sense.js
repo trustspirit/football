@@ -1,0 +1,177 @@
+// Engine 2 sense report: scenes that make no football sense, counted over seeded matches, with
+// where each one is (seed and sim time) so it can be replayed (tests/e2-replay.js).
+//   node tests/e2-sense.js [N=24] [--json]     strong vs weaker, seeds 1..N
+// The match numbers of tests/e2-metrics.js can all sit in range while single scenes look wrong;
+// each detector here is one such scene, described where it is defined.
+// Runs in worker threads (this file is also the worker); require()d, it only gives the detectors.
+const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
+const os = require('node:os');
+
+global.window = global;
+const Track = require('../js/e2-track.js');
+
+const W = 105;
+const H = 68;
+const GOAL_Y = H / 2;
+const S = Track.SCALE;
+const DETECTORS = ['cornerChain', 'cornerReturn', 'carryAway', 'passToNobody', 'backPassFree'];
+const CHAIN_S = 15; // s: a corner this soon after a corner for the same side
+const RETURN_OUT = 20; const RETURN_IN = 9; const RETURN_S = 15; // m away from the corner, m back to a corner, within s
+const CARRY_GOAL = 20; const CARRY_Y = 16; const CARRY_MORE = 8; const CARRY_FLAG = 14; // m (carryAway)
+const LOOSE_V = 8; const LOOSE_EV_S = 6; const LOOSE_FREE_S = 4; // m/s struck, s without an event, s nobody has it
+const BACK_DEPTH = 70; const BACK_D = 15; const BACK_ROOM = 6; // m from his own line, m back, m to the nearest opponent
+const RESTART_KINDS = new Set(['throw', 'corner', 'fkcross']);
+const TOUCHED = new Set(['pass', 'intercept', 'goal', 'save', 'miss', 'deflect']);
+
+function detect(r) {
+  const tr = r.track; const ev = r.events; const n = tr.n;
+  const out = { counts: { corners: 0 } };
+  for (const k of DETECTORS) out[k] = [];
+  const bx = (f) => tr.ball[f * 3] / S;
+  const by = (f) => tr.ball[f * 3 + 1] / S;
+  const on = (f, p) => tr.pos[f * 44 + 2 * p] !== Track.OFF;
+  const px = (f, p) => tr.pos[f * 44 + 2 * p] / S;
+  const py = (f, p) => tr.pos[f * 44 + 2 * p + 1] / S;
+  const frameOf = (t) => Math.min(n - 1, Math.max(0, Math.round(t * 10)));
+  const holder = new Int8Array(n).fill(-1);
+  for (let f = 0; f < n; f++) for (let p = 0; p < 22; p++) if (tr.flags[f * 22 + p] & Track.HAS_BALL) { holder[f] = p; break; }
+
+  // ---- corners ----
+  const corners = ev.filter((e) => e.type === 'corner');
+  out.counts.corners = corners.length;
+  for (let i = 0; i < corners.length; i++) {
+    const c = corners[i];
+    // cornerChain: the corner is taken and within CHAIN_S s the same side has another corner
+    const next = corners[i + 1];
+    if (next && next.side === c.side && next.t - c.t <= CHAIN_S) out.cornerChain.push(c.t);
+    // cornerReturn: the ball leaves the corner (RETURN_OUT m) and within RETURN_S s of the kick is
+    // back within RETURN_IN m of a corner of that goal line (brought back for the next one, or run there)
+    if (n === 0) continue;
+    const f0 = frameOf(c.t);
+    const cx = bx(f0) > W / 2 ? W : 0;
+    const cy = by(f0) > GOAL_Y ? H : 0;
+    let left = false;
+    for (let f = f0; f < n && f <= f0 + RETURN_S * 10; f++) {
+      const x = bx(f); const y = by(f);
+      if (!left) { if (Math.hypot(x - cx, y - cy) > RETURN_OUT) left = true; continue; }
+      if (Math.min(Math.hypot(x - cx, y), Math.hypot(x - cx, y - H)) < RETURN_IN) { out.cornerReturn.push(c.t); break; }
+    }
+  }
+
+  // ---- carryAway: a man gets it in front of the other goal (within CARRY_GOAL m of its middle, no
+  // more than CARRY_Y m to either side) and, without losing it, ends CARRY_MORE m further from goal
+  // and within CARRY_FLAG m of a corner flag: he ran it away from goal into the corner ----
+  for (let f = 0, f0 = -1; f <= n; f++) {
+    const h = f < n ? holder[f] : -1;
+    const was = f0 >= 0 ? holder[f0] : -1;
+    if (f0 >= 0 && h !== was) {
+      const gx = was < 11 ? W : 0;
+      const f1 = f - 1;
+      const d0 = Math.hypot(bx(f0) - gx, by(f0) - GOAL_Y);
+      const d1 = Math.hypot(bx(f1) - gx, by(f1) - GOAL_Y);
+      const flag = Math.min(Math.hypot(bx(f1) - gx, by(f1)), Math.hypot(bx(f1) - gx, by(f1) - H));
+      if (d0 < CARRY_GOAL && Math.abs(by(f0) - GOAL_Y) < CARRY_Y && d1 > d0 + CARRY_MORE && flag < CARRY_FLAG) out.carryAway.push(f0 / 10);
+      f0 = -1;
+    }
+    if (h >= 0 && f0 < 0) f0 = f;
+  }
+
+  // ---- passToNobody: a man on the ball strikes it (LOOSE_V m/s or more), nothing is made of it (no
+  // pass, interception or shot recorded for LOOSE_EV_S s) and it runs out of play or nobody has it
+  // for LOOSE_FREE_S s ----
+  let e0 = 0;
+  for (let f = 1; f < n - 1; f++) {
+    if (holder[f] >= 0 || holder[f - 1] < 0) continue;
+    if (Math.hypot(bx(f + 1) - bx(f), by(f + 1) - by(f)) * 10 < LOOSE_V) continue;
+    const t = f / 10;
+    while (e0 < ev.length && ev[e0].t < t - 0.2) e0++;
+    let made = false;
+    for (let i = e0; i < ev.length && ev[i].t <= t + LOOSE_EV_S; i++) if (TOUCHED.has(ev[i].type)) { made = true; break; }
+    if (made) continue;
+    let lost = false;
+    let g = f;
+    for (; g < n && g <= f + LOOSE_EV_S * 10; g++) {
+      if (holder[g] >= 0) break;
+      if (bx(g) < 0 || bx(g) > W || by(g) < 0 || by(g) > H || g - f >= LOOSE_FREE_S * 10) { lost = true; break; }
+    }
+    if (lost) out.passToNobody.push(t);
+  }
+
+  // ---- backPassFree: from the final third (BACK_DEPTH m from his own line) a pass that goes
+  // BACK_D m back, played with no opponent within BACK_ROOM m of him: nothing made him ----
+  for (const e of ev) {
+    if (e.type !== 'pass' || RESTART_KINDS.has(e.kind) || n === 0) continue;
+    const fp = e.side === 'home' ? e.from : 11 + e.from;
+    const fe = frameOf(e.t);
+    let k = fe - 1;
+    while (k > 0 && fe - k < 80 && holder[k] !== fp) k--;
+    if (k < 0 || holder[k] !== fp) continue; // (a restart taken without holding it)
+    const dir = e.side === 'home' ? 1 : -1;
+    const depth = e.side === 'home' ? bx(k) : W - bx(k);
+    if (depth <= BACK_DEPTH || (bx(k) - bx(fe)) * dir <= BACK_D) continue;
+    const lo = e.side === 'home' ? 11 : 0;
+    let room = 99;
+    for (let q = lo; q < lo + 11; q++) if (on(k, q)) room = Math.min(room, Math.hypot(px(k, q) - px(k, fp), py(k, q) - py(k, fp)));
+    if (room >= BACK_ROOM) out.backPassFree.push((k + 1) / 10);
+  }
+  return out;
+}
+
+// ---- matches ----
+const STRONG = ['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'];
+const WEAKER = ['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son'];
+let Engine = null;
+function simulate(seed) {
+  if (!Engine) {
+    require('../js/players.js');
+    require('../js/formations.js');
+    Engine = require('../js/engine.js');
+  }
+  const P = global.PLAYER_BY_ID;
+  const lineup = (f, ids) => global.FORMATIONS[f].map((slot, i) => ({ player: P[ids[i]], slot }));
+  return Engine.simulate(lineup('4-3-3', STRONG), lineup('4-4-2', WEAKER), seed, {}, {});
+}
+// Seeds from..to-1: { matches, corners, <detector>: [[seed, t], ...] }
+function run(from, to) {
+  const acc = { matches: 0, corners: 0 };
+  for (const k of DETECTORS) acc[k] = [];
+  for (let seed = from; seed < to; seed++) {
+    const d = detect(simulate(seed));
+    acc.matches++;
+    acc.corners += d.counts.corners;
+    for (const k of DETECTORS) for (const t of d[k]) acc[k].push([seed, t]);
+  }
+  return acc;
+}
+
+module.exports = { detect, simulate, run, DETECTORS };
+
+if (!isMainThread && workerData && workerData.sense) {
+  parentPort.postMessage(run(workerData.from, workerData.to));
+} else if (require.main === module) {
+  const args = process.argv.slice(2);
+  const json = args.includes('--json');
+  const N = Number(args.find((a) => /^\d+$/.test(a)) || 24);
+  const K = Math.max(1, Math.min(N, os.cpus().length - 1));
+  Promise.all(Array.from({ length: K }, (_, k) => new Promise((resolve, reject) => {
+    const wk = new Worker(__filename, { workerData: { sense: true, from: 1 + Math.floor((k * N) / K), to: 1 + Math.floor(((k + 1) * N) / K) } });
+    wk.once('message', resolve);
+    wk.once('error', reject);
+  }))).then((parts) => {
+    const t = { matches: 0, corners: 0 };
+    for (const k of DETECTORS) t[k] = [];
+    for (const p of parts) {
+      t.matches += p.matches; t.corners += p.corners;
+      for (const k of DETECTORS) t[k].push(...p[k]);
+    }
+    if (json) { console.log(JSON.stringify(t)); return; }
+    console.log(`Engine 2 sense report, strong vs weaker, ${t.matches} matches (${(t.corners / t.matches).toFixed(1)} corners a match)\n`);
+    const perCorner = new Set(['cornerChain', 'cornerReturn']);
+    for (const k of DETECTORS) {
+      const list = t[k];
+      const share = perCorner.has(k) && t.corners ? `  ${(100 * list.length / t.corners).toFixed(1)} % of corners` : '';
+      console.log(`${k.padEnd(14)} ${(list.length / t.matches).toFixed(2).padStart(6)} a match${share}`);
+      if (list.length) console.log(`               seed:t  ${list.slice(0, 5).map(([s, x]) => `${s}:${x}`).join('  ')}`);
+    }
+  });
+}
