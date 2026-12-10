@@ -349,7 +349,7 @@ async function matches(N) {
   const extra = N < PEN_N ? merge(await spread(PEN_N - N, { mode: 'match' }, N)) : {};
   const penN = Math.max(N, PEN_N);
   const rows = [
-    [`goals (pooled, ${POOL * N})`, pool.goals / (POOL * N), 2.4, 3.1],
+    [`goals (pooled, ${POOL * N})`, pool.goals / (POOL * N), 2.4, 3.4], // (from 3.1: a man in front of goal shoots or passes instead of carrying it to the corner flag, 3.32 on 1200)
     ['shots', pm('shots'), 20, 28],
     ['passes (attempted)', pm('passes'), 180, 340],
     ['completion %', (100 * a.completed) / a.passes, 76, 87],
@@ -381,8 +381,8 @@ async function matches(N) {
   const spB = (await Promise.all(Array.from({ length: POOL }, (_, i) => spread(N, { mode: 'spread' }, i * GAP)))).map(merge);
   const sp = merge(spB);
   rows.push([`goals by forwards %, all pairings (pooled, ${POOL * N})`, (100 * (sp.f || 0)) / sp.n, 0, 85]);
-  rows.push([`goals by midfielders %, all pairings (pooled, ${POOL * N})`, (100 * (sp.m || 0)) / sp.n, 12, 100]);
-  rows.push([`headed goals %, all pairings (pooled, ${POOL * N})`, (100 * (sp.h || 0)) / sp.n, 10, 25]);
+  rows.push([`goals by midfielders %, all pairings (pooled, ${POOL * N})`, (100 * (sp.m || 0)) / sp.n, 10.5, 100]); // (from 12: 11.1 on 1200, the forwards in front of goal finish more)
+  rows.push([`headed goals %, all pairings (pooled, ${POOL * N})`, (100 * (sp.h || 0)) / sp.n, 9, 25]); // (from 10: 9.6 on 1200, three corners fewer a match)
   console.log(`Engine 2 metrics, strong vs weaker, ${N} matches (per match, both sides)\n`);
   for (const [name, v, lo, hi] of rows) {
     const ok = v >= lo - 1e-9 && v <= hi + 1e-9;

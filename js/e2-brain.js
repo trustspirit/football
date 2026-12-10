@@ -127,6 +127,10 @@
   const SUPPORT_R = 6; // m: how far a supporting player shifts to open a lane
   const DRIB = [[1, 0], [0.8, 0.6], [0.8, -0.6], [0.25, 1], [0.25, -1], [-0.5, 0.85], [-0.5, -0.85]];
   const DRIB_LEN = 6;
+  // in front of goal (the ball within GOAL_ZONE m of its middle) he does not carry it away from
+  // goal: a way on that ends AWAY_MAX m further from it is not looked at (he ran it to the corner
+  // flag - the open grass, and 'forward' - twice a match)
+  const GOAL_ZONE = 22; const AWAY_MAX = 1.5;
   // Offside: the passer sees a man sprinting in behind where he was LAG s ago (the eye lags a fast
   // runner), and in MISREAD of his decisions (less for good passers) does not see one running in
   // behind up to MISREAD_M m past the line; a man drifting back from offside he always sees.
@@ -584,11 +588,13 @@
     const flair = oneVone ? clamp((dri - TAKE_DRI0) / TAKE_DRI_W, 0, 1.4) : 0;
     const tryIt = tired > 0 && (closeOpp < 0 || rng() < clamp(TRY0 + (dri - 75) / TRY_K + TRY_ZONE * flair, 0.25, 0.9));
     let bestRoom = -Infinity;
+    const gNow = hypot(goalX(side) - bx, GOAL_Y - by);
     if (tryIt) {
       for (let k = 0; k < DRIB.length; k++) {
         const x = clamp(bx + dir * DRIB[k][0] * DRIB_LEN, 3, W - 3);
         const y = clamp(by + DRIB[k][1] * DRIB_LEN, 3, H - 3);
         if (hypot(x - bx, y - by) < 2) continue; // (into the corner flag: nowhere to go)
+        if (gNow < GOAL_ZONE && hypot(goalX(side) - x, GOAL_Y - y) > gNow + AWAY_MAX) continue;
         let room = 12;
         for (let i = 0; i < nOpp; i++) {
           if (hypot(OX[i] - bx, OY[i] - by) > 16) continue;
