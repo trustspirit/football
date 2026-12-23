@@ -76,6 +76,14 @@ test('the ball is there to be seen: in every shot, and on its spot when a scene 
   assert.ok(set > 12, `${set} set pieces`); assert.ok(hidden / all < 0.01, `${((100 * hidden) / all).toFixed(1)} % without a ball`);
 });
 
+test('the man named: the shooter at every strike, and the taker before a set piece', () => {
+  for (const { C, s, m, name } of ALL) {
+    for (const k of C.shots) assert.equal(C.focus[k.f0], k.p, `${name}: ${C.focus[k.f0]} named, ${k.p} shoots`);
+    const kick = m.events.find((e) => ['corner', 'freekick', 'penalty'].includes(e.type) && e.t > s.a + 1 && e.t < s.a + 2.4); if (!kick || s.from === 'open') continue;
+    const f = Math.round((kick.t - s.a) * 10); const taker = C.kicks.find((k) => Math.abs(k.f - f) < 3); if (taker) assert.equal(C.focus[Math.round(f / 2)], taker.p, `${name}: ${kick.type}`);
+  }
+});
+
 test('a goal ends in the net', () => {
   const o = [0, 0, 0]; let goals = 0;
   for (const { C, s, name } of ALL) {

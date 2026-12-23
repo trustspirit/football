@@ -11,6 +11,7 @@
 //     C.shots              [{ f0, f1, ev, p, keeper }] struck at f0, over at f1 (the line, a hand, a post, a leg)
 //     C.focus[f]           the man to name
 //     C.cam(u)             { tx, ty, zoom } for the main camera; C.replays [{ from, to, cam, at(u) }] for goals
+//     C.toward(u)          the shot on its way or next; C.away(u, shot): how far the ball is from its goal line
 //     C.net                where a goal hit the net: { at (s after the line), side, y, z, dx, push[] (100 a second) }
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
@@ -565,13 +566,14 @@
     const visible = (m, u) => !m.on || (m.on[clamp(Math.floor(u), 0, n - 1)] === 1 && m.on[clamp(Math.ceil(u), 0, n - 1)] === 1);
 
     // ---------- the man to name ----------
-    const focus = new Int8Array(n);
+    const focus = new Int8Array(n); const struck = new Int8Array(n).fill(-1);
+    for (const k of kicks) struck[k.f] = k.p;
     for (let f = 0; f < n; f++) {
       const shot = shots.find((k) => f >= k.f0 - 1 && f <= k.f1) || null;
       const last = shots.filter((k) => k.f1 < f).pop();
       let p = -1;
       if (shot) p = shot.p; else {
-        for (let k = f; k < Math.min(n, f + 45) && p < 0; k++) p = r.holder[k] >= 0 ? r.holder[k] : -1;
+        for (let k = f; k < Math.min(n, f + 45) && p < 0; k++) p = r.holder[k] >= 0 ? r.holder[k] : struck[k]; // (the taker of a free kick never "has" the ball)
         const next = shots.find((k) => k.f0 > f);
         if (p < 0 && next) p = next.p;
         if (last && (p < 0 || !next)) p = last.keeper >= 0 ? last.keeper : last.p;
@@ -579,7 +581,7 @@
       focus[f] = p;
     }
     // (a passer is named until the ball has left him)
-    for (let f = 1; f < n; f++) if (focus[f] !== focus[f - 1] && kicks.some((k) => k.f <= f + 1 && f - k.f < 2 && k.p === focus[f - 1])) focus[f] = focus[f - 1];
+    for (let f = 1; f < n; f++) if (focus[f] !== focus[f - 1] && !shots.some((k) => f >= k.f0 && f <= k.f1) && kicks.some((k) => k.f <= f + 1 && f - k.f < 2 && k.p === focus[f - 1])) focus[f] = focus[f - 1];
 
     // ---------- cameras ----------
     const tx = new Float32Array(n); const ty = new Float32Array(n); const zoom = new Float32Array(n);
@@ -612,11 +614,14 @@
       replays.push({ from: Math.max(0, goal.f0 - 24), to: Math.min(n - 1, goal.f1 + 13), cam: [goal.gx + goal.dir * 11.8, MID + side * 11, 3.45], at: (u) => { at[0] = lin(ax, u); at[1] = lin(ay, u); return at; } });
     }
 
+    // the shot on its way or to come (or the last one)
+    const toward = (u) => shots.find((k) => k.f1 >= u) || shots[shots.length - 1] || null;
+
     // how far the ball has rolled, for its turning
     const roll = new Float32Array(n);
     for (let f = 1; f < n; f++) { const d = hidden[f] ? 0 : Math.min(1.6, Math.hypot(r.bx[f] - r.bx[f - 1], r.by[f] - r.by[f - 1]) * 1.7); roll[f] = roll[f - 1] + d * (r.bx[f] < r.bx[f - 1] ? -1 : 1); }
 
-    return { n, a: scene.a, b: scene.b, scene, men, shots, kicks, goal, goalF, net, focus, replays, roll, visible, pose, ball, ballSeen, cam, near: (u) => (goal || shots[0] ? Math.abs((goal || shots[0]).gx - lin(r.bx, u)) : 50) };
+    return { n, a: scene.a, b: scene.b, scene, men, shots, kicks, goal, goalF, net, focus, replays, roll, visible, pose, ball, ballSeen, cam, toward, away: (u, k) => Math.abs(k.gx - lin(r.bx, Math.min(u, k.f1))) };
   }
   const ONE_ARM = [P.mR, P.eR, P.oR, P.head];
 
