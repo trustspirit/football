@@ -33,6 +33,19 @@ body {
   font-size: 15px;
   line-height: 1.45;
 }
+/* Opened from the home screen the page reaches under the status bar. iPadOS 26 and later colour that strip
+   themselves: a fixed, opaque element at the very top gives it its colour, without one a haze is laid over it. */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top);
+  background: var(--paper);
+  z-index: 90;
+  pointer-events: none;
+}
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
 img { -webkit-user-drag: none; user-select: none; }

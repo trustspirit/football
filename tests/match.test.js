@@ -560,6 +560,22 @@ test('every script in index.html exists and is cached by the service worker', ()
   for (const f of fs.readdirSync(path.join(root, 'js'))) assert.ok(srcs.includes(`js/${f}`), `js/${f} is loaded by index.html`);
 });
 
+test('opened from the home screen, the strip behind the status bar is our own solid paper', () => {
+  // iPadOS 26 and later colours that strip itself: a fixed, opaque element at the very top gives it its
+  // colour; without one a haze is laid over whatever lies there. The page and the manifest must agree.
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const html = read('index.html');
+  const css = read('style.css');
+  const meta = (name) => new RegExp(`<meta name="${name}" content="([^"]*)"`).exec(html)[1];
+  const paper = /--paper:\s*(#[0-9a-f]{6})/i.exec(css)[1];
+  assert.equal(meta('apple-mobile-web-app-status-bar-style'), 'default');
+  assert.equal(meta('theme-color'), paper);
+  assert.equal(JSON.parse(read('manifest.webmanifest')).theme_color, paper);
+  const strip = /body::before\s*\{([^}]*)\}/.exec(css);
+  assert.ok(strip, 'body::before is the strip');
+  for (const rule of [/position:\s*fixed/, /top:\s*0/, /height:\s*env\(safe-area-inset-top/, /background:\s*var\(--paper\)/]) assert.match(strip[1], rule);
+});
+
 test('the settings list has the engine 2 switch', () => {
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   assert.match(html, /data-opt="engine2"/);
