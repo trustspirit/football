@@ -63,6 +63,42 @@ test('he walks at a metre a second and runs from two on: moments with both feet 
   assert.equal(Body.running(0.9), 0); assert.ok(Body.running(3) > 0.7, `${Body.running(3)}`); const q = new Float32Array(Body.NP); Body.runPose(q, 4); assert.ok(q[Body.P.T] > 0.18, `leans ${q[Body.P.T].toFixed(2)}`);
 });
 
+// One stride of a man running straight on, as his joints show it: at each hundredth of it the right thigh against the
+// upright and the bend of the knee (degrees), where the ankle is from the hips, and how high the hips are (own units).
+function stride(v, secs = 9) {
+  const m = walker(straight(v), secs); const J = new Float32Array(Body.NJ * 3); const q = new Float32Array(Body.NP); const feet = [{}, {}]; const deg = (a) => (a * 180) / Math.PI;
+  const a = m.steps[1].find((s) => s.ts > 3); const b = m.steps[1][m.steps[1].indexOf(a) + 1]; const rows = [];
+  for (let k = 0; k <= 100; k++) {
+    const t = a.ts + ((b.ts - a.ts) * k) / 100; const x = m.x(t * 10); for (const i of [0, 1]) Gait.foot(m, i, t, S, feet[i]);
+    q.fill(0); Body.runPose(q, v); Body.standOn(J, q, S, x, 30, 1, 0, 0, 0, Gait.hips(m, t, S), feet);
+    const [hx, , hz] = joint(J, Body.HL + 1); const [kx, , kz] = joint(J, Body.KL + 1); const [ax, , az] = joint(J, Body.AL + 1); const thigh = Math.atan2(kx - hx, hz - kz); const shin = Math.atan2(ax - kx, kz - az);
+    rows.push({ thigh: deg(thigh), knee: deg(thigh - shin), ahead: (ax - x) / S, hips: J[2] / S, ankle: [ax, joint(J, Body.AL + 1)[1], az], toe: joint(J, Body.TL + 1)[2] });
+  }
+  return { rows, off: Math.round(((a.tl - a.ts) / (b.ts - a.ts)) * 100) };
+}
+
+test('he runs as runners do: off a nearly straight leg behind him, the knee lifted and the heel folded up by how fast he is', () => {
+  // (real runners at his pace, he being 1.24 times life size: Novacheck 1998; Schache et al. 2011)
+  const real = { 2: { lift: [24, 40], fold: [58, 82], back: -8 }, 3: { lift: [32, 46], fold: [74, 96], back: -13 }, 5: { lift: [44, 60], fold: [96, 118], back: -18 }, 8: { lift: [60, 80], fold: [118, 138], back: -20 } };
+  for (const [v, want] of Object.entries(real)) {
+    const { rows, off } = stride(+v); const at = (k) => rows[k]; const lift = Math.max(...rows.map((r) => r.thigh)); const fold = Math.max(...rows.map((r) => r.knee)); const what = `${v} m/s`;
+    assert.ok(at(off).knee < 36 && at(off).thigh < want.back, `${what}: he leaves the grass with the knee bent ${at(off).knee.toFixed(0)}, the thigh at ${at(off).thigh.toFixed(0)}`);
+    assert.ok(at(0).knee < 30 && at(0).ahead > 0.1 && at(0).ahead < 0.36, `${what}: he comes down ${at(0).ahead.toFixed(2)} in front of himself, the knee bent ${at(0).knee.toFixed(0)}`);
+    assert.ok(Math.max(...rows.slice(0, off).map((r) => r.knee)) < 56, `${what}: he sinks into his knee`);
+    assert.ok(lift >= want.lift[0] && lift <= want.lift[1], `${what}: the knee lifted to ${lift.toFixed(0)}`); assert.ok(fold >= want.fold[0] && fold <= want.fold[1], `${what}: folded ${fold.toFixed(0)}`);
+    const hips = rows.map((r) => r.hips); const bob = Math.max(...hips) - Math.min(...hips); assert.ok(bob > 0.015 && bob < 0.085, `${what}: his hips rise and fall ${bob.toFixed(3)}`);
+    rows.forEach((r, k) => { assert.ok(r.toe > 0.02, `${what}: a toe under the grass`); if (k) { const p = rows[k - 1]; assert.ok(Math.abs(r.knee - p.knee) < 11 && Math.abs(r.thigh - p.thigh) < 6, `${what}: the leg jumps at ${k} %: knee ${p.knee.toFixed(0)} to ${r.knee.toFixed(0)}, thigh ${p.thigh.toFixed(0)} to ${r.thigh.toFixed(0)}`); } });
+  }
+});
+
+test('his arms answer his legs: each goes forward with the leg of the other side', () => {
+  for (const v of [1.2, 3, 7]) {
+    const m = walker(straight(v), 9); let same = 0; const o = {};
+    for (let t = 3; t < 7; t += 0.02) { const x = m.x(t * 10); const ahead = [0, 1].map((i) => Gait.foot(m, i, t, S, o).x - x); assert.ok(Math.abs(Gait.swing(m, 0, t) + Gait.swing(m, 1, t)) < 1e-6); if ((ahead[0] - ahead[1]) * Gait.swing(m, 0, t) > 0) same++; }
+    assert.ok(same / 200 > 0.8, `${v} m/s: with his legs ${same / 2} % of the time`);
+  }
+});
+
 test('when he stops, both feet come down and stay down', () => {
   const m = walker((t) => [10 + 4 * Math.min(t, 2), 30], 6); const o = {};
   for (let t = 3; t < 5.5; t += 0.05) for (const i of [0, 1]) { Gait.foot(m, i, t, S, o); assert.equal(o.down, 1, `foot ${i} at ${t.toFixed(2)}`); }

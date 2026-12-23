@@ -744,10 +744,8 @@
 
       // the feet first: on their prints, or on their way to the next
       const L = Gait.foot(m, 0, t, S, m.feet[0]); const R = Gait.foot(m, 1, t, S, m.feet[1]);
-      const ahead = (f) => clamp(((f.x - x) * hx + (f.y - y) * hy) / (0.55 * S), -1.3, 1.3);
-      const fl = ahead(L); const fr = ahead(R);
-      const stride = lin(m.phase, t * 100);
-      let hz = S * (Body.ANKLE + 0.88 * lerp(0.985, 0.91, smooth(1.2, 3.6, sp))) + 0.036 * S * rf * m.bob * Math.cos(2 * stride + Math.PI * 0.38);
+      const far = lerp(0.45, 1.05, rf); const fl = Gait.swing(m, 0, t) * far; const fr = Gait.swing(m, 1, t) * far;
+      let hz = Gait.hips(m, t, S);
 
       // arms answer the opposite legs, shoulders the hips; he leans into a run, and over the ball when he has it
       const db = m.ball ? lin(m.ball, u) : 0;
@@ -818,12 +816,14 @@
       }
       hz += hip.z;
       if (grip > 0) for (const i of [0, 3]) { q[P.mL + i] += (0.55 - q[P.mL + i]) * grip; q[P.eL + i] += (1.75 - q[P.eL + i]) * grip; q[P.oL + i] += (0.12 - q[P.oL + i]) * grip; }
-      // never higher than a planted leg reaches
+      // no higher than a planted leg reaches, as far as his hips give
+      let pull = 0;
       for (let i = 0; i < 2; i++) {
         const f = m.feet[i]; if (f.hold <= 0) continue;
         const sg = i ? 1 : -1; const d = Math.hypot(f.x - (x - hy * sg * 0.1 * S), f.y - (y + hx * sg * 0.1 * S)); const reach = Body.LEG * S;
-        hz -= Math.max(0, hz - f.z - Math.sqrt(Math.max(0, reach * reach - d * d))) * f.hold * (1 - smooth(0.78, 0.98, d / reach)); // (a foot left far behind does not pull him down)
+        pull = Math.max(pull, (hz - f.z - Math.sqrt(Math.max(0, reach * reach - d * d))) * f.hold * (1 - smooth(0.78, 0.98, d / reach))); // (a foot left far behind does not pull him down)
       }
+      hz -= GIVE * S * (1 - Math.exp(-pull / (GIVE * S)));
       const party = joy && m.p === joy.p ? (u - joy.f) / 10 : -Infinity; // s into his celebration
       let up = 0; let air = 0; let met = 0; let still = false; let head = null;
       for (const f of m.jumps) { // bends, springs, lands
@@ -952,6 +952,7 @@
   }
   const prepare = (source, scene, prev) => start(source, scene, prev).step(Infinity);
   // The short way round. (Straight behind him, either way is as short: then always the same one.)
+  const GIVE = 0.09; // own units
   const EVEN = 0.07; const around = (a) => Math.atan2(Math.sin(a + EVEN), Math.cos(a + EVEN)) - EVEN;
   const ONE_ARM = [P.mR, P.eR, P.oR, P.head]; const ZERO = [0, 0, 0];
 
