@@ -22,14 +22,16 @@
   const { clamp, lerp, smooth } = isNode ? require('./view-math.js') : root.View.Math;
   const CUT = (isNode ? require('./view-stage.js') : root.View.Stage).CUT;
 
-  const PLAY = 1.08; const STRIKE = 0.42; const AFTER = 0.95; // match seconds a second
+  // Match seconds a second. The men are drawn 1.24 times as large as life, so at real time they seem to dawdle: play
+  // runs at one and a half, a strike at about the pace of life. Slow motion is for the replay.
+  const PLAY = 1.5; const STRIKE = 0.75; const AFTER = 1.3;
   const AGAIN = 0.55; const AGAIN_STRIKE = 0.3;
   const WIPE = 0.95; // s
   const EARLY = 4; // frames before a scene's end the paper sets off
   const HOLD = 0.7; // s on the last picture of the match
   const LATE = 0.1; // s: a frame never moves things on by more
 
-  function pace(C, u) { // natural, and slower from just before a strike until its outcome
+  function pace(C, u) { // slower from just before a strike until its outcome
     let slow = 0;
     for (const k of C.shots) slow = Math.max(slow, smooth(k.f0 - 8, k.f0 - 2, u) * (1 - smooth(k.f1 + 1, k.f1 + 6, u)));
     const last = C.shots[C.shots.length - 1];

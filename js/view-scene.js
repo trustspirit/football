@@ -463,7 +463,7 @@
     function pose(m, u, now, out = m.J) {
       const { S, q } = m; const t = u / 10; const sp = lin(m.sp, u);
       const since = (u - goalF) / 10; // s since the goal
-      const rf = smooth(0.8, 7, sp); const mv = smooth(0.12, 1.1, sp);
+      const rf = Body.running(sp); const mv = smooth(0.12, 1.1, sp);
       const x = m.x(u); const y = m.y(u);
       let hx = lin(m.hx, u); let hy = lin(m.hy, u); const hl = Math.hypot(hx, hy) || 1; hx /= hl; hy /= hl;
       let kx = lin(m.kx, u); let ky = lin(m.ky, u); const kl = Math.hypot(kx, ky) || 1; kx /= kl; ky /= kl;
@@ -477,12 +477,13 @@
       const ahead = (f) => clamp(((f.x - x) * hx + (f.y - y) * hy) / (0.55 * S), -1.3, 1.3);
       const fl = ahead(L); const fr = ahead(R);
       const stride = lin(m.phase, t * 100);
-      let hz = S * (Body.ANKLE + 0.88 * lerp(0.985, 0.915, smooth(1.4, 4.5, sp))) + 0.032 * S * rf * m.bob * Math.cos(2 * stride + Math.PI * 0.38);
+      let hz = S * (Body.ANKLE + 0.88 * lerp(0.985, 0.91, smooth(1.2, 3.6, sp))) + 0.036 * S * rf * m.bob * Math.cos(2 * stride + Math.PI * 0.38);
 
       // arms answer the opposite legs, shoulders the hips; he leans into a run, and over the ball when he has it
       const db = m.ball ? lin(m.ball, u) : 0;
-      const swing = mv * lerp(0.3, 0.92, rf) * m.arm * lerp(1, 0.68, db); const bend = (1.3 + m.elbow * 0.7) * smooth(1.6, 4.2, sp);
-      q[P.mL] = 0.02 + swing * fr; q[P.mR] = 0.02 + swing * fl;
+      const swing = mv * lerp(0.34, 0.95, rf) * m.arm * lerp(1, 0.68, db); const bend = (1.42 + m.elbow * 0.7) * smooth(1.2, 2.5, sp);
+      const back = 0.3 * smooth(1.2, 2.4, sp); // (a runner's elbows swing behind him more than in front)
+      q[P.mL] = 0.02 - back + swing * fr; q[P.mR] = 0.02 - back + swing * fl;
       q[P.eL] = 0.22 + bend + 0.45 * rf * Math.max(0, fr); q[P.eR] = 0.22 + bend + 0.45 * rf * Math.max(0, fl);
       q[P.oL] = lerp(q[P.oL], 0.62, db * mv); q[P.oR] = q[P.oL];
       q[P.tw] = 0.2 * mv * (fl - fr) * lerp(0.5, 1, rf) + turned * 0.22;

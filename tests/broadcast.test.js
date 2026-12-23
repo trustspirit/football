@@ -41,14 +41,14 @@ test('the picture changes only while the paper covers it', () => {
   assert.equal(seen.draws[0].wipe, Stage.CUT);
 });
 
-test('natural pace in the build-up, slower from just before the strike, slower still when shown again', () => {
+test('lively in the build-up, slower from just before the strike, slow motion when shown again', () => {
   const { seen, play } = show(); play(60); const pace = (a, replay, u0, u1) => { const d = seen.draws.filter((x) => x.a === a && x.replay === replay && x.u >= u0 && x.u <= u1); return (d[d.length - 1].u - d[0].u) / 10 / ((d.length - 1) / 60); };
-  assert.ok(Math.abs(pace(30, false, 4, 14) - 1.08) < 0.02, `build-up ${pace(30, false, 4, 14)}`); assert.ok(Math.abs(pace(30, false, 23, 30) - 0.42) < 0.03, `strike ${pace(30, false, 23, 30)}`);
-  assert.ok(Math.abs(pace(30, false, 38, 60) - 0.95) < 0.03, `after ${pace(30, false, 38, 60)}`); assert.ok(Math.abs(pace(30, true, 24, 32) - 0.3) < 0.03, `again ${pace(30, true, 24, 32)}`);
+  assert.ok(Math.abs(pace(30, false, 4, 14) - Broadcast.PLAY) < 0.02, `build-up ${pace(30, false, 4, 14)}`); assert.ok(Math.abs(pace(30, false, 23, 30) - Broadcast.STRIKE) < 0.03, `strike ${pace(30, false, 23, 30)}`);
+  assert.ok(Math.abs(pace(30, false, 38, 60) - Broadcast.AFTER) < 0.03, `after ${pace(30, false, 38, 60)}`); assert.ok(Broadcast.PLAY >= 1.24, 'at least as fast as life for men this large'); assert.ok(Math.abs(pace(30, true, 24, 32) - 0.3) < 0.03, `again ${pace(30, true, 24, 32)}`);
 });
 
 test('a frame that comes 5 s late moves the scene on by a tenth of a second at most', () => {
-  const { run, seen, play } = show(); play(3); const u = seen.draws[seen.draws.length - 1].u; run.frame(5, 0); assert.ok(seen.draws[seen.draws.length - 1].u - u <= 1.2);
+  const { run, seen, play } = show(); play(3); const u = seen.draws[seen.draws.length - 1].u; run.frame(5, 0); assert.ok(seen.draws[seen.draws.length - 1].u - u <= 1.51);
 });
 
 test('next: on to the next scene behind the paper, also out of a replay; two taps are one', () => {

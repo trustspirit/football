@@ -16,10 +16,13 @@
     }
     return pts[pts.length - 1][1];
   };
-  // by speed (m/s): the share of a stride a foot is on the ground, how high the heel comes through (own units)
-  const DUTY = curve([[0, 0.92], [0.6, 0.72], [1.3, 0.62], [2.5, 0.46], [4, 0.35], [6, 0.28], [8.5, 0.22]]);
-  const LIFT = curve([[0, 0.05], [1.3, 0.08], [2.5, 0.16], [4, 0.3], [6, 0.43], [8.5, 0.55]]);
-  const strideOf = (v) => (1 + 0.42 * v) * 0.92; // two steps, own units
+  // By speed (m/s): the share of a stride a foot is on the ground (under a half he runs: there are moments with both
+  // feet off it), how high the heel comes through and how long two steps are (own units). He runs from 2 m/s on, sooner
+  // than a real man would: he is drawn larger than life and shown a little faster (Broadcast PLAY), and with a real
+  // man's steps two thirds of the men on screen looked as if they were out for a walk.
+  const DUTY = curve([[0, 0.92], [0.6, 0.72], [1.2, 0.62], [2, 0.42], [3, 0.34], [4, 0.3], [5.5, 0.26], [8, 0.21]]);
+  const LIFT = curve([[0, 0.05], [1.2, 0.08], [2, 0.23], [3, 0.37], [4, 0.45], [5.5, 0.53], [8, 0.59]]);
+  const strideOf = curve([[0, 0.9], [1, 1.2], [2, 1.7], [3, 2.2], [4, 2.68], [5.5, 3.35], [7.5, 4.1], [10, 4.9]]);
   const TAU = Math.PI * 2;
   const DT = 0.01; // s
   const AIR = TAU * 1.15; // a foot in the air always comes down, however slow he has become
@@ -65,7 +68,7 @@
         s.x = m.x(u) - (hy / l) * w;
         s.y = m.y(u) + (hx / l) * w;
         s.yaw = Math.atan2(hy, hx) + sg * 0.13;
-        s.run = smooth(1.2, 3.6, s.v);
+        s.run = smooth(1.2, 2.6, s.v);
         s.lift = LIFT(s.v) * S * lerp(1, 0.6, m.ball ? lin(m.ball, u) : 0);
       }
       return f.list;

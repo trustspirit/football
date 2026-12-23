@@ -57,6 +57,12 @@ test('a planted foot stays where it was put, walking, running, sprinting and rou
   }
 });
 
+test('he walks at a metre a second and runs from two on: moments with both feet off the grass, bent arms, a lean', () => {
+  const inAir = (v) => { const m = walker(straight(v), 8); const L = {}; const R = {}; let n = 0; let air = 0; for (let t = 2; t < 7; t += 0.01) { Gait.foot(m, 0, t, S, L); Gait.foot(m, 1, t, S, R); n++; if (!L.down && !R.down) air++; } return air / n; };
+  assert.equal(inAir(1), 0, 'a walk'); for (const v of [2, 3, 4, 5.5]) assert.ok(inAir(v) > 0.1, `${v} m/s: ${(inAir(v) * 100).toFixed(0)} % in the air`);
+  assert.equal(Body.running(0.9), 0); assert.ok(Body.running(3) > 0.7, `${Body.running(3)}`); const q = new Float32Array(Body.NP); Body.runPose(q, 4); assert.ok(q[Body.P.T] > 0.18, `leans ${q[Body.P.T].toFixed(2)}`);
+});
+
 test('when he stops, both feet come down and stay down', () => {
   const m = walker((t) => [10 + 4 * Math.min(t, 2), 30], 6); const o = {};
   for (let t = 3; t < 5.5; t += 0.05) for (const i of [0, 1]) { Gait.foot(m, i, t, S, o); assert.equal(o.down, 1, `foot ${i} at ${t.toFixed(2)}`); }
