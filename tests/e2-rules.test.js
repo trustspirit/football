@@ -272,3 +272,17 @@ test('goals follow xG: for a typical finisher against a typical keeper, goals / 
   // and (this mix has many shots from range) a goal from more than a sixth of the shots on target
   assert.ok(goals / on > 0.18 && goals / on < 0.45, `goals / on target ${(goals / on).toFixed(2)}`);
 });
+
+test('how high a shot was: the same for the same shot, inside its outcome\'s range, more low ones than high', () => {
+  assert.equal(Rules.shotHeight(7, 3, 'goal'), Rules.shotHeight(7, 3, 'goal'));
+  assert.notEqual(Rules.shotHeight(7, 3, 'goal'), Rules.shotHeight(7, 4, 'goal'));
+  const range = { goal: [0.15, 2.15], save: [0.15, 2.15], wide: [0.1, 2.6], block: [0.15, 1.1], post: [0.2, 2.2], bar: [2.44, 2.44] };
+  for (const [outcome, [lo, hi]] of Object.entries(range)) {
+    const all = Array.from({ length: 2000 }, (_, i) => Rules.shotHeight(1000 + (i % 40), Math.floor(i / 40), outcome));
+    assert.ok(all.every((z) => z >= lo && z <= hi && Math.round(z * 100) / 100 === z), `${outcome} within ${lo}..${hi}, 2 decimals`);
+    if (outcome === 'goal') {
+      assert.ok(all.filter((z) => z < 1.1).length > 1000, 'most goals are low');
+      assert.ok(all.some((z) => z > 1.8), 'some go in under the bar');
+    }
+  }
+});

@@ -527,6 +527,11 @@
     const S = M.sh;
     const ev = { type, side: S.side, from: idxOf(S.shooter), kind: S.kind, x: S.x, aimY: S.aimY, xg: S.xg, assist: S.assist };
     if (S.rebound) ev.rebound = true;
+    // z: how high the ball was there (only drawn, Rules.shotHeight). A direct free kick has a flight of its own.
+    const n = M.shotN++;
+    const flown = S.kind === 'freekick' ? Math.max(M.world.ball.h, M.pbh) : 0;
+    if (type !== 'miss' && flown > 0) ev.z = round2(clamp(flown, 0.3, 2.3));
+    else ev.z = Rules.shotHeight(M.seed, n, type !== 'miss' ? type : S.woodwork ? (S.bar ? 'bar' : 'post') : S.deflected ? 'block' : 'wide');
     return ev;
   }
 

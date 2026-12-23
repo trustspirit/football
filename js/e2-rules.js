@@ -254,7 +254,19 @@
     return out;
   }
 
-  const api = { OFFSIDE_TOL, outOfPlay, offsideLine, isOffside, contest, tackle, beatP, duel, card, xg, shotOutcome, effShot, eff };
+  // How high a shot was where it ended (m). For drawing only: a shot at goal is decided on the ground plan.
+  // A hash of the match's seed and the shot's number, not a draw from world.rng, so matches stay as they are.
+  const HEIGHT = { goal: [0.15, 2.15], save: [0.15, 2.15], wide: [0.1, 2.6], block: [0.15, 1.1], post: [0.2, 2.2], bar: [BAR, BAR] };
+  function shotHeight(seed, n, outcome) {
+    let h = Math.imul((seed >>> 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(n + 1, 0xc2b2ae35);
+    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+    h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+    const r = ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+    const [lo, hi] = HEIGHT[outcome];
+    return Math.round((lo + (hi - lo) * Math.pow(r, 1.4)) * 100) / 100; // (more low ones than high)
+  }
+
+  const api = { shotHeight, OFFSIDE_TOL, outOfPlay, offsideLine, isOffside, contest, tackle, beatP, duel, card, xg, shotOutcome, effShot, eff };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Rules = api; }
 })(typeof window !== 'undefined' ? window : globalThis);
