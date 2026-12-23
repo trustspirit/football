@@ -26,8 +26,9 @@
 
   // ---------- where they go ----------
   const RUNS = 13; // frames after the goal until he stops
-  const TOP = 6.3; const PICK_UP = 0.55; // m/s; m/s a frame
+  const TOP = 6.3; const PICK_UP = 0.55; const STEP = 0.3; // m/s; m/s a frame; m a frame aside
   const COME = 4; const RING = 1.45; const CLOSE = 1.05; // of his side come to him; m round him; m at least
+  const ROOM = 1.25; // m more than that while he does what is his own
   function plan(r, paths, goal, goalF, wish) {
     const { n } = r; const { p } = goal; const [px, py] = paths[p]; const g = Math.ceil(goalF); const f0 = g + RUNS;
     if (f0 > n - 8) return null;
@@ -42,14 +43,14 @@
     for (let q = first + 1; q < first + 11; q++) if (q !== p && r.on[q][n - 1] && r.on[q][g]) near.push({ q, d: Math.hypot(paths[q][0][g] - px[f0], paths[q][1][g] - py[f0]) });
     near.sort((a, b) => a.d - b.d); const mates = {}; const taken = [];
     near.slice(0, COME).forEach(({ q }, i) => {
-      const [mx, my] = paths[q]; let a = Math.atan2(my[g] - py[f0], mx[g] - px[f0]); const free = (b) => Math.sin(b) < 0.62 && taken.every((c) => Math.abs(Math.atan2(Math.sin(b - c), Math.cos(b - c))) > 0.95);
+      const [mx, my] = paths[q]; let a = Math.atan2(my[g] - py[f0], mx[g] - px[f0]); const free = (b) => Math.sin(b) < 0.4 && taken.every((c) => Math.abs(Math.atan2(Math.sin(b - c), Math.cos(b - c))) > 0.95);
       for (let k = 1; k < 40 && !free(a); k++) a += (k % 2 ? 1 : -1) * k * 0.16;
       taken.push(a); const from = g + 2 + i * 2; let x = mx[from]; let y = my[from]; let vx = (mx[from] - mx[from - 1]) * 10; let vy = (my[from] - my[from - 1]) * 10;
       for (let f = from + 1; f < n; f++) { // after him: as fast as he can, and slower as he gets there
-        const tx = px[f] + Math.cos(a) * RING - x; const ty = py[f] + Math.sin(a) * RING - y; const d = Math.hypot(tx, ty) || 1; const want = Math.min(TOP, d / 0.42);
+        const room = still ? ROOM * (1 - smooth(f0 + 10, f0 + 17, f)) : 0; const ring = RING + room; const tx = px[f] + Math.cos(a) * ring - x; const ty = py[f] + Math.sin(a) * ring - y; const d = Math.hypot(tx, ty) || 1; const want = Math.min(TOP, d / 0.42);
         const ax = (tx / d) * want - vx; const ay = (ty / d) * want - vy; const l = Math.hypot(ax, ay); const k = l > PICK_UP ? PICK_UP / l : 1;
         vx += ax * k; vy += ay * k; x += vx / 10; y += vy / 10;
-        const bx = x - px[f]; const by = y - py[f]; const b = Math.hypot(bx, by); if (b < CLOSE) { x = px[f] + (bx / (b || 1)) * CLOSE; y = py[f] + (by / (b || 1)) * CLOSE; } // (round him, not through him)
+        const bx = x - px[f]; const by = y - py[f]; const b = Math.hypot(bx, by) || 1e-3; if (b < CLOSE + room) { const out = Math.max(CLOSE - b, Math.min(STEP, CLOSE + room - b)); x += (bx / b) * out; y += (by / b) * out; } // (round him, not through him)
         mx[f] = x; my[f] = y;
       }
       mates[q] = from;
