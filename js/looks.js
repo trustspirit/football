@@ -1,7 +1,8 @@
 // How a player looks in the broadcast view, by card id. One line each:
-//   id  skin hair cut beard height [L] [tips=#colour] [band=#colour]
+//   id  skin hair cut beard height [L] [tips=#colour] [band=#colour] [joy=kind]
 //     skin 1..6 (light to dark); hair black dark brown ginger light blond grey; beard 0..9 (tenths); height in cm;
-//     L: he works with his left foot; tips: a second hair colour; band: a hair band
+//     L: he works with his left foot; tips: a second hair colour; band: a hair band;
+//     joy: how he celebrates a goal (Joy.KINDS), if he is known for it
 //     cut  short, mop (longish, over the forehead), fade, buzz, bald, curly, afro, dreads, long, wild (long and curly),
 //          bun, helmet
 // Legends as they were at their best.
@@ -13,11 +14,11 @@ vandijk 4 black bun 8 195
 saliba 6 black fade 0 192
 taa 4 black fade 2 180
 rodri 2 dark short 2 191
-bellingham 4 black fade 0 186
+bellingham 4 black fade 0 186 joy=spread
 debruyne 1 ginger short 3 181
 yamal 4 light curly 0 180 L
-haaland 1 blond bun 0 195 L
-mbappe 5 black buzz 0 178
+haaland 1 blond bun 0 195 L joy=slide
+mbappe 5 black buzz 0 178 joy=folded
 oblak 1 light short 7 188
 theo 3 dark fade 7 184 L
 kimminjae 3 black short 0 190
@@ -27,26 +28,26 @@ leekangin 3 black mop 0 173 L
 rice 2 brown short 4 188
 dejong 1 light short 0 181
 bernardo 2 dark short 8 173 L
-leao 5 black dreads 2 188
-son 3 black mop 0 184
-vinicius 5 black fade 2 176
-kane 1 brown short 4 188
-salah 4 black fade 8 175 L
+leao 5 black dreads 2 188 joy=dances
+son 3 black mop 0 184 joy=camera
+vinicius 5 black fade 2 176 joy=dances
+kane 1 brown short 4 188 joy=punch
+salah 4 black fade 8 175 L joy=spread
 lautaro 3 black short 5 174
-messi 2 brown short 8 170 L
-ronaldo 3 dark short 0 187
-raphinha 4 black fade 3 176 L
-lewandowski 2 dark short 1 185
+messi 2 brown short 8 170 L joy=sky
+ronaldo 3 dark short 0 187 joy=siu
+raphinha 4 black fade 3 176 L joy=dances
+lewandowski 2 dark short 1 185 joy=sky
 dembele 6 black fade 2 178 L
 kvara 2 dark mop 7 183
-saka 5 black fade 1 178 L
+saka 5 black fade 1 178 L joy=slide
 alvarez 2 brown curly 1 170
 osimhen 6 blond buzz 1 186
 pedri 2 dark short 3 174
 musiala 4 dark fade 0 184
 wirtz 1 brown short 1 177
 valverde 2 brown short 1 182
-palmer 2 brown fade 0 185 L
+palmer 2 brown fade 0 185 L joy=cold
 foden 1 dark fade 0 171 L
 odegaard 1 light short 1 178 L
 kimmich 1 light short 3 177
@@ -61,14 +62,14 @@ donnarumma 2 dark short 7 196
 terstegen 1 light short 5 187
 emartinez 2 dark short 4 195
 maignan 5 black fade 6 191
-gyokeres 1 light short 4 187
+gyokeres 1 light short 4 187 joy=mask
 isak 5 black fade 3 192
-griezmann 1 brown short 2 176 L
-neymar 3 black fade 4 175
+griezmann 1 brown short 2 176 L joy=dances
+neymar 3 black fade 4 175 joy=dances
 benzema 3 black buzz 8 185
 luisdiaz 4 black curly 2 178
 nicowilliams 5 black dreads 1 181 tips=#cfa55c
-rodrygo 4 black fade 1 174
+rodrygo 4 black fade 1 174 joy=dances
 olise 5 black curly 1 184 L
 doue 5 black curly 0 181
 pulisic 1 brown short 4 177
@@ -103,7 +104,7 @@ ederson 3 dark fade 4 188 L
 sommer 1 brown short 3 183
 unaisimon 2 dark short 5 190
 johyeonwoo 3 black mop 0 189
-rashford 4 black fade 2 180
+rashford 4 black fade 2 180 joy=temple
 watkins 5 black fade 2 180
 martinelli 3 dark short 1 178
 barcola 5 light dreads 3 186
@@ -113,7 +114,7 @@ ekitike 5 black fade 1 189
 sesko 1 brown short 1 195
 guirassy 6 black fade 5 187
 sane 4 brown bun 3 183 L
-dybala 2 dark short 2 177 L
+dybala 2 dark short 2 177 L joy=mask
 lukaku 6 black buzz 4 191 L
 suarez 3 black short 3 182
 mbeumo 6 black bald 7 171 L
@@ -130,7 +131,7 @@ gundogan 3 black short 5 180
 muller 1 brown short 1 185
 mount 1 brown short 2 181
 camavinga 6 black dreads 1 182 L
-paqueta 3 dark short 5 180 L
+paqueta 3 dark short 5 180 L joy=dances
 tonali 2 dark mop 4 181
 calhanoglu 2 dark fade 4 178
 xavisimons 4 dark bun 1 179
@@ -201,7 +202,7 @@ depaul 2 blond fade 5 180
 pavlovic 2 dark curly 1 188
 zaireemery 5 black curly 1 178
 eriksen 1 light short 3 182
-pogba 6 light buzz 3 191
+pogba 6 light buzz 3 191 joy=dances
 milinkovic 2 dark short 5 191
 goretzka 1 brown short 5 189
 kamada 3 black mop 1 184
@@ -228,46 +229,46 @@ svilar 1 brown short 3 189
 chevalier 2 brown short 4 189
 navas 3 dark short 4 185
 suzuki 4 black curly 0 190
-pele 6 black short 0 173
-maradona 3 black afro 1 167 L
-cruyff 1 brown long 0 178
-r9 4 black bald 0 183
-henry 5 black buzz 3 188
-vanbasten 1 brown short 0 188
+pele 6 black short 0 173 joy=punch
+maradona 3 black afro 1 167 L joy=punch
+cruyff 1 brown long 0 178 joy=oneArm
+r9 4 black bald 0 183 joy=plane
+henry 5 black buzz 3 188 joy=slide
+vanbasten 1 brown short 0 188 joy=oneArm
 eusebio 5 black short 0 175
-gerdmuller 1 dark mop 1 176
+gerdmuller 1 dark mop 1 176 joy=punch
 romario 4 black short 0 168
-ronaldinho 5 black long 3 181 band=#f2ede2
+ronaldinho 5 black long 3 181 band=#f2ede2 joy=dances
 best 1 dark long 4 175
 distefano 1 blond buzz 0 178
 puskas 2 dark short 0 172 L
 shevchenko 1 light short 0 183
 baggio 2 dark bun 3 174
-ibrahimovic 2 dark bun 5 195
-rooney 1 brown buzz 3 176
-drogba 6 black dreads 3 189 band=#f2ede2
+ibrahimovic 2 dark bun 5 195 joy=spread
+rooney 1 brown buzz 3 176 joy=spread
+drogba 6 black dreads 3 189 band=#f2ede2 joy=slide
 raul 2 dark mop 0 180 L
 chabumkun 3 black mop 0 178
 etoo 6 black buzz 0 180
-batistuta 2 light long 4 185
-shearer 1 brown short 0 183
+batistuta 2 light long 4 185 joy=spread
+shearer 1 brown short 0 183 joy=oneArm
 figo 3 dark mop 1 180
 zidane 2 dark bald 2 185
 platini 2 brown curly 0 178
 xavi 2 dark short 1 170
 iniesta 1 brown buzz 1 171
 matthaus 1 brown short 0 174
-kaka 2 dark short 0 186
-gerrard 1 brown short 1 183
-lampard 2 dark short 1 184
+kaka 2 dark short 0 186 joy=sky
+gerrard 1 brown short 1 183 joy=slide
+lampard 2 dark short 1 184 joy=sky
 pirlo 2 brown long 7 177
 scholes 1 ginger short 2 168
 zico 2 light mop 0 172
 charlton 1 blond bald 0 173
-parkjisung 3 black mop 0 178
+parkjisung 3 black mop 0 178 joy=stroll
 seedorf 6 black dreads 1 176
 vieira 6 black buzz 2 192
-beckham 1 blond mop 3 183
+beckham 1 blond mop 3 183 joy=spread
 nedved 1 blond long 0 177
 beckenbauer 1 dark curly 0 181
 maldini 2 dark long 2 186
@@ -281,7 +282,7 @@ nesta 2 dark long 3 187
 terry 1 brown short 1 187
 ferdinand 4 black buzz 1 189
 lahm 1 brown short 0 170
-hongmyungbo 3 black short 0 181
+hongmyungbo 3 black short 0 181 joy=plane
 desailly 6 black buzz 1 185
 lthuram 6 black bald 1 185
 yashin 1 brown short 0 189

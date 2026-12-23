@@ -15,7 +15,8 @@
   const LEAD = 8; // s before a shot
   const KICK = 2.2; // ...or before the restart it comes from
   const TAIL = 1.8; // s after it
-  const TAIL_LONG = 3.2; // ...after a goal or a red card
+  const TAIL_LONG = 3.2; // ...after a red card
+  const TAIL_GOAL = 4.8; // ...after a goal: it is celebrated
   const JOIN = 2; // scenes this close together are one (a rebound, a scramble)
   const RESTARTS = new Set(['corner', 'freekick', 'penalty', 'throwin']);
   const SHOTS = new Set(['goal', 'save', 'miss']);
@@ -27,7 +28,7 @@
     events.forEach((e, i) => {
       const shot = SHOTS.has(e.type);
       if (!shot && !isRed(e)) return;
-      const b = Math.min(end, r1(e.t + (e.type === 'goal' || !shot ? TAIL_LONG : TAIL)));
+      const b = Math.min(end, r1(e.t + (e.type === 'goal' ? TAIL_GOAL : shot ? TAIL : TAIL_LONG)));
       let a = Math.max(0, r1(e.t - LEAD));
       let from = 'open';
       for (let k = i - 1; k >= 0 && events[k].t > e.t - LEAD; k--) {
@@ -85,7 +86,7 @@
       const card = inIt.find((e) => e.type === 'foul' && e.card); const sub = inIt.find((e) => e.type === 'sub' && e.t > d.from);
       if (!goal && !half && !sub && d.kick - d.from < WAIT) continue;
       const back = Math.max(d.from, d.kick - (d.type === 'kickoff' ? 1.5 : KICK + 0.2)); // (time to see the restart being taken)
-      const seen = goal ? goal.t + TAIL_LONG : half ? half.t + 1.4 : card ? card.t + (isRed(card) ? TAIL_LONG : 1.8) : d.from + 1.2;
+      const seen = goal ? goal.t + TAIL_GOAL : half ? half.t + 1.4 : card ? card.t + (isRed(card) ? TAIL_LONG : 1.8) : d.from + 1.2;
       const stay = sub ? Math.min(seen, sub.t - 0.1) : seen; // (whoever comes on is not there before the paper)
       if (d.kick > 1) cuts.push({ from: r1(Math.min(stay, back)), to: r1(back) });
     }

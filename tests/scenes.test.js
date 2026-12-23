@@ -66,7 +66,7 @@ test('two shots close together are one scene; a goal and a red card get time to 
   const ev = (t, type, more) => ({ t, type, side: 'home', from: 9, ...more });
   const one = Scenes.pick({ events: [ev(50, 'save'), ev(51.5, 'goal')], end: 1000 }); assert.equal(one[0].cut, true, 'none goes on from the one before'); assert.equal(one[0].seam, false);
   assert.equal(one.length, 1);
-  assert.deepEqual([one[0].a, one[0].b, one[0].goal], [42, 54.7, true]);
+  assert.deepEqual([one[0].a, one[0].b, one[0].goal], [42, 56.3, true]);
   assert.equal(Scenes.pick({ events: [ev(50, 'save'), ev(70, 'miss')], end: 1000 }).length, 2);
   assert.equal(Scenes.pick({ events: [ev(50, 'miss')], end: 1000 })[0].b, 51.8);
   assert.equal(Scenes.pick({ events: [ev(50, 'foul', { card: 'red', by: 3 })], end: 1000 })[0].b, 53.2);
@@ -119,7 +119,7 @@ test('after a goal the celebration, then paper until the kick-off; the same at h
     const l = pieces(m); const kick = (t) => m.events.find((e) => e.type === 'kickoff' && e.t > t);
     l.forEach((p, i) => {
       const goal = p.shots.find((e) => e.type === 'goal'); if (!goal) return; goals++;
-      assert.ok(!p.seam && (p.b - goal.t < 3.3 || i === l.length - 1) && p.b - goal.t > 1, `goal at ${goal.t}, on until ${p.b}`); const k = kick(goal.t); if (k) { const q = l[i + 1]; assert.ok(q.cut && k.t - q.a < 1.6 && k.t > q.a, `kick-off at ${k.t}, back at ${q.a}`); }
+      assert.ok(!p.seam && (p.b - goal.t < 4.9 || i === l.length - 1) && p.b - goal.t > 1, `goal at ${goal.t}, on until ${p.b}`); const k = kick(goal.t); if (k) { const q = l[i + 1]; assert.ok(q.cut && k.t - q.a < 1.6 && k.t > q.a, `kick-off at ${k.t}, back at ${q.a}`); }
     });
     const half = m.events.find((e) => e.type === 'half'); const i = l.findIndex((p) => half.t > p.a + 0.05 && half.t <= p.b + 0.05); if (l[i].cut && kick(half.t).t - l[i].a < 1.6) continue; /* (a goal just before it: straight to the second half) */ assert.ok(l[i].b - half.t < 1.5 && l[i + 1].cut && kick(half.t).t - l[i + 1].a < 1.6, `half-time at ${half.t}, on until ${l[i].b}, back at ${l[i + 1].a} for ${kick(half.t).t}`);
   }

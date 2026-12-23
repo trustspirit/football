@@ -108,6 +108,7 @@ test('men stay where the match has them, and out of each other', () => {
         const [x, y] = raw(m, a + f, w.p); if (x === Track.OFF) return;
         at.push([w.x(f), w.y(f)]);
         if (w.dives.some((d) => f >= d.f && f <= d.back) || C.takers.some((k) => k.p === w.p && f >= k.a && f <= k.b)) return;
+        if (C.joy && f > C.goalF && (w.p === C.joy.p || C.joy.mates[w.p] !== undefined)) return; // (nobody plays: they celebrate)
         const d = Math.hypot(w.x(f) - x / 100, w.y(f) - y / 100); n++; if (d > 0.51) far++; assert.ok(d < 0.6, `${name}: man ${w.p} is ${d.toFixed(2)} m off at ${f}`);
       });
       frames++; let hit = false; for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) if (Math.hypot(at[i][0] - at[j][0], at[i][1] - at[j][1]) < 0.55) hit = true; if (hit) over++;

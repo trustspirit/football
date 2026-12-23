@@ -256,7 +256,7 @@
   let BOARDS = null;
   const BW = 912; const BPX = 80; const BOARD_H = 1; const BOARD_L = 11.4; // px, px, m, m
   function buildBoards(teams) {
-    BOARDS = [['MATCHDAY CARDS', COL.paper, COL.ink], [teams.home, COL.home, COL.paper], ['MATCHDAY CARDS', COL.ink, COL.paper], [teams.away, COL.away, COL.paper]].map(([text, bg, fg]) => {
+    BOARDS = [['MATCHDAY CARDS', COL.paper, COL.ink], [teams.home.toUpperCase(), COL.home, COL.paper], ['MATCHDAY CARDS', COL.ink, COL.paper], [teams.away.toUpperCase(), COL.away, COL.paper]].map(([text, bg, fg]) => {
       const c = blank(BW, BPX); const g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0, 0, BW, BPX);
       g.fillStyle = fg; g.font = '400 58px Anton, Impact, "IBM Plex Sans KR", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, BW / 2, 43, BW - 60);
       return c;

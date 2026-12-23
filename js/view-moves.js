@@ -42,6 +42,14 @@
     claps: [ // apart, together, three times
       K(0, {}), K(0.3, { ...both(0.9, 1.05, 0.24), head: 0.05 }), K(0.42, both(0.98, 1.05, -0.24)), K(0.58, both(0.9, 1.05, 0.22)), K(0.7, both(0.98, 1.05, -0.24)), K(0.88, both(0.9, 1.05, 0.22)), K(1.0, both(0.98, 1.05, -0.24)), K(1.5, {}),
     ],
+    // a keeper lets go of the ball; t = 0: it leaves his hand
+    throws: [ // over his shoulder, like a javelin
+      K(-0.55, {}), K(-0.3, { ma: -0.45, ea: 0.8, oa: 1.0, mb: 1.35, eb: 0.25, ob: 0.25, T: -0.12, tw: -0.5, drop: 0.06, head: -0.1 }), K(-0.12, { ma: 1.5, ea: 1.5, oa: 0.95, mb: 0.9, eb: 0.5, ob: 0.45, T: -0.04, tw: -0.2, drop: 0.07 }), K(0, { ma: 2.35, ea: 0.35, oa: 0.4, mb: 0.2, eb: 0.8, ob: 0.5, T: 0.2, tw: 0.3, drop: 0.05 }), K(0.16, { ma: 1.0, ea: 0.3, oa: 0.02, mb: -0.4, eb: 0.9, ob: 0.4, T: 0.42, tw: 0.5, drop: 0.07 }), K(0.55, {}),
+    ],
+    rolls: [ // along the grass, down on one knee nearly
+      K(-0.55, {}), K(-0.28, { ma: -0.75, ea: 0.12, oa: 0.25, mb: 0.6, eb: 0.5, ob: 0.5, T: 0.5, tw: -0.35, drop: 0.16, head: -0.3 }), K(0, { ma: 0.42, ea: 0.06, oa: 0.06, mb: -0.2, eb: 0.5, ob: 0.7, T: 0.98, tw: 0.25, drop: 0.29, head: -0.6 }), K(0.16, { ma: 1.35, ea: 0.12, oa: 0.02, mb: -0.4, eb: 0.5, ob: 0.6, T: 0.7, tw: 0.4, drop: 0.2, head: -0.5 }), K(0.6, {}),
+    ],
+    holdsOut: [K(-0.95, {}), K(-0.62, { ...both(0.95, 0.6, 0.0), T: 0.12, head: 0.3 }), K(-0.36, { ...both(0.95, 0.4, 0.06), T: 0.14, head: 0.35 }), K(-0.2, { ...both(0.7, 0.5, 0.5), T: 0.12, head: 0.3 }), K(0.2, {})], // in front of him, and lets it drop onto his foot
     // wrong-footed: he goes one way, the ball the other; t = 0: he is beaten
     beaten: [
       K(-0.25, {}), K(0, { ma: 0.5, ea: 0.6, oa: 1.05, mb: -0.35, eb: 0.5, ob: 0.7, T: 0.2, side: 0.24, tw: 0.3, drop: 0.13 }), K(0.22, { ma: -0.2, ea: 0.7, oa: 0.85, mb: 0.7, eb: 0.7, ob: 1.0, T: 0.32, side: -0.16, tw: -0.35, drop: 0.16 }), K(0.65, {}),

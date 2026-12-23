@@ -31,6 +31,7 @@
     ready: pose({ aL: 0.62, kL: 1.02, aR: 0.62, kR: 1.02, sL: 0.26, sR: 0.26, mL: 0.55, eL: 0.75, oL: 0.6, mR: 0.55, eR: 0.75, oR: 0.6, T: 0.42, head: -0.3 }),
     plane: pose({ kL: 0.2, kR: 0.2, mL: 0.15, eL: 0.1, oL: 1.42, mR: 0.15, eR: 0.1, oR: 1.42, T: 0.12, head: -0.35 }),
     cheer: pose({ kL: 0.1, kR: 0.1, sL: 0.1, sR: 0.1, mL: 2.7, eL: 0.25, oL: 0.35, mR: 2.7, eR: 0.25, oR: 0.35, T: -0.04, head: -0.25 }),
+    embrace: pose({ kL: 0.1, kR: 0.1, sL: 0.1, sR: 0.1, mL: 1.35, eL: 0.45, oL: 0.4, mR: 1.2, eR: 0.55, oR: 0.4, T: 0.12, head: 0 }),
     sad: pose({ aL: 0.05, kL: 0.1, aR: 0.05, kR: 0.1, sL: 0.1, sR: 0.1, mL: -0.25, eL: 0.9, oL: 0.62, mR: -0.25, eR: 0.9, oR: 0.62, T: 0.2, head: 0.5 }),
     headBack: pose({ aL: -0.35, kL: 1.0, aR: -0.15, kR: 0.8, sL: 0.08, sR: 0.08, mL: 0.5, eL: 1.2, oL: 1.0, mR: 0.5, eR: 1.2, oR: 1.0, T: -0.3, head: -0.35, fly: 1 }),
     headHit: pose({ aL: 0.35, kL: 0.5, aR: 0.2, kR: 0.4, sL: 0.08, sR: 0.08, mL: -0.4, eL: 0.9, oL: 0.8, mR: -0.4, eR: 0.9, oR: 0.8, T: 0.5, head: 0.25, fly: 1 }),
@@ -53,7 +54,7 @@
       const sf = cf + sg * SHOULDER * Math.sin(tw); const sr = cr + sg * SHOULDER * Math.cos(tw); const su = cu - 0.03;
       const ef = sf + UPPER * Math.sin(m) * Math.cos(o); const er = sr + sg * UPPER * Math.sin(o); const eu = su - UPPER * Math.cos(m) * Math.cos(o);
       // a bent arm swings across the body in front
-      const o2 = e > 0.6 ? o * 0.3 - 0.42 * Math.max(0, m) * Math.min(1, e - 0.2) : o * 0.85;
+      const o2 = lerp(o * 0.85, o * 0.3 - 0.42 * Math.max(0, m) * Math.min(1, e - 0.2), smooth(0.4, 0.9, e));
       set(SL + i, sf, sr, su);
       set(EL + i, ef, er, eu);
       set(WL + i, ef + FORE * Math.sin(m + e) * Math.cos(o2), er + sg * FORE * Math.sin(o2), eu - FORE * Math.cos(m + e) * Math.cos(o2));

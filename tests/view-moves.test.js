@@ -11,6 +11,8 @@ const Track = require('../js/e2-track.js');
 const Scenes = require('../js/scenes.js');
 const Body = require('../js/view-body.js');
 const Moves = require('../js/view-moves.js');
+const Joy = require('../js/view-joy.js');
+const Looks = require('../js/looks.js');
 const Scene = require('../js/view-scene.js');
 
 const P = global.PLAYER_BY_ID;
@@ -78,6 +80,47 @@ test('a shooter takes a miss or a save to heart, unless he is still in play; the
     for (const w of C.men) for (const x of w.moves) if (x.kind === 'wall') walls++;
   });
   assert.ok(felt / shots > 0.45, `${felt} of ${shots}`); assert.ok(walls > 6, `${walls} men in walls`);
+});
+
+test('a keeper lets go of a ball he holds with his hand or off his foot, and it flies on from there', () => {
+  const n = {}; const far = { throws: [], rolls: [], punts: [] };
+  each((C, m, when) => { for (const l of C.releases) {
+    if (!within(C, l.f - 7, l.f + 7) || C.shots.some((k) => k.f0 >= l.f && k.f0 < l.f + 7)) continue; /* (or it is shot straight back at him) */ n[l.kind] = (n[l.kind] || 0) + 1; const w = C.men[l.p]; const u = l.f - 0.01; const J = Float32Array.from(C.pose(w, u, 1)); C.ball(u, B); const { hand } = l; if (w.down > 0.05) { n.down = (n.down || 0) + 1; continue; } /* (he has only just caught it, and lies there) */ const foot = l.kind === 'punts' ? w.acts.find((a) => a.f === l.f).foot : 0;
+    far[l.kind].push(gap(l.kind === 'punts' ? at(J, Body.TL + foot) : at(J, Body.WL + hand), B)); if (l.kind === 'throws') assert.ok(B[2] > 1.5, `${when(u)}: thrown from ${B[2].toFixed(2)} m`); if (l.kind === 'rolls') assert.ok(B[2] < 0.95, `${when(u)}: rolled from ${B[2].toFixed(2)} m`);
+    let was = null; for (let v = l.f - 6.5; v < l.f + 6.1; v += 0.1) { C.ball(v, B); if (was) assert.ok(gap(was, B) < 0.42, `${when(v)} ${l.kind}: the ball leaps ${gap(was, B).toFixed(2)} m in a hundredth of a second`); was = B.slice(); }
+    assert.ok(!w.acts.some((a) => Math.abs(a.f - l.f) < 4 && l.kind !== 'punts'), `${when(u)}: with the foot as well`);
+  } });
+  assert.ok(n.throws > 8 && n.rolls > 3 && n.punts > 1 && n.down < 12, JSON.stringify(n)); for (const k of Object.keys(far)) assert.ok(Math.max(...far[k]) < 0.45, `${k}: ${Math.max(...far[k]).toFixed(2)} m from it`);
+});
+
+test('a goal is celebrated: the scorer stops, does what is his own, and those near him come to him', () => {
+  let n = 0; let came = 0; let mates = 0; const kinds = new Set();
+  each((C, m, when) => {
+    if (!C.goal) return; n++; const j = C.joy; assert.ok(j, `${when(C.goalF)}: nobody celebrates`); const him = C.men[j.p]; assert.equal(j.p, C.goal.p); kinds.add(j.kind); const own = Joy.kindOf(him.id, Looks.get(him.id)); assert.ok(j.kind === own || (own === 'slide' && j.kind === 'fists')); const last = C.n - 1;
+    if (j.still) assert.ok(him.sp[last] < 0.6, `${when(last)}: still at ${him.sp[last].toFixed(1)} m/s`); assert.ok(last - j.f > 25, `${when(j.f)}: time for it`);
+    for (const q of Object.keys(j.mates)) { mates++; const d = Math.hypot(C.men[q].x(last) - him.x(last), C.men[q].y(last) - him.y(last)); if (d < 2.6) { came++; const w = C.men[q]; const to = ((him.x(last) - w.x(last)) * w.hx[last] + (him.y(last) - w.y(last)) * w.hy[last]) / d; if (w.sp[last] < 1) assert.ok(to > 0.6, `${when(last)}: turned away from him, ${to.toFixed(2)}`); } assert.ok(d > 0.8, `${when(last)}: they stand in each other, ${d.toFixed(2)} m`); for (let f = 1; f < C.n; f++) assert.ok(C.men[q].sp[f] < 9, `${when(f)}: runs at ${C.men[q].sp[f].toFixed(1)}`); }
+    for (let u = C.goalF; u <= last; u += 0.5) for (const w of [him, ...Object.keys(j.mates).map((q) => C.men[q])]) { const J = C.pose(w, u, 1); for (let k = 0; k < Body.NJ; k++) assert.ok(Number.isFinite(J[k * 3]) && J[k * 3 + 2] > -0.03, `${when(u)} ${j.kind}: joint ${k} at ${J[k * 3 + 2]}`); }
+  });
+  assert.ok(n > 8, `${n} goals`); assert.ok(kinds.size > 3, [...kinds].join(' ')); assert.ok(came / mates > 0.45, `${came} of ${mates} reached him`);
+});
+
+test('a man who is sent off walks away with his head down and his hands on his hips', () => {
+  const m = Engine.create(line(HOME), line(AWAY), 2, {}, { forceRed: { pid: 5, t: 200 } }); m.advance(Infinity); const source = { track: m.track, events: m.events, seed: 2, men, dead: Scenes.deadBalls({ events: m.events, track: m.track }) }; const red = m.events.find((e) => e.type === 'foul' && e.card === 'red'); assert.ok(red);
+  const film = Scenes.film({ events: m.events, track: m.track, end: (m.track.n - 1) / 10 }); const C = Scene.prepare(source, film.at(red.t)); const w = C.men[(red.side === 'home' ? 0 : 11) + red.by]; const leaves = (f) => (m.track.flags[(C.a0 + f) * 22 + w.p] & Track.LEAVING) !== 0; let n = 0;
+  const bow = (f) => { const J = C.pose(w, f, 1); return (J[Body.HD * 3] - J[Body.CH * 3]) * w.hx[f] + (J[Body.HD * 3 + 1] - J[Body.CH * 3 + 1]) * w.hy[f]; };
+  for (let f = 12; f < C.n; f++) if (leaves(f) && leaves(f - 10) && C.visible(w, f) && w.down < 0.05) { n++; assert.ok(bow(f) > 0.09, `head ${bow(f).toFixed(2)} m forward at ${f}`); } assert.ok(n > 10, `${n} frames`);
+});
+
+test('every kind of celebration moves smoothly, on the grass or above it, and everyone has one', () => {
+  for (const kind of Joy.KINDS) {
+    const J = new Float32Array(Body.NJ * 3); const F = new Float32Array(Body.NJ * 3); const q = new Float32Array(Body.NP); let was = null; let top = 0;
+    for (let t = -1.4; t < 3.4; t += 0.01) {
+      q.fill(0); const drop = Joy.shape(kind, t, q, 1); assert.ok(drop >= 0 && drop < 0.2); Body.skeleton(J, q, 1.24, 0, 0, 0, 1, 0, null); const w = Joy.body(kind, t, F, 1.24, 0, 0, 0, 1, new Float32Array(Body.NP)); if (w > 0) for (let i = 0; i < J.length; i++) J[i] += (F[i] - J[i]) * w; Joy.hands(kind, t, J, 1.24, 0, 1, 1);
+      top = Math.max(top, Math.min(J[Body.AL * 3 + 2], J[Body.AL * 3 + 5])); for (let i = 0; i < J.length; i++) { assert.ok(Number.isFinite(J[i])); if (was) assert.ok(Math.abs(J[i] - was[i]) < 0.12, `${kind} at ${t.toFixed(2)}: joint ${Math.floor(i / 3)} leaps ${Math.abs(J[i] - was[i]).toFixed(2)} m`); } was = Float32Array.from(J);
+    }
+    assert.equal(top > 0.35, kind === 'siu' || kind === 'punch', `${kind}: his feet are ${top.toFixed(2)} m up`);
+  }
+  for (const p of global.PLAYERS) assert.ok(Joy.KINDS.includes(Joy.kindOf(p.id, Looks.get(p.id))), p.id); assert.equal(Joy.kindOf('ronaldo', Looks.get('ronaldo')), 'siu'); assert.equal(Joy.kindOf('nobody', {}), Joy.kindOf('nobody', {}));
 });
 
 test('every move bends him by degrees, both ways round, and is over when it is over', () => {
