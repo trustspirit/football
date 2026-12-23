@@ -7,6 +7,9 @@
 //               p.sample()   positions at the play position (caller-owned buffers, no allocation)
 //   p.skip(ms)   compute on towards the end for at most ms of work (default SKIP_MS), the play
 //                position following; true once the match is done (skip: one call per frame)
+//   p.compute(ms) compute on for at most ms of work without moving the play position; true once the match is done
+//   p.seek(t)    move the play position to t (never back, never past what is computed): due() then hands out
+//                the events in between
 //   p.over       the match is over and every event has been handed out
 //   p.result()   the result object (when the match is done)
 //   p.dispose()  let go of the match and its track (leaving, replaying, after the result)
@@ -84,6 +87,21 @@
         }
         t = match.t;
         return match.done;
+      },
+
+      compute(ms) {
+        if (!match) return true;
+        const start = now();
+        while (!match.done) {
+          match.advance(match.t + SKIP_STEP_S);
+          if (now() - start >= ms) break;
+        }
+        return match.done;
+      },
+
+      seek(to) {
+        if (match && to > t) t = Math.min(to, match.t);
+        return t;
       },
 
       result() { return match ? match.result() : null; },
