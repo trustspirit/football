@@ -4,7 +4,7 @@
 //     shots   the goal / save / miss events it is for; cards: the red-card fouls
 //     from    'open', or the restart it comes from: 'corner', 'freekick', 'penalty', 'throwin'
 //     goal    one of its shots went in
-//   Scenes.film({ events, track, end }) -> { first(), after(piece), at(t) }   the whole match, in pieces of up to 32 s
+//   Scenes.film({ events, track, end }) -> { first(), after(piece), at(t) }   the whole match, in pieces of up to 38 s
 //     piece   { a, b, shots, cards, goal, cut, seam, who }; cut: it does not go on from the one before (what lies
 //             between is left out: from a goal's celebration to the kick-off, half-time, a long wait for a restart, a
 //             substitution); seam: the next one goes on from it without a gap; who: ask who is on the pitch at this time
@@ -101,11 +101,11 @@
     function piece(a, cut) {
       const stop = cuts.find((c) => c.from > a + 0.05); const last = stop ? stop.from : end; let b = last; let seam = false;
       if (last - a > PIECE[1] + 2) {
-        seam = true; b = 0;
-        for (let t = a + PIECE[0]; t <= a + PIECE[1] && !b; t += 0.2) if (quiet(t)) b = r1(t);
-        // (no such moment: the best is one that at least keeps clear of shots and dead balls)
-        for (let t = a + PIECE[0]; t <= a + PIECE[1] && !b; t += 0.2) if (!shots.some((e) => t > e.t - 7 && t < e.t + 3) && !dead.some((d) => t > d.from - 0.8 && t < d.kick + 2)) b = r1(t);
-        if (!b) b = r1(a + PIECE[1]);
+        // the first quiet moment; or one that keeps clear of dead balls and shots at least; or sooner; or later
+        const play = (t) => !dead.some((d) => t > d.from - 0.8 && t < d.kick + 2.5); const clear = (t) => play(t) && !shots.some((e) => t > e.t - 7 && t < e.t + 3);
+        const look = (from, to, ok) => { const by = from < to ? 0.2 : -0.2; for (let t = from; by > 0 ? t <= to : t >= to; t += by) if (ok(t)) return r1(t); return 0; };
+        const [least, most] = PIECE; const latest = Math.min(a + most + 8, last - 1);
+        b = look(a + least, a + most, quiet) || look(a + least, a + most, clear) || look(a + least, a + 8, quiet) || look(a + most, latest, clear) || look(a + least, a + 6, play) || look(a + least, latest, play) || r1(a + most); seam = true;
         if (last - b < 2) { b = last; seam = false; }
       }
       const inside = (e) => e.t > (a > 0 ? a : -1) && e.t <= b + 1e-6; const s = shots.filter(inside);

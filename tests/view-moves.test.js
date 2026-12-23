@@ -1,0 +1,88 @@
+// What men do in the broadcast view beyond running and kicking, looked at where it happens in whole matches: throw-ins,
+// set pieces, tackles, falls, saves, headers, and how they take a miss.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+global.window = global;
+require('../js/players.js');
+require('../js/formations.js');
+const Engine = require('../js/engine.js');
+const Track = require('../js/e2-track.js');
+const Scenes = require('../js/scenes.js');
+const Body = require('../js/view-body.js');
+const Moves = require('../js/view-moves.js');
+const Scene = require('../js/view-scene.js');
+
+const P = global.PLAYER_BY_ID;
+const HOME = ['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'];
+const AWAY = ['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son'];
+const line = (ids) => global.FORMATIONS['4-3-3'].map((slot, i) => ({ player: P[ids[i]], slot }));
+const men = () => [...HOME, ...AWAY].map((id, p) => ({ id, name: P[id].short, no: (p % 11) + 1, gk: p % 11 === 0, side: p < 11 ? 'home' : 'away' }));
+const ALL = [1, 2, 3, 4, 5].map((seed) => { // every piece of five matches
+  const m = Engine.create(line(HOME), line(AWAY), seed); m.advance(Infinity); const end = (m.track.n - 1) / 10; const source = { track: m.track, events: m.events, seed, men, dead: Scenes.deadBalls({ events: m.events, track: m.track }) };
+  const film = Scenes.film({ events: m.events, track: m.track, end }); const pieces = []; let C = null; for (let p = film.first(); p; p = film.after(p)) { C = Scene.prepare(source, p, p.cut ? null : C); pieces.push(C); } return { m, pieces, seed };
+});
+const each = (fn) => { for (const { m, pieces, seed } of ALL) for (const C of pieces) fn(C, m, (u) => `match ${seed} at ${(C.a + u / 10).toFixed(1)}`); };
+const at = (J, j) => [J[j * 3], J[j * 3 + 1], J[j * 3 + 2]]; const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); const B = [0, 0, 0];
+const hands = (J) => { const l = at(J, Body.WL); const r = at(J, Body.WL + 1); return [(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2]; };
+const median = (l) => l.slice().sort((a, b) => a - b)[l.length >> 1];
+const within = (C, a, b) => a >= C.u0 && b <= C.u1;
+
+test('a throw-in is thrown: from behind his head with both hands, standing outside, and the ball flies on from there', () => {
+  let n = 0;
+  each((C, m, when) => { for (const t of C.takers) {
+    if (t.type !== 'throwin' || !within(C, t.kick - 6, t.kick + 6)) continue; n++; const w = C.men[t.p]; assert.ok(!w.acts.some((a) => Math.abs(a.f - t.kick) < 4), `${when(t.kick)}: with the foot`);
+    const y = w.y(t.kick); assert.ok(y < 0 || y > 68, `${when(t.kick)}: inside, at ${y.toFixed(2)}`);
+    for (const u of [t.kick - 5, t.kick - 2, t.kick - 0.5]) { const J = Float32Array.from(C.pose(w, u, 1)); C.ball(u, B); assert.ok(gap(hands(J), B) < 0.3, `${when(u)}: the ball ${gap(hands(J), B).toFixed(2)} m from his hands`); if (u > t.kick - 3) assert.ok(B[2] > J[Body.HD * 3 + 2] - 0.15, `${when(u)}: ball at ${B[2].toFixed(2)}, head at ${J[Body.HD * 3 + 2].toFixed(2)}`); }
+  } });
+  assert.ok(n > 15, `${n} throw-ins`);
+});
+
+test('a set piece is taken with a run-up, and struck where and when the match says', () => {
+  const n = {}; const foot = [];
+  each((C, m, when) => { for (const t of C.takers) {
+    if (t.type === 'throwin' || !within(C, t.kick - 12, t.kick + 3)) continue; n[t.type] = (n[t.type] || 0) + 1; const w = C.men[t.p]; C.ball(t.kick - 0.5, B); const spot = B.slice(); const far = (u) => Math.hypot(w.x(u) - spot[0], w.y(u) - spot[1]);
+    assert.ok(far(t.kick - 12) > 1.7 && far(t.kick - 12) < 5.5, `${when(t.kick)} ${t.type}: ${far(t.kick - 12).toFixed(1)} m off before he starts`); assert.ok(far(t.kick) < 1.05, `${when(t.kick)} ${t.type}: strikes from ${far(t.kick).toFixed(2)} m`);
+    assert.ok(w.sp[t.kick - 2] > 1.8, `${when(t.kick)} ${t.type}: at ${w.sp[t.kick - 2].toFixed(1)} m/s`); const a = w.acts.find((x) => Math.abs(x.f - t.kick) < 2); assert.ok(a, `${when(t.kick)} ${t.type}: he does not kick`); const J = C.pose(w, a.f, 1); C.ball(a.f, B); foot.push(gap(at(J, Body.TL + a.foot), B));
+  } });
+  for (const k of ['corner', 'freekick', 'goalkick']) assert.ok(n[k] > 5, JSON.stringify(n)); assert.ok(median(foot) < 0.3, `the foot is ${median(foot).toFixed(2)} m from the ball`);
+});
+
+test('a man who is fouled goes down, lies, and is on his feet again', () => {
+  let n = 0;
+  each((C, m, when) => { for (const w of C.men) for (const d of w.dives) {
+    if (!d.fall || !within(C, d.f, d.up + 3)) continue; n++; const z = (u) => C.pose(w, u, 1)[2]; assert.ok(z(d.f - 3) > 0.75, `${when(d.f)}: upright before`); assert.ok(z(d.f + 6) < 0.45, `${when(d.f)}: hips at ${z(d.f + 6).toFixed(2)} m`); assert.ok(z(d.up + 2.5) > 0.75, `${when(d.up)}: hips at ${z(d.up + 2.5).toFixed(2)} m after getting up`);
+    for (let u = d.f - 2; u < d.up + 3; u += 0.5) { const J = C.pose(w, u, 1); for (let j = 0; j < Body.NJ; j++) assert.ok(J[j * 3 + 2] > -0.02, `${when(u)}: joint ${j} under the grass`); }
+  } });
+  assert.ok(n > 20, `${n} falls`);
+});
+
+test('hands meet the ball at a save, a head at a header, a foot at a tackle, a leg at a block, a chest', () => {
+  const d = { caught: [], parried: [], header: [], tackle: [], block: [], chest: [] };
+  each((C, m) => {
+    for (const k of C.shots) {
+      if (!within(C, k.f0 - 2, k.f1 + 2)) continue; const u = k.f1 - 0.01;
+      if (k.headed) { const J = C.pose(C.men[k.p], k.f0, 1); C.ball(k.f0, B); d.header.push(gap(at(J, Body.HD), B)); }
+      if (k.keeper >= 0) { const J = C.pose(C.men[k.keeper], u, 1); C.ball(u, B); d[k.ev.caught ? 'caught' : 'parried'].push(Math.min(gap(at(J, Body.WL), B), gap(at(J, Body.WL + 1), B))); }
+      if (k.block) { const w = C.men[k.block.p]; const v = Math.min(k.block.f, k.f1 - 0.01); const J = C.pose(w, v, 1); C.ball(v, B); d.block.push(Math.min(...[Body.AL, Body.AL + 1, Body.TL, Body.TL + 1, Body.KL, Body.KL + 1, 0].map((j) => gap(at(J, j), B)))); }
+    }
+    for (const w of C.men) for (const a of w.acts) if ((a.kind === 'tackle' || a.kind === 'chest') && within(C, a.f - 3, a.f + 3)) { const J = C.pose(w, a.f, 1); C.ball(a.f, B); d[a.kind].push(gap(at(J, a.kind === 'chest' ? Body.CH : Body.TL + a.foot), B)); }
+  });
+  for (const [k, most, few] of [['caught', 0.3, 10], ['parried', 0.35, 8], ['header', 0.35, 15], ['tackle', 0.5, 30], ['block', 0.45, 8], ['chest', 0.45, 5]]) assert.ok(d[k].length > few && median(d[k]) < most, `${k}: ${d[k].length} times, median ${median(d[k]).toFixed(2)} m`);
+});
+
+test('a shooter takes a miss or a save to heart, unless he is still in play; the wall holds still and jumps', () => {
+  let shots = 0; let felt = 0; let walls = 0;
+  each((C) => {
+    for (const k of C.shots) { if (k.ev.type === 'goal' || !within(C, k.f0, k.f1 + 16)) continue; shots++; if (C.men[k.p].moves.some((x) => x.reaction && x.f >= k.f1 && x.f < k.f1 + 8)) felt++; }
+    for (const w of C.men) for (const x of w.moves) if (x.kind === 'wall') walls++;
+  });
+  assert.ok(felt / shots > 0.45, `${felt} of ${shots}`); assert.ok(walls > 6, `${walls} men in walls`);
+});
+
+test('every move bends him by degrees, both ways round, and is over when it is over', () => {
+  for (const kind of Object.keys(Moves.SPAN)) for (const side of [-1, 1]) {
+    const [a, b] = Moves.SPAN[kind]; let was = null; for (let t = a; t <= b; t += 0.01) { const q = new Float32Array(Body.NP); const drop = Moves.shape(kind, t, q, 1, side); assert.ok(drop >= 0 && drop < 0.3); q.forEach((v) => assert.ok(Number.isFinite(v))); if (was) q.forEach((v, i) => assert.ok(Math.abs(v - was[i]) < 0.35, `${kind} at ${t.toFixed(2)}: ${was[i].toFixed(2)} to ${v.toFixed(2)}`)); was = q; }
+  }
+  const J = new Float32Array(Body.NJ * 3); const q = new Float32Array(Body.NP); Body.skeleton(J, q, 1.24, 0, 0, 1, 0, 0, null); Moves.reach(J, 1.24, 1, 0.4, 0.3, 1.5, 1); assert.ok(gap(at(J, Body.WL + 1), [0.4, 0.3, 1.5]) < 0.02, 'the hand is there'); Moves.reach(J, 1.24, 1, 9, 0, 1.5, 1); assert.ok(Math.abs(gap(at(J, Body.WL + 1), at(J, Body.SL + 1)) - 0.985 * 0.56 * 1.24) < 0.01, 'or as far as the arm goes'); void Track;
+});

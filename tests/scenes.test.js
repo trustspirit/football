@@ -104,7 +104,7 @@ test('the whole match: pieces from the kick-off to the end, joined without a gap
     const end = (m.track.n - 1) / 10; const l = pieces(m);
     assert.equal(l[0].a, 0); assert.equal(l[0].cut, true); assert.ok(Math.abs(l[l.length - 1].b - end) < 0.11, `${l[l.length - 1].b} of ${end}`); let out = 0;
     l.forEach((p, i) => {
-      assert.ok(p.b > p.a, `${p.a}-${p.b}`); assert.ok(p.b - p.a <= 33, `${(p.b - p.a).toFixed(1)} s long`);
+      assert.ok(p.b > p.a, `${p.a}-${p.b}`); assert.ok(p.b - p.a <= 40.1, `${(p.b - p.a).toFixed(1)} s long`);
       if (!i) return; const q = l[i - 1]; assert.equal(q.seam, !p.cut); if (!p.cut) assert.equal(p.a, q.b); else { assert.ok(p.a >= q.b, `back from ${q.b} to ${p.a}`); out += p.a - q.b; }
     });
     left.push(out / end);
@@ -139,17 +139,17 @@ test('nothing that is play is left out, and nobody changes places in the middle 
 });
 
 test('a seam is at a quiet moment: the ball in play, no keeper down, no shot near', () => {
-  let n = 0; let rough = 0;
+  let n = 0; let rough = 0; let held = 0;
   for (const m of MATCHES) {
     const dead = Scenes.deadBalls({ events: m.events, track: m.track });
     for (const p of pieces(m)) {
-      if (!p.seam) continue; n++; const f = Math.round(p.b * 10); let calm = !dead.some((d) => p.b > d.from && p.b < d.kick + 2);
+      if (!p.seam) continue; n++; const f = Math.round(p.b * 10); const waiting = dead.some((d) => p.b > d.from && p.b < d.kick + 2); assert.ok(!waiting || ++held < n * 0.01 + 1, `${held} seams while the ball is dead`); let calm = !waiting;
       for (let k = f - 50; k <= f + 12; k++) for (const g of [0, 11]) if (m.track.flags[k * 22 + g] & (Track.DIVE_L | Track.DIVE_R)) calm = false;
       for (const e of m.events) if (isShot(e) && e.t > p.b - 3 && e.t < p.b + 7) calm = false;
       if (!calm) rough++;
     }
   }
-  assert.ok(n > 250, `${n} seams`); assert.ok(rough / n < 0.08, `${rough} of ${n} at a bad moment`); // (that nothing shows even there: view-scene.test.js)
+  assert.ok(n > 250, `${n} seams`); assert.ok(rough / n < 0.05, `${rough} of ${n} at a bad moment`); // (that nothing shows even there: view-scene.test.js)
 });
 
 test('from any moment on: the piece that begins there, or after what is left out', () => {

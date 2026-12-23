@@ -1,12 +1,13 @@
 // Broadcast view: what a player does beyond running. Each action is a few key moments joined by smooth curves
 // (Math.track). With the ball, t = 0 is the touch, and the working foot always passes through the real ball.
 //   apply(act, t, S, x, y, feet, q, hip, at, ballNow) -> 0..1
-//       act { kind: 'shot'|'pass'|'trap'|'chest', t (s), foot (0 left, 1 right), dx, dy (the way the ball goes; for
+//       act { kind: 'shot'|'pass'|'trap'|'tackle'|'chest', t (s), foot (0 left, 1 right), dx, dy (the way the ball goes; for
 //       a trap: towards the ball), size 0..1, px, py (where he stands at the touch) }. Bends his feet, his upper
 //       body q and his hips (hip.x, y, z: offsets) towards the action. at: the ball at the touch, ballNow: now.
-//   dive(out, d, t, S, x, y, hx, hy, q) -> 0..1
+//   dive(out, d, t, S, x, y, hx, hy, q, keys) -> 0..1
 //       d { dx, dy (the way he goes), flat (0 for a high ball .. 1 along the grass), rise (m/s), rest (s from the
-//       start of the dive until he starts to get up), long (s getting up takes) }. Fills out with his body.
+//       start of the dive until he starts to get up), long (s getting up takes) }. Fills out with his body. keys: another
+//       way down (Moves.fall); without `rise` his feet stay on the ground.
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
   const { clamp, lerp, smooth, track } = isNode ? require('./view-math.js') : root.View.Math;
@@ -59,6 +60,18 @@
       ]),
       in: [-0.3, -0.12], out: [0.18, 0.36],
     },
+    tackle: { // a long leg to the ball, low over the other one
+      foot: [[-0.32, 0.12, 0.1, 0.1], [-0.13, 0.42, 0.09, 0.15], null, [0.13, 0.66, 0.03, 0.1], [0.36, 0.2, 0.08, 0.085]],
+      turn: [[-0.32, 0.1, 0], [-0.12, 0.5, 0.3], [0, 0.65, 0.3], [0.16, 0.4, 0.15], [0.36, 0, 0]],
+      body: track([
+        B(-0.36, {}),
+        B(-0.12, { dz: -0.12, dy: -0.04, T: 0.3, side: 0.12, tw: 0.22, mS: 0.55, eS: 0.5, oS: 0.85, mK: -0.35, eK: 0.55, oK: 0.75, head: 0.2 }),
+        B(0.02, { dz: -0.21, dy: -0.06, T: 0.36, side: 0.16, tw: 0.3, mS: 0.7, eS: 0.35, oS: 1.05, mK: -0.5, eK: 0.4, oK: 0.95, head: 0.3 }),
+        B(0.18, { dz: -0.17, dy: -0.04, T: 0.34, side: 0.08, tw: 0.12, mS: 0.4, eS: 0.5, oS: 0.85, mK: -0.2, eK: 0.55, oK: 0.7, head: 0.2 }),
+        B(0.46, {}),
+      ]),
+      in: [-0.36, -0.15], out: [0.2, 0.44],
+    },
     chest: {
       body: track([
         B(-0.34, {}),
@@ -95,7 +108,7 @@
       const back = act.kind === 'shot' ? 0.2 : 0.17; // (the ankle is behind the ball)
       const touch = [0, (rx * act.dx + ry * act.dy - back) / S, (rx * lx + ry * ly) / S, Math.max(0.085, (at[2] - 0.1) / S)];
       act.path = track(K.foot.map((key) => {
-        const p = key || touch; const g = key && act.kind !== 'trap' ? k : 1;
+        const p = key || touch; const g = key && act.kind !== 'trap' && act.kind !== 'tackle' ? k : 1;
         return { t: p[0], x: p[1] * g, y: p[2], z: key ? 0.085 + (p[3] - 0.085) * g : p[3] };
       }));
       act.turn = track(K.turn.map(([tt, yaw, pitch]) => ({ t: tt, yaw, pitch: pitch * k })));
@@ -152,13 +165,18 @@
     { t: 0.9, aN: 0.95, kN: 1.02, sN: 0.1, aF: 0.2, kF: 0.78, sF: 0.06, mN: 0.75, eN: 0.55, oN: 0.14, mF: 0.25, eF: 0.35, oF: 0.18, T: 0.2, side: 0, head: 0.1, b: 0.24, r: 1 }, // rises over it
     { t: 1, aN: 0.1, kN: 0.2, sN: 0.08, aF: 0.05, kF: 0.14, sF: 0.08, mN: 0.1, eN: 0.25, oN: 0.14, mF: 0.08, eF: 0.25, oF: 0.14, T: 0.16, side: 0, head: 0.3, b: 0.02, r: 1 },
   ];
-  const down = track(DOWN); const up = track(UP); const N = {};
+  const ways = new Map(); // by the way down: { down, up, last }
+  const way = (keys) => {
+    if (!ways.has(keys)) { const last = keys[keys.length - 1]; ways.set(keys, { down: track(keys), up: track([{ ...last, t: 0 }, ...UP.slice(1)]), last: last.t }); }
+    return ways.get(keys);
+  };
+  const N = {};
   const OFF = 0.06; // s: his foot leaves the ground
   const G = 4.9; // half of gravity
 
-  function dive(out, d, t, S, x, y, hx, hy, q) {
-    const end = d.rest + d.long;
-    if (t < d.rest) down(Math.min(t, 0.8), N); else up(clamp((t - d.rest) / d.long, 0, 1), N);
+  function dive(out, d, t, S, x, y, hx, hy, q, keys = DOWN) {
+    const end = d.rest + d.long; const { down, up, last } = way(keys);
+    if (t < d.rest) down(Math.min(t, last), N); else up(clamp((t - d.rest) / d.long, 0, 1), N);
     let b = N.b;
     if (t < d.rest && t > -0.1) b *= lerp(lerp(0.8, 1.02, d.flat), 1, smooth(0.36, 0.56, t)); // up for a high ball, along the grass for a low one
     const near = d.dx * -hy + d.dy * hx > 0 ? 1 : 0; const far = 1 - near;
@@ -175,7 +193,7 @@
     let low = Infinity;
     for (let j = 0; j < NJ; j++) low = Math.min(low, out[j * 3 + 2] - THICK[j] * S);
     let z = -low;
-    if (t > OFF && t < 0.9) { // in the air
+    if (d.rise !== undefined && t > OFF && t < 0.9) { // in the air
       if (d.z0 === undefined) d.z0 = z;
       const s = t - OFF;
       z = Math.max(z, d.z0 + d.rise * s - G * s * s);
