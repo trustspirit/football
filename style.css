@@ -684,7 +684,9 @@ body.is-playing .masthead { display: none; }
   font-family: var(--mono);
   font-size: 12px;
 }
-.controls > span { margin-right: 8px; }
+.controls span { margin-right: 8px; }
+.speeds { display: contents; }
+.speeds[hidden] { display: none; }
 .controls button {
   border: 1.5px solid var(--ink);
   background: transparent;
@@ -1128,3 +1130,34 @@ html, body { overscroll-behavior: none; }
 /* the match is one fixed screen: lock the document so nothing can be dragged */
 html:has(body.is-playing) { height: 100%; overflow: hidden; }
 body.is-playing { position: fixed; inset: 0; width: 100%; }
+
+/* ---------- the broadcast view (a setting): a canvas in the pitch's place, as large as there is room ---------- */
+.tv { display: none; }
+.pitch.is-tv { width: 100cqw; height: 100cqh; aspect-ratio: auto; background: var(--ink); }
+.pitch.is-tv > :not(.tv):not(.card-show) { display: none; }
+.pitch.is-tv > .tv { display: block; position: absolute; inset: 0; }
+.tv canvas { display: block; width: 100%; height: 100%; }
+.tv__tag { position: absolute; left: 14px; top: 14px; padding: 3px 12px; background: var(--paper); border: 3px solid var(--ink); font-weight: 600; font-size: 15px; }
+.tv__tag[hidden], .tv__meter[hidden] { display: none; }
+.tv__meter { position: absolute; right: 14px; top: 14px; padding: 4px 10px; background: var(--ink); color: var(--paper); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tv__meter:empty { display: none; }
+/* the scorer: his card slides up after a goal */
+.tv__card {
+  position: absolute;
+  left: clamp(12px, 2vw, 26px); bottom: clamp(12px, 2vw, 26px);
+  display: flex;
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  box-shadow: 8px 8px 0 var(--ink);
+  transform: translateY(calc(100% + 60px));
+  visibility: hidden;
+  transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1), visibility 0s 0.35s;
+}
+.tv__card.is-on { transform: none; visibility: visible; transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.tv__card .photo { display: grid; place-items: center; width: clamp(72px, 8.5vw, 108px); aspect-ratio: 1; border-right: 3px solid var(--ink); border-radius: 0; overflow: hidden; font-family: var(--display); font-size: 30px; background: var(--paper-2); }
+.tv__card .photo img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.tv__card > div { display: flex; flex-direction: column; justify-content: center; padding: 8px 22px 10px 14px; border-left: 10px solid var(--home); }
+.tv__card[data-side='away'] > div { border-color: var(--away); }
+.tv__card strong { font-weight: 600; font-size: clamp(22px, 3vw, 38px); line-height: 1.15; }
+.tv__card div span { font-size: 15px; }
+@media (prefers-reduced-motion: reduce) { .tv__card, .tv__card.is-on { transition: none; } }

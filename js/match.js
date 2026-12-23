@@ -60,6 +60,7 @@
   let runId = 0;
   let speed = 2; // default playback speed (matches the highlighted 2× button)
   let skipping = false;
+  let quiet = false; // what is announced now happened between two scenes of the broadcast view: log and score only
   let backCb = () => {};
   const live = { possession: 'home', kickoff: false, celebrate: null, setPiece: null, score: { home: 0, away: 0 }, cards: null };
 
@@ -477,7 +478,7 @@
 
   let bannerTimer = 0;
   function banner(text, side) {
-    if (skipping) return;
+    if (skipping || quiet || tv) return; // (the broadcast view shows it: no words across the picture)
     const el = $('#banner');
     el.textContent = text;
     el.className = 'banner is-on' + (side ? ' banner--' + side : '');
@@ -488,7 +489,7 @@
 
   // Referee holds the card up; the booked player's token flashes in the card colour.
   function showCard(kind, k) {
-    if (skipping) return Promise.resolve();
+    if (skipping || quiet) return Promise.resolve();
     const o = agents[k];
     const card = ref.card; // lives inside the referee element, so it moves with him
     card.className = 'ref-card';
@@ -1711,12 +1712,18 @@
     e2Last.t = -1; e2Last.speed = 0; e2Last.n = -1;
     simT = 0;
     renderE2(0); // everyone where the engine lines them up: nothing waits for computation
+    if (Options.get('broadcast')) openTv();
     requestAnimationFrame((t) => frameE2(t, gen));
   }
 
   function frameE2(now, gen) {
     if (gen !== rafGen || !e2) return;
-    if (skipping) { skipFrameE2(gen); return; }
+    if (skipping) { if (tv) restTv(); skipFrameE2(gen); return; }
+    if (tv) {
+      frameTv(now);
+      if (e2 && gen === rafGen) requestAnimationFrame((t) => frameE2(t, gen));
+      return;
+    }
     const real = clamp((now - last) / 1000, 0, 0.1);
     last = now;
     const dt = real * speed * TIME_SCALE;
@@ -1734,7 +1741,8 @@
     requestAnimationFrame((t) => frameE2(t, gen));
   }
 
-  // The recorded positions at sim time t -> the same state the old path draws from, then draw().
+  // The recorded positions at sim time t -> the same state the old path draws from, then draw() (unless the
+  // broadcast view draws the picture).
   function renderE2(t) {
     const s = e2.sample(t);
     const dts = e2Last.t >= 0 ? t - e2Last.t : 0;
@@ -1802,7 +1810,7 @@
       if (clockEl.textContent !== label) clockEl.textContent = label;
       live.minute = c.minute + (c.plus || 0);
     }
-    draw();
+    if (!tv) draw();
   }
 
   function announceSafe(ev) {
@@ -1818,7 +1826,7 @@
   // An Engine 2 event, at its time: the same words, banners and sounds as step() above, without the moves.
   function announce(ev) {
     const name = (side, i) => playerOf(side, i).short;
-    const loud = !skipping;
+    const loud = !skipping && !quiet;
     switch (ev.type) {
       case 'kickoff':
         live.celebrate = null;
@@ -1947,6 +1955,7 @@
         banner(head + name(ev.side, ev.from), ev.side);
         if (!loud) return;
         Sound.roar();
+        if (tv) return;
         const pitch = $('#pitch');
         const net = ev.side === 'home' ? 'net-r' : 'net-l';
         pitch.classList.add('is-goal', net);
@@ -1987,12 +1996,12 @@
         return;
       case 'end': {
         $('#added').hidden = true;
-        if (loud) Sound.whistle('end');
+        if (loud || (tv && !skipping)) Sound.whistle('end');
         Sound.crowdStop();
         log(mm(ev), `경기 종료 ${ev.score.home} : ${ev.score.away}`, null, true);
         // a moment on the final whistle, then the result
         const run = runId;
-        if (loud) simWait(1).then(() => { if (run === runId) finishE2(); });
+        if (loud && !tv) simWait(1).then(() => { if (run === runId) finishE2(); });
         return;
       }
       default:
@@ -2024,11 +2033,129 @@
     if (!e2) return;
     const res = e2.result();
     if (!res) return;
+    if (tv) restTv();
     // the result screen keeps the events and the stats, not the position track
     result = { ...res, track: null };
     disposeE2();
     showResult();
   }
+
+  // ---------- the broadcast view (js/view*.js; a setting) ----------
+  // The whole match is computed first, behind a sheet of paper, then shown in scenes from the main stand: every shot
+  // and every red card at a natural pace, a goal once more from behind it (js/scenes.js, js/view.js). The clock, the
+  // score, the log and the sounds stay here: they follow the time the scenes reach. If the picture ever fails, the
+  // match goes on in the drawing above from the same moment.
+  let tv = null; // { stage, run (Broadcast.run, once the match is computed), watch, fonts, patience }
+  const lessMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const FONTS_MS = 1500; // the longest the paper waits for the lettering's fonts
+
+  function openTv() {
+    try {
+      $('#pitch').classList.add('is-tv'); // (first: the canvas is measured on the page)
+      $('#tv-tag').hidden = true;
+      $('#tv-card').classList.remove('is-on');
+      $('#tv-meter').hidden = !Options.get('meter');
+      $('#tv-meter').textContent = '';
+      $('#tv-next').hidden = false;
+      $('#speeds').hidden = true;
+      const mine = { run: null, watch: null, fonts: !(document.fonts && document.fonts.load), patience: performance.now() + FONTS_MS };
+      mine.stage = View.Stage.create({ canvas: $('#tv-canvas'), photo: (id) => Photos.face(PLAYER_BY_ID[id]), calm: lessMotion() });
+      tv = mine;
+      tv.stage.resize();
+      if (!mine.fonts) {
+        Promise.all([document.fonts.load('400 60px Anton', 'GOAL'), document.fonts.load('600 14px "IBM Plex Sans KR"', '손흥민')])
+          .catch(() => {}).then(() => { mine.fonts = true; });
+      }
+    } catch (err) { failTv(err); }
+  }
+
+  function closeTv() {
+    const was = tv;
+    tv = null;
+    $('#pitch').classList.remove('is-tv');
+    $('#tv-next').hidden = true;
+    $('#speeds').hidden = false;
+    if (!was) return;
+    if (was.run) was.run.stop();
+    try { if (was.stage) was.stage.dispose(); } catch (_) { /* it failed before */ }
+  }
+  // The result is next: no more moving pictures; the last one stays (there is none yet while the match is computed).
+  function restTv() { if (tv.run) tv.run.stop(); else closeTv(); $('#tv-next').hidden = true; }
+  function failTv(err) {
+    console.error('the broadcast view failed', err);
+    quiet = false;
+    closeTv();
+  }
+
+  function frameTv(now) {
+    const gap = now - last;
+    last = now;
+    if (!tv.run) { // the match is computed, a frame's budget at a time
+      try {
+        tv.stage.wipe(View.Stage.CUT, 'home');
+        if (e2.compute(E2.Player.SKIP_MS) && (tv.fonts || now > tv.patience)) startScenes();
+      } catch (err) { failTv(err); }
+      return;
+    }
+    const from = performance.now();
+    tv.run.frame(gap / 1000, now / 1000);
+    if (!tv || tv.run.over) return;
+    tv.watch(gap, performance.now() - from);
+    const { C, u, replaying, wiping } = tv.run;
+    $('#tv-card').classList.toggle('is-on', !!C && !!C.goal && !replaying && !wiping && u > C.goalF + 11.5);
+    if (!replaying) crowdTension(now);
+  }
+
+  function startScenes() {
+    const { match, track } = e2;
+    // who is on the pitch at t: the line-ups with the substitutions made by then
+    const first = ['home', 'away'].flatMap((side) => teams[side].lineup.map((entry, i) => ({ id: entry.player.id, name: entry.player.short, no: i + 1, gk: entry.slot.role === 'GK', side })));
+    const subs = match.events.filter((e) => e.type === 'sub');
+    const men = (t) => {
+      const on = first.slice(); const used = { home: 11, away: 11 };
+      for (const e of subs) { const p = (e.side === 'home' ? 0 : 11) + e.i; const no = ++used[e.side]; if (e.t <= t) on[p] = { ...on[p], id: e.in, name: PLAYER_BY_ID[e.in].short, no }; }
+      return on;
+    };
+    const end = (track.n - 1) / 10;
+    const source = { track, events: match.events, seed: match.seed, men };
+    tv.stage.build({ home: teams.home.name, away: teams.away.name });
+    tv.watch = Broadcast.watch(tv.stage.quality, ({ fps, low, draw: ms, scale }) => {
+      if (!$('#tv-meter').hidden) $('#tv-meter').textContent = `초당 ${fps}장, 느린 순간 ${low}장, 그리기 ${ms.toFixed(1)}ms, 해상도 ${scale.toFixed(1)}배`;
+    });
+    tv.run = Broadcast.run({
+      stage: tv.stage, end, scenes: Scenes.pick({ events: match.events, end }),
+      prepare: (scene) => { const C = View.Scene.prepare(source, scene); if (C.goal) nameScorer(C); return C; },
+      onTime: reachTv,
+      onReplay: (on) => { $('#tv-tag').hidden = !on; },
+      onEnd: finishE2,
+      onError: failTv,
+    });
+  }
+
+  // The scenes have reached t: what has happened by then is announced, the clock and the ball's sounds follow.
+  function reachTv(t, hush) {
+    const before = e2.t;
+    e2.seek(t);
+    simT += e2.t - before;
+    fireTimers();
+    quiet = hush;
+    e2.due(announceSafe);
+    quiet = false;
+    renderE2(e2.t);
+  }
+
+  // (by the scene's own men: a substitution just before it has not been announced yet)
+  function nameScorer(C) {
+    const { ev, p } = C.goal;
+    const scorer = PLAYER_BY_ID[C.men[p].id];
+    const how = ev.kind === 'shot' || !SHOT_KO[ev.kind] ? '' : ` ${SHOT_KO[ev.kind]}`;
+    const assist = ev.assist === null || ev.assist === undefined ? '' : `, 도움 ${C.men[(ev.side === 'home' ? 0 : 11) + ev.assist].name}`;
+    $('#tv-card').dataset.side = ev.side;
+    $('#tv-photo').innerHTML = Photos.html(scorer);
+    $('#tv-name').textContent = scorer.ko;
+    $('#tv-how').textContent = `${mm(ev)}분${how}${assist}`;
+  }
+  $('#tv-next').addEventListener('click', () => { if (tv && tv.run) tv.run.next(); });
 
   // Let go of the Engine 2 match and its track (end, skip, replay, leaving).
   function disposeE2() {
@@ -2241,6 +2368,7 @@
   let played = null; // { seed, stamina } of the match on screen (for a flag)
   function start(home, away) {
     disposeE2(); // a replay mid-match: the old Engine 2 match is dropped before the new one starts
+    closeTv();
     original = { home, away };
     // private copies: substitutions rewrite lineup entries during playback
     const copy = (t) => ({ ...t, lineup: t.lineup.map((e) => ({ ...e })) });
@@ -2314,6 +2442,7 @@
     timers = [];
     ball.fl = null;
     disposeE2();
+    closeTv();
     resetStage();
   }
 
@@ -2361,7 +2490,7 @@
   $('#flag').addEventListener('click', () => {
     if (!played || !original || !$('#result').hidden) return; // no match on screen
     const flag = Flags.build({
-      engine: engineName, seed: played.seed, t: e2 ? e2.t : 0, minute: live.minute, stamina: played.stamina,
+      engine: engineName, seed: played.seed, t: tv && tv.run ? tv.run.t : e2 ? e2.t : 0, minute: live.minute, stamina: played.stamina,
       home: original.home, away: original.away,
     });
     let storage = null;
@@ -2383,7 +2512,14 @@
     else say(false);
   });
   // the pitch can change size (rotation, split view): keep the meter -> px scale right
-  if (window.ResizeObserver) new ResizeObserver(() => { pxPerM = ($('#pitch').clientWidth || 1155) / W; draw(); }).observe($('#pitch'));
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      pxPerM = ($('#pitch').clientWidth || 1155) / W;
+      if (!tv) { draw(); return; }
+      tv.stage.resize(); // (which empties the canvas: the same moment again at once)
+      if (tv.run) tv.run.redraw();
+    }).observe($('#pitch'));
+  }
   $('#back').addEventListener('click', leave);
   $('#exit').addEventListener('click', leave);
 
@@ -2394,7 +2530,7 @@
     onBack: (cb) => { backCb = cb; },
     debug: () => ({
       ball, agents, live, simTime: () => simT, engine: engineName,
-      player: e2, match: e2 && e2.match, track: e2 && e2.track,
+      player: e2, match: e2 && e2.match, track: e2 && e2.track, tv: tv && tv.run,
     }),
   };
 })();

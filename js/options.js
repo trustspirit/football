@@ -8,6 +8,8 @@
     stamina: false, // stamina + substitutions from a 5-player bench
     sound: true,    // whistle, ball and crowd sounds
     engine2: true,  // the spatial match engine (js/engine.js); false plays the classic one (js/sim.js)
+    broadcast: false, // an Engine 2 match in scenes from the main stand (js/view*.js) instead of from above
+    meter: false,     // ...with frames a second, drawing time and resolution written on the picture
   };
   let opts = { ...DEFAULTS };
   try {

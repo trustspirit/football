@@ -84,6 +84,18 @@
             <input type="checkbox" class="switch" data-opt="engine2">
           </label>
         </li>
+        <li>
+          <label class="opt">
+            <span class="opt__text"><b>중계 화면</b><small>관중석에서 보는 중계처럼, 모든 슛 장면을 자연스러운 속도로 보여주고 나머지는 건너뛰어요. 새 엔진에서만 되고, 아직 시험 중이에요.</small></span>
+            <input type="checkbox" class="switch" data-opt="broadcast">
+          </label>
+        </li>
+        <li>
+          <label class="opt">
+            <span class="opt__text"><b>성능 표시</b><small>중계 화면 위에 초당 장수, 그리는 시간, 해상도를 적어요. 기기가 화면을 잘 따라오는지 볼 때 켜세요.</small></span>
+            <input type="checkbox" class="switch" data-opt="meter">
+          </label>
+        </li>
       </ul>
     </div>
   </div>
@@ -115,6 +127,12 @@
           <div class="ball-trail" id="ball-trail"></div>
           <div class="ball-shadow" id="ball-shadow"></div>
           <div class="ball" id="ball"></div>
+          <div class="tv">
+            <canvas id="tv-canvas" aria-hidden="true"></canvas>
+            <b class="tv__tag" id="tv-tag" hidden>다시 보기</b>
+            <div class="tv__card" id="tv-card"><span id="tv-photo"></span><div><strong id="tv-name"></strong><span id="tv-how"></span></div></div>
+            <span class="tv__meter" id="tv-meter" hidden></span>
+          </div>
           <div class="banner" id="banner" aria-hidden="true"></div>
           <div class="card-show" id="card-show" aria-live="polite"><i></i><span><b></b><small></small></span></div>
         </div>
@@ -122,10 +140,13 @@
 
       <aside class="feed">
         <div class="controls">
-          <span>속도</span>
-          <button data-speed="1">1×</button>
-          <button data-speed="2" class="is-on">2×</button>
-          <button data-speed="4">4×</button>
+          <div class="speeds" id="speeds">
+            <span>속도</span>
+            <button data-speed="1">1×</button>
+            <button data-speed="2" class="is-on">2×</button>
+            <button data-speed="4">4×</button>
+          </div>
+          <button id="tv-next" hidden>다음 장면 ▸▸</button>
           <button id="mute" class="ctl-icon" aria-label="사운드 끄기" aria-pressed="false">🔊</button>
           <button id="flag" class="ctl-icon" aria-label="이 장면 이상함" title="이 장면 이상함 — 나중에 그대로 다시 돌려볼 수 있게 표시">⚑</button>
         </div>
@@ -187,6 +208,7 @@
   <script src="js/view-ground.js"></script>
   <script src="js/view-man.js"></script>
   <script src="js/view-stage.js"></script>
+  <script src="js/view.js"></script>
   <script src="js/options.js"></script>
   <script src="js/flags.js"></script>
   <script src="js/sound.js"></script>

@@ -11,7 +11,7 @@
 //     C.shots              [{ f0, f1, ev, p, keeper }] struck at f0, over at f1 (the line, a hand, a post, a leg)
 //     C.focus[f]           the man to name
 //     C.cam(u)             { tx, ty, zoom } for the main camera; C.replays [{ from, to, cam, at(u) }] for goals
-//     C.toward(u)          the shot on its way or next; C.away(u, shot): how far the ball is from its goal line
+//     C.toward(u)          the shot on its way or next; C.away(u, shot): how far the ball is from its goal line; C.ballY(u): how far across, smoothed
 //     C.net                where a goal hit the net: { at (s after the line), side, y, z, dx, push[] (100 a second) }
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
@@ -601,6 +601,7 @@
       }
       tx[f] = clamp(x, loose ? 7 : 20, loose ? 98 : 85); ty[f] = clamp(y, loose ? 5 : 13, loose ? 62 : 43); zoom[f] = z;
     }
+    const ys8 = gauss(r.by.map((v) => clamp(v, 0, H)), 8);
     const gxs = gauss(tx, 4.5); const gys = gauss(ty, 4.5); const gz = gauss(zoom, 5);
     const camOut = { tx: 0, ty: 0, zoom: 1 };
     const cam = (u) => { camOut.tx = lin(gxs, u); camOut.ty = lin(gys, u); camOut.zoom = lin(gz, u); return camOut; };
@@ -621,7 +622,7 @@
     const roll = new Float32Array(n);
     for (let f = 1; f < n; f++) { const d = hidden[f] ? 0 : Math.min(1.6, Math.hypot(r.bx[f] - r.bx[f - 1], r.by[f] - r.by[f - 1]) * 1.7); roll[f] = roll[f - 1] + d * (r.bx[f] < r.bx[f - 1] ? -1 : 1); }
 
-    return { n, a: scene.a, b: scene.b, scene, men, shots, kicks, goal, goalF, net, focus, replays, roll, visible, pose, ball, ballSeen, cam, toward, away: (u, k) => Math.abs(k.gx - lin(r.bx, Math.min(u, k.f1))) };
+    return { n, a: scene.a, b: scene.b, scene, men, shots, kicks, goal, goalF, net, focus, replays, roll, visible, pose, ball, ballSeen, cam, toward, away: (u, k) => Math.abs(k.gx - lin(r.bx, Math.min(u, k.f1))), ballY: (u) => lin(ys8, u) };
   }
   const ONE_ARM = [P.mR, P.eR, P.oR, P.head];
 

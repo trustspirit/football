@@ -58,5 +58,20 @@
     return `<span class="photo ${cls || ''}">${inner}</span>`;
   }
 
-  window.Photos = { load, html };
+  // The picture itself, to draw on a canvas: null until it is there (asking for it starts the loading).
+  const faces = {};
+  function face(player) {
+    const src = player && cache[player.id];
+    if (!src) return null;
+    if (!faces[player.id]) {
+      const im = new Image(); const f = faces[player.id] = { im, ok: false };
+      im.referrerPolicy = 'no-referrer';
+      if (src.includes('upload.wikimedia.org')) im.crossOrigin = 'anonymous'; // (the same cacheable response as html()'s)
+      im.onload = () => { f.ok = true; };
+      im.src = src;
+    }
+    return faces[player.id].ok ? faces[player.id].im : null;
+  }
+
+  window.Photos = { load, html, face };
 })();

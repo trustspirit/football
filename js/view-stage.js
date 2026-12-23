@@ -5,7 +5,7 @@
 //     warm(C)                        makes the name tags of a scene beforehand
 //     draw(C, u, { replay, now })    replay: one of C.replays, or null; now: s, for the stands and the flags
 //     wipe(k, side)                  sheets of paper pulled across the picture, k 0..1; all covered at Stage.CUT
-//     quality                        { scale (canvas px per page px), lower() -> false when it is as low as it gets }
+//     quality                        { scale (canvas px per page px), lower() -> false when it is as low as it gets, best() }
 //     dispose()
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
@@ -66,15 +66,24 @@
         resize();
         return true;
       },
+      best() { step = 0; resize(); },
     };
 
     // ---------- cameras ----------
+    // From the main stand. The scene says what to look at (C.cam); the shape of the picture may ask for more: the goal
+    // under attack is always all of it in the picture, and a tall picture shows the stand rather than empty grass.
     function fromStand(C, u) {
-      const c = C.cam(u); const k = C.toward(u); let x = c.tx; const { ty, zoom } = c;
-      // held upright the picture is narrow: step back a little, and keep the goal in it as an attack arrives
-      const tall = 1 - smooth(0.8, 1.15, w / h);
-      if (k && tall > 0) x = lerp(x, k.gx - k.dir * 7, tall * 0.62 * smooth(40, 16, C.away(u, k)) * (1 - smooth(C.goalF + 6, C.goalF + 14, u)));
-      return camera(w, h, W / 2 + (x - W / 2) * 0.62, H + 41, 31, x, ty, 0.7, Math.max(w * 1.52, h * lerp(2.05, 1.55, tall)) * zoom);
+      const c = C.cam(u); const k = C.toward(u); const { zoom } = c; let x = c.tx; let y = c.ty;
+      const tall = 1 - smooth(1.1, 1.75, w / h); const narrow = 1 - smooth(0.8, 1.15, w / h); const live = 1 - smooth(6, 14, u - C.goalF); // (after a goal it goes in on the scorer)
+      y -= 10 * tall * live * (1 - smooth(36, 56, C.ballY(u)));
+      const f = Math.max(w * 1.52, h * lerp(2.05, 1.55, narrow)) * zoom;
+      const from = () => camera(w, h, W / 2 + (x - W / 2) * 0.62, H + 41, 31, x, y, 0.7, f);
+      const cam = from(); const near = k ? smooth(42, 18, C.away(u, k)) * live : 0;
+      if (near <= 0 || !cam.at(k.gx + k.dir * 2.6, 34, 0)) return cam;
+      const over = k.dir > 0 ? cam.X - w * 0.965 : w * 0.035 - cam.X; // px of the goal outside
+      if (over <= 0) return cam;
+      x += (k.dir * over * near) / cam.S;
+      return from();
     }
     function fromGoal(C, u, r) {
       const k = smooth(C.goal.f0 - 12, C.goalF + 6, u); const [x, y] = r.at(u);
@@ -229,7 +238,7 @@
       });
     }
 
-    function build(teams) { Ground.build(teams); if (!balls) balls = drawBalls(); tags.clear(); }
+    function build(teams) { if (Ground.build(teams)) Man.forget(); if (!balls) balls = drawBalls(); tags.clear(); }
     function dispose() { tags.clear(); canvas.width = 1; canvas.height = 1; } // (iPadOS counts the memory of every canvas)
     return { build, resize, warm, draw, wipe, quality, dispose };
   }

@@ -356,8 +356,17 @@
     }
   }
 
-  // The lettering needs the fonts: call it once they are there (again is fine).
-  function build(teams) { buildLetters(); if (!CROWD) buildCrowd(); buildBoards(teams); }
+  // For a match: the teams' boards, and once for all matches the letters and the crowd (the letters again if their
+  // font had not arrived the last time). True when the font has come in since.
+  let inFont = false;
+  function build(teams) {
+    const { fonts } = document; const ready = !fonts || !fonts.check || fonts.check('400 60px Anton'); const news = ready && !inFont;
+    if (!LETTERS || news) buildLetters();
+    if (!CROWD) buildCrowd();
+    buildBoards(teams);
+    inFont = ready;
+    return news;
+  }
 
   const api = { W, H, MID, POST0, POST1, BAR, SUN, COL, build, blank, pitch, standShade, inShade, type, stand, boards, goalParts, flags, paper };
   if (isNode) module.exports = api;

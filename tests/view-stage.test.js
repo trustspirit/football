@@ -3,34 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-// ---------- a canvas that takes notes ----------
-const notes = { bad: [], text: 0, images: 0, fills: 0, deepest: 0, depth: 0 };
-const POINTS = { moveTo: 1, lineTo: 1, quadraticCurveTo: 2, bezierCurveTo: 3, arc: 4, ellipse: 4, rect: 4 };
-function context(canvas) {
-  let points = 0; const own = { canvas };
-  const call = (name) => (...a) => {
-    if (a.some((v) => typeof v === 'number' && !Number.isFinite(v))) notes.bad.push(`${name}(${a.join(', ')})`);
-    if (name === 'beginPath') points = 0;
-    points += POINTS[name] || 0;
-    if (name === 'fill' || name === 'stroke') { notes.fills++; if (points > notes.deepest) notes.deepest = points; }
-    if (name === 'fillText') notes.text++;
-    if (name === 'drawImage') { notes.images++; assert.ok(a[0], 'a picture to draw'); }
-    if (name === 'save') notes.depth++;
-    if (name === 'restore') { notes.depth--; assert.ok(notes.depth >= 0, 'restore without save'); }
-    if (name === 'measureText') return { width: a[0].length * 9 };
-    if (name === 'getImageData') { // (a plain bar for every letter)
-      const [, , w, h] = a; const data = new Uint8ClampedArray(w * h * 4);
-      for (let y = 72; y < 573; y++) for (let x = 40; x < 200; x++) data[(y * w + x) * 4 + 3] = 255;
-      return { data };
-    }
-    return undefined;
-  };
-  return new Proxy(own, {
-    get: (o, k) => (k in o ? o[k] : call(String(k))),
-    set: (o, k, v) => { if (typeof v === 'number' && !Number.isFinite(v)) notes.bad.push(`${String(k)} = ${v}`); o[k] = v; return true; },
-  });
-}
-const canvas = (w = 300, h = 150) => { const c = { width: w, height: h, getBoundingClientRect: () => ({ width: 1127, height: 620 }) }; let g = null; c.getContext = () => { g = g || context(c); return g; }; return c; };
+const { notes, canvas, reset } = require('./fake-canvas.js');
+
 global.window = global;
 global.document = { createElement: () => canvas() };
 global.devicePixelRatio = 2;
@@ -53,7 +27,6 @@ const ALL = [1, 2, 3].flatMap((seed) => {
   return Scenes.pick({ events: m.events, end: (m.track.n - 1) / 10 }).map((s) => ({ s, source: { track: m.track, events: m.events, seed, men } }));
 });
 const of = (type) => { const { s, source } = ALL.find((x) => x.s.shots.some((e) => e.type === type)); return Scene.prepare(source, s); };
-const reset = () => Object.assign(notes, { bad: [], text: 0, images: 0, fills: 0, deepest: 0, depth: 0 });
 const make = (opts = {}) => { const stage = Stage.create({ canvas: canvas(), photo: () => null, calm: false, ...opts }); stage.build({ home: 'PAPER FC', away: 'INK UNITED' }); stage.resize(); return stage; };
 const walk = (stage, C, replay, step = 1.7) => { const from = replay ? replay.from : 0; const to = replay ? replay.to : C.n - 1; for (let u = from; u <= to; u += step) stage.draw(C, u, { replay, now: u / 10 }); };
 
@@ -74,10 +47,10 @@ test('every scene of three matches draws', () => {
 });
 
 test('held upright, small, and at every quality', () => {
-  const C = of('goal');
-  for (const [w, h] of [[390, 560], [820, 900], [1366, 760]]) {
+  const C = of('goal'); const all = [C, of('save'), of('miss')];
+  for (const [w, h] of [[390, 560], [820, 900], [854, 709], [1366, 760]]) {
     const cv = canvas(); cv.getBoundingClientRect = () => ({ width: w, height: h });
-    const stage = make({ canvas: cv }); reset(); walk(stage, C, null, 7); walk(stage, C, C.replays[0], 7); assert.deepEqual(notes.bad, [], `${w}x${h}`);
+    const stage = make({ canvas: cv }); reset(); for (const X of all) walk(stage, X, null, 7); walk(stage, C, C.replays[0], 7); assert.deepEqual(notes.bad, [], `${w}x${h}`);
     assert.equal(cv.width, w * 2); assert.equal(cv.height, h * 2);
   }
   const cv = canvas(); const stage = make({ canvas: cv }); const seen = [stage.quality.scale];

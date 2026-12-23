@@ -165,7 +165,8 @@
     if (close && !kit.long) across(a, e, 0.54, 0.06 * s, 0.014 * s);
   }
 
-  const NUMBERS = {};
+  let NUMBERS = {};
+  const forget = () => { NUMBERS = {}; }; // (drawn before their font was there)
   function number(no, col) {
     const key = no + col;
     if (!NUMBERS[key]) {
@@ -284,7 +285,7 @@
     for (const p of PARTS) { if (p.k === 2) trunk(no, o.dpr); else if (p.k === 3) head(o.joy); else arm(p.k, p.z < mid); }
   }
 
-  const api = { draw, KIT };
+  const api = { draw, forget, KIT };
   if (isNode) module.exports = api;
   else { root.View = root.View || {}; root.View.Man = api; }
 })(typeof window !== 'undefined' ? window : globalThis);
