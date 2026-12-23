@@ -19,6 +19,7 @@
 //     C.dead               [{ from, kick, type }] while the ball was dead before a restart
 //     C.takers             [{ p, type, a, kick, b }] who takes a set piece or a throw-in: from a to b he is not where the
 //                          record has him, but where one stands and runs up to take it
+//     C.dribbles           [{ p, a, b, touches }] who has the ball at his feet from when to when, and where he touches it
 //     C.releases           [{ p, f, kind, hand }] a keeper lets go of a ball he held, at f: 'throws', 'rolls' or 'punts' it,
 //                          or 'drops' it at his feet before he leaves his box
 //     C.joy                how a goal is celebrated (Joy.plan), or null
@@ -31,6 +32,7 @@
   const Actions = isNode ? require('./view-actions.js') : root.View.Actions;
   const Moves = isNode ? require('./view-moves.js') : root.View.Moves;
   const Joy = isNode ? require('./view-joy.js') : root.View.Joy;
+  const Dribble = isNode ? require('./view-dribble.js') : root.View.Dribble;
   const Track = isNode ? require('./e2-track.js') : root.E2.Track;
   const Looks = isNode ? require('./looks.js') : root.Looks;
   const Scenes = isNode ? require('./scenes.js') : root.Scenes;
@@ -44,7 +46,7 @@
   const RADIUS = 0.19; // so is the ball
   const BALL = 0.15; // its centre above the recorded height
   const REF = 22;
-  const STRAY = 0.5; // m a man may be drawn from where the record has him
+  const STRAY = 0.5; // m a man may be drawn from where the record has him, so as not to stand in another
   const NET_BACK = 2.05; const NET_TOP = 0.95; // m behind the line, at the foot and under the bar
   const BOARDS = 4.4; const BOARD_H = 1; const STANDS = 9.5; // m behind the line
   const PAD = 5; // s before and after a seam that are prepared on both sides of it
@@ -179,7 +181,8 @@
   }
 
   // ---------- touches ----------
-  // Where the ball suddenly goes much faster or another way, somebody has struck it.
+  // Where the ball suddenly goes much faster or another way, somebody has struck it. Not when the same man has it from
+  // then on: the record puts it in front of him in one go as he gets it, and swings it round with him as he turns.
   function kicksOf(r, hidden, shots) {
     const kicks = [];
     for (let f = 1; f < r.n - 2; f++) {
@@ -188,7 +191,7 @@
       if (shots.some((k) => f > k.f0 && f < k.f1 + 1.5) || shots.some((k) => k.out && f > k.f0 && f < k.f1 + 25)) continue; // (what a shot meets does not strike it)
       let p = -1; let near = 2.4;
       for (let q = 0; q < 22; q++) { const d = Math.hypot(r.px[q][f] - r.bx[f], r.py[q][f] - r.by[f]); if (r.on[q][f] && d < near) { near = d; p = q; } }
-      if (p < 0) continue;
+      if (p < 0 || (r.holder[f + 1] === p && r.holder[Math.min(r.n - 1, f + 2)] === p && r.holder[Math.min(r.n - 1, f + 3)] === p)) continue;
       const k = { f, p, dx: ((r.bx[f + 1] - r.bx[f]) * 10) / sp, dy: ((r.by[f + 1] - r.by[f]) * 10) / sp, sp, power: clamp((sp - 9) / 15, 0, 1), head: r.flag(p, f, Track.JUMP) && r.holder[f] !== p };
       const last = kicks[kicks.length - 1];
       if (last && f - last.f < 3) { if (sp > last.sp) kicks[kicks.length - 1] = k; } else kicks.push(k);
@@ -265,19 +268,31 @@
   }
 
   // ---------- where everyone is ----------
-  // The record moves men by decisions, so they surge. A body has weight: his pace is evened out, but he is where he
-  // was when he touched the ball; and no two men stand in one place (the one on the ball keeps his line).
+  // The record moves men by decisions: they run, stop and run again every other second. A body has weight and a man
+  // looks ahead, so he takes the smoothest way that stays near it: within half a metre when he is near the ball, a metre
+  // when he is far from it, and just where he was when he touched it. No two men stand in one place (the one on the ball
+  // keeps his line).
   const ROOM = 0.98; // m between two men
+  const NEARBY = 0.32; const AWAY = 1.05; const KEEPER = 0.5; // m off the record at most: near the ball, far from it; a keeper
+  const HOLD = 0.06; // m a frame: how that grows from a touch of the ball on
+  function tubeOf(r, p, marks) {
+    const { n } = r; const tube = new Float32Array(n); const d = Float32Array.from({ length: n }, (_, f) => Math.hypot(r.px[p][f] - r.bx[f], r.py[p][f] - r.by[f]));
+    for (let f = 0; f < n; f++) {
+      let near = Infinity; for (let g = Math.max(0, f - 6); g <= Math.min(n - 1, f + 14); g++) near = Math.min(near, d[g]);
+      tube[f] = lerp(NEARBY, p % 11 === 0 ? KEEPER : AWAY, smooth(5, 15, near));
+      for (const k of marks) tube[f] = Math.min(tube[f], 0.02 + HOLD * Math.abs(f - k));
+    }
+    return gauss(tube, 1.5);
+  }
   function* pathsOf(r, kicks, traps) {
-    const { n } = r;
-    const paths = r.px.map((xs, p) => {
-      if (p === REF) return [gauss(xs, 4), gauss(r.py[p], 4)];
+    const { n } = r; const paths = []; const tubes = [];
+    for (let p = 0; p <= REF; p++) {
+      if (p === REF) { paths.push([gauss(r.px[p], 4), gauss(r.py[p], 4)]); break; }
       const marks = kicks.filter((k) => k.p === p).map((k) => k.f).concat(traps.filter((q) => q.p === p).map((q) => q.a));
       for (let f = 1; f < n; f++) if (r.starts(p, f, Track.JUMP) || r.flag(p, f, DIVE)) marks.push(f);
-      const keep = new Float32Array(n);
-      marks.forEach((k) => { for (let f = Math.max(0, k - 8); f < Math.min(n, k + 9); f++) keep[f] = Math.max(keep[f], Math.exp(-(((f - k) / 2.6) ** 2))); });
-      return [xs, r.py[p]].map((a) => { const g = gauss(a, 3.4); for (let f = 0; f < n; f++) g[f] = lerp(g[f], a[f], keep[f]); return gauss(g, 1); });
-    });
+      tubes.push(tubeOf(r, p, marks)); paths.push(M.ease(r.px[p], r.py[p], tubes[p]).map((a) => gauss(a, 1.2)));
+      if (p % 4 === 3) yield;
+    }
     yield;
     const off = Array.from({ length: 22 }, () => [new Float32Array(n), new Float32Array(n)]);
     const own = (p, f) => r.holder[f] === p || kicks.some((k) => k.p === p && Math.abs(k.f - f) < 5);
@@ -308,8 +323,8 @@
       const ox = gauss(off[p][0], 2.6); const oy = gauss(off[p][1], 2.6);
       for (let f = 0; f < n; f++) {
         let dx = paths[p][0][f] + ox[f] - r.px[p][f]; let dy = paths[p][1][f] + oy[f] - r.py[p][f];
-        const d = Math.hypot(dx, dy);
-        if (d > STRAY) { dx *= STRAY / d; dy *= STRAY / d; }
+        const d = Math.hypot(dx, dy); const most = Math.max(STRAY, tubes[p][f]);
+        if (d > most) { dx *= most / d; dy *= most / d; }
         paths[p][0][f] = r.px[p][f] + dx; paths[p][1][f] = r.py[p][f] + dy;
       }
     }
@@ -463,6 +478,10 @@
     const releases = releasesOf(r, hands, kicks, waits, looks);
     const takers = takersOf(r, waits, kicks, looks, paths);
     const joy = goal && who[goal.p] ? Joy.plan(r, paths, goal, goalF, Joy.kindOf(who[goal.p].id, looks[goal.p])) : null;
+    if (prev) for (let p = 0; p < 23; p++) { // what has been seen of a man before this piece began stays as it was, and then he comes over to this one's path
+      const m = prev.men[p]; const to = Math.min(n - 1, u0 + 32);
+      for (let f = 0; f <= to; f++) { const w = smooth(u0 + 8, u0 + 32, f); const u = Math.min(prev.n - 1, f + since); paths[p][0][f] = lerp(m.x(u), paths[p][0][f], w); paths[p][1][f] = lerp(m.y(u), paths[p][1][f], w); }
+    }
     // the wall at a direct free kick: who jumps at it, and whoever stands at his shoulder
     const walls = [];
     for (const t of takers) {
@@ -474,6 +493,15 @@
     }
     // the ball stays at the feet of the man who has it
     for (const q of holds) for (let f = q.a; f <= q.b; f++) { r.bx[f] += paths[q.p][0][f] - r.px[q.p][f]; r.by[f] += paths[q.p][1][f] - r.py[q.p][f]; }
+    // Who waits for the ball meets it in front of him, on the line it comes along: at a tenth of a second a frame the
+    // record often has it past him by then. (comes: from where, radians; opens: how far he turns to it, 0 on the run)
+    for (const q of traps) {
+      const [px, py] = paths[q.p]; const a = q.a; if (a < 5) { q.opens = 0; continue; }
+      const v = Math.hypot(px[Math.min(n - 1, a + 1)] - px[a - 1], py[Math.min(n - 1, a + 1)] - py[a - 1]) * 5; q.comes = Math.atan2(r.by[a - 4] - py[a], r.bx[a - 4] - px[a]); q.opens = 0.94 * (1 - smooth(2.6, 4.6, v)); if (q.chest) continue;
+      const c = Math.cos(q.comes); const s = Math.sin(q.comes); const along = (f) => (r.bx[f] - px[a]) * c + (r.by[f] - py[a]) * s; const x = r.bx[a] - px[a]; const y = r.by[a] - py[a]; const side = y * c - x * s;
+      const front = Math.max(along(a), Math.min(0.4, along(a - 1) - 0.02)); const wide = clamp(side, -0.4, 0.4);
+      r.bx[a] = lerp(r.bx[a], px[a] + front * c - wide * s, q.opens); r.by[a] = lerp(r.by[a], py[a] + front * s + wide * c, q.opens);
+    }
     const X = sampler(r.bx); const Y = sampler(r.by); const Z = sampler(r.bh);
 
     // A shot that is blocked: in the record it passes the man by a metre or two. The one it names, if he is near enough,
@@ -512,6 +540,10 @@
       // towards (dx, dy) from frame a to b, as strongly as w(f) says; which way round is settled once, at frame `at`
       const towards = (at, dx, dy, a, b, w) => { const to = turn[at] + around(Math.atan2(dy, dx) - turn[at]); for (let f = Math.max(0, a); f < Math.min(n, b); f++) turn[f] += (to - turn[f]) * w(f); };
       for (const k of kicks) if (k.p === p) towards(k.f, k.dx, k.dy, k.f - 8, k.f + 9, (f) => 0.6 * Math.exp(-(((f - k.f) / 2.6) ** 2)));
+      for (const q of traps) { // he opens up to a ball that comes to him, half towards where he goes with it; not on the run
+        if (q.p !== p || !q.opens) continue;
+        const to = q.comes + clamp(around(turn[Math.min(n - 1, q.a + 8)] - q.comes), -0.95, 0.95); towards(q.a, Math.cos(to), Math.sin(to), q.a - 11, q.a + 8, (f) => q.opens * Math.exp(-(((f - q.a) / 4.4) ** 2)));
+      }
       for (const l of releases) if (l.p === p && l.kind !== 'drops') towards(l.f, l.dx, l.dy, l.f - 9, l.f + 9, (f) => 0.95 * Math.exp(-(((f - l.f) / 4) ** 2)));
       if (joy && joy.p === p && joy.still && joy.kind !== 'slide') towards(Math.min(n - 1, joy.f), 0.001, joy.kind === 'siu' ? -1 : 1, joy.f - 4, n, (f) => smooth(joy.f - 4, joy.f + 1, f)); // (to the main stand; he leaps round to it)
       for (const d of dives[p]) { // on the grass as he went down, then up facing the way he dived
@@ -533,12 +565,11 @@
         ...w, p, S: sizes[p], look: looks[p], foot: looks[p].foot, x: sampler(xs), y: sampler(ys), sp, hx, hy, glance, ax: both(slope(vx), 0.4), ay: both(slope(vy), 0.4),
         ball: mine.length ? gauss(withBall, 1.2) : null, on: p === REF ? null : r.on[p],
         stride: 0.95 + rand() * 0.1, arm: 0.8 + rand() * 0.45, lean: (rand() - 0.5) * 0.09, elbow: (rand() - 0.5) * 0.5, bob: 0.8 + rand() * 0.4, still: new Set(), wait: 0.25 + rand() * 0.6, // his own way of moving
-        dives: dives[p], leaves: -1, jumps: [], acts: [], moves: [], heads: [], saves: [], touch: [], face: [1, 0], feet: [{}, {}], J: new Float32Array(Body.NJ * 3), q: new Float32Array(Body.NP), down: 0,
+        dives: dives[p], leaves: -1, jumps: [], acts: [], moves: [], heads: [], saves: [], pushes: [], face: [1, 0], feet: [{}, {}], J: new Float32Array(Body.NJ * 3), q: new Float32Array(Body.NP), down: 0,
       };
       if (p !== REF) for (let f = 1; f < n; f++) if (r.starts(p, f, Track.JUMP)) m.jumps.push(f);
       if (p !== REF) for (let f = 0; f < n && m.leaves < 0; f++) if (r.flag(p, f, Track.LEAVING)) m.leaves = f;
       Gait.plan(m, n, m.S, prev && prev.men[p], since);
-      if (mine.length) m.touch = Gait.touches(m, n, m.S).filter((t) => mine.some((q) => t * 10 >= q.a && t * 10 <= q.b - 1));
       // what he does with the ball, and with which foot: his own, unless it is clearly on the other side
       const act = (kind, f, dx, dy, size) => {
         const x = m.x(f); const y = m.y(f); const l = Math.hypot(hx[f], hy[f]) || 1;
@@ -555,6 +586,7 @@
       for (const q of traps) {
         if (q.p !== p || m.acts.some((k) => Math.abs(k.f - q.a) < 3)) continue;
         const dx = r.bx[q.a] - m.x(q.a); const dy = r.by[q.a] - m.y(q.a); const d = Math.hypot(dx, dy) || 1;
+        if (!q.chest && sp[q.a] > 3.2 && dx * hx[q.a] + dy * hy[q.a] < 0.05) continue; // (on the run, from behind: he lets it by and takes it in his stride)
         act(q.chest ? 'chest' : 'trap', q.a, dx / d, dy / d, 1);
       }
       if (p !== REF) movesOf(m, act);
@@ -567,7 +599,7 @@
       for (const e of events) {
         const f = Math.round(e.t * 10) - a0; if (e.type !== 'dribble' || f < 4 || f > n - 5 || p !== (e.side === 'home' ? 11 : 0) + e.by) continue;
         const [dx, dy, d] = toBall(f); if (d > 2 || !free(f, 4)) continue;
-        if (!e.ok) act('tackle', f, dx, dy, 1); else m.moves.push({ kind: 'beaten', f, side: dx * -m.hy[f] + dy * m.hx[f] > 0 ? -1 : 1 });
+        if (!e.ok) { act('tackle', f, dx, dy, 1); m.acts[m.acts.length - 1].at = true; } else m.moves.push({ kind: 'beaten', f, side: dx * -m.hy[f] + dy * m.hx[f] > 0 ? -1 : 1 });
       }
       for (const k of shots) if (k.block && k.block.p === p) { const f = clamp(Math.round(k.block.f), 1, n - 2); const [dx, dy] = toBall(f); m.acts = m.acts.filter((q) => Math.abs(q.f - f) > 4); act('tackle', f, dx, dy, 1); const a = m.acts[m.acts.length - 1]; a.t = k.block.f / 10; a.at = true; }
       for (const t of takers) if (t.p === p && t.type === 'throwin') m.moves.push({ kind: 'throwin', f: t.kick, a: t.ready, b: t.kick + 6, side: 1 });
@@ -590,23 +622,20 @@
     }
 
     // ---------- the ball ----------
-    // On the run it is knocked on and caught up with, a touch every stride of his working foot.
-    function dribbled(u, o) {
-      for (const q of holds) {
-        if (u < q.a || u > q.b) continue;
-        const m = men[q.p]; const v = lin(m.sp, u);
-        const w = smooth(1.4, 3, v) * smooth(q.a, q.a + 2.5, u) * (1 - smooth(q.b - 3, q.b, u));
-        if (w <= 0) return;
-        const t = u / 10; let t0 = q.a / 10; let t1 = q.b / 10;
-        for (const s of m.touch) { if (s <= t) t0 = Math.max(t0, s); else { t1 = Math.min(t1, s); break; } }
-        const s = clamp((t - t0) / Math.max(0.08, t1 - t0), 0, 1);
-        const d = lerp(0.22, 0.95, smooth(1.2, 6, v)) * smooth(0.12, 0.42, t1 - t0) * 4 * s * (1 - s) * w;
-        const side = (m.foot ? 0.09 : -0.09) * w;
-        const hx = lin(m.hx, u); const hy = lin(m.hy, u); const l = Math.hypot(hx, hy) || 1;
-        o[0] += (hx * d - hy * side) / l; o[1] += (hy * d + hx * side) / l;
-        return;
-      }
-    }
+    // At his feet it goes from touch to touch (Dribble). What has been seen of it before this piece began stays as it was.
+    const dribbles = holds.map((q) => {
+      const m = men[q.p]; const k = kicks.find((x) => x.p === q.p && Math.abs(x.f - q.b) < 4); const end = k ? Math.min(q.b, k.f) : q.b; if (end <= q.a) return null;
+      const them = m.p < 11 ? 11 : 0; const near = (u) => { const f = clamp(Math.round(u), 0, n - 1); let d = 99; for (let o = them; o < them + 11; o++) if (r.on[o][f]) d = Math.min(d, Math.hypot(paths[o][0][f] - m.x(f), paths[o][1][f] - m.y(f))); return d; };
+      const man = { x: 0, y: 0, hx: 1, hy: 0 }; let was = null;
+      const seen = prev && q.a < u0 + 20 ? prev.dribbles.find((d) => d.p === q.p && d.a - since <= q.a + 1 && d.b - since > q.a) : null;
+      if (seen) { was = seen.touches.map((t) => ({ ...t, u: t.u - since })).filter((t) => t.u <= u0 + 20); if (!was.length) was = null; }
+      const touches = Dribble.plan({
+        steps: Gait.contacts(m, m.S), a: q.a, b: end, from: [r.bx[q.a], r.by[q.a]], to: [r.bx[end], r.by[end]], first: q.chest ? 6.5 : Dribble.SOON, was, near,
+        man: (u) => { man.x = m.x(u); man.y = m.y(u); man.hx = lin(m.hx, u); man.hy = lin(m.hy, u); return man; }, speed: (u) => lin(m.sp, u), rand: (u) => rng((seed ^ Math.imul(a0 + Math.round(u), 0x2545f491) ^ q.p) >>> 0)(),
+      });
+      m.pushes = m.pushes.concat(touches.filter((t) => t.foot >= 0));
+      return { p: q.p, a: q.a, b: end, touches };
+    }).filter(Boolean);
     const bent = (u, o) => {
       for (const k of shots) {
         if (!k.block || u < k.f0 || u > k.block.f + 8) continue;
@@ -629,7 +658,7 @@
       }
       const shot = shots.find((k) => u >= k.f0 && u < k.f1);
       o[0] = X(u); o[1] = Y(u); o[2] = (shot ? Math.max(0, shot.height(u)) : Math.max(0, Z(u))) + BALL;
-      if (!shot) dribbled(u, o);
+      if (!shot) { const d = dribbles.find((x) => u >= x.a && u <= x.b); if (d) Dribble.at(d.touches, u, o); }
       return bent(u, o);
     }
     const HELD = new Float32Array(Body.NJ * 3);
@@ -721,15 +750,21 @@
 
       // arms answer the opposite legs, shoulders the hips; he leans into a run, and over the ball when he has it
       const db = m.ball ? lin(m.ball, u) : 0;
-      const swing = mv * lerp(0.34, 0.95, rf) * m.arm * lerp(1, 0.68, db); const bend = (1.42 + m.elbow * 0.7) * smooth(1.2, 2.5, sp);
-      const back = 0.3 * smooth(1.2, 2.4, sp); // (a runner's elbows swing behind him more than in front)
+      const swing = mv * lerp(0.34, 0.95, rf) * m.arm * lerp(1, 0.68, db); const bend = (1.42 + m.elbow * 0.7) * smooth(1, 2, sp);
+      const back = 0.3 * smooth(1, 2, sp); // (a runner's elbows swing behind him more than in front)
       q[P.mL] = 0.02 - back + swing * fr; q[P.mR] = 0.02 - back + swing * fl;
       q[P.eL] = 0.22 + bend + 0.45 * rf * Math.max(0, fr); q[P.eR] = 0.22 + bend + 0.45 * rf * Math.max(0, fl);
       q[P.oL] = lerp(q[P.oL], 0.62, db * mv); q[P.oR] = q[P.oL];
       q[P.tw] = 0.2 * mv * (fl - fr) * lerp(0.5, 1, rf) + turned * 0.22;
       q[P.T] += m.lean * mv + 0.13 * db * mv;
       q[P.side] = 0.03 * mv * (1 - rf) * (L.down - R.down);
-      q[P.head] += db * (0.32 - 0.42 * smooth(0.55, 0.85, Math.sin((a0 / 10 + t) * 3.7 + m.p))); // (looks at the ball, and up now and then)
+      let eyes = 0; // 0..1: up, between two touches of the ball; at a touch he looks at it, and his toe goes down to push it on
+      if (db > 0) for (let i = 0; i < m.pushes.length; i++) {
+        const k = m.pushes[i]; if (k.u < u - 16) continue; if (k.u > u + 2) break; const next = m.pushes[i + 1];
+        if (u >= k.u && next && next.u > u && next.u - k.u > 5) { const s = (u - k.u) / (next.u - k.u); eyes = smooth(0.12, 0.35, s) * (1 - smooth(0.7, 0.95, s)); }
+        const w = 1 - smooth(0.15, 1.3, Math.abs(u - k.u)); if (w > 0) { const f = m.feet[k.foot]; f.pitch -= 0.55 * w * mv; f.yaw += (k.foot ? 0.16 : -0.16) * w; }
+      }
+      q[P.head] += db * (0.34 - 0.42 * eyes);
       hz -= 0.06 * S * db * mv;
       if (sp < 1) { // standing: he breathes and shifts his weight
         const b = 1 - smooth(0.2, 1, sp); const s = Math.sin(now * 1.7 + m.p);
@@ -901,7 +936,7 @@
     const roll = new Float32Array(n); if (prev) roll[0] = prev.roll[Math.min(prev.n - 1, since)];
     for (let f = 1; f < n; f++) { const d = hidden[f] ? 0 : Math.min(1.6, Math.hypot(r.bx[f] - r.bx[f - 1], r.by[f] - r.by[f - 1]) * 1.7); roll[f] = roll[f - 1] + d * (r.bx[f] < r.bx[f - 1] ? -1 : 1); }
 
-    return { n, a0, u0, u1, a: a0 / 10, scene, men, shots, kicks, goal, goalF, net, focus, replays, roll, hands, takers, releases, joy, dead: waits, visible, pose, ball, ballSeen, cam, attack, ballY: (u) => lin(ys8, u) };
+    return { n, a0, u0, u1, a: a0 / 10, scene, men, shots, kicks, goal, goalF, net, focus, replays, roll, hands, dribbles, takers, releases, joy, dead: waits, visible, pose, ball, ballSeen, cam, attack, ballY: (u) => lin(ys8, u) };
   }
   const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   function start(source, scene, prev) {

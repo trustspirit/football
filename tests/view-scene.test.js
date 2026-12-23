@@ -97,6 +97,7 @@ test('a goal ends in the net', () => {
   assert.ok(goals > 10, `${goals} goals`);
 });
 
+const O3 = [0, 0, 0];
 test('men stay where the match has them, and out of each other', () => {
   let far = 0; let n = 0; let over = 0; let frames = 0;
   for (const { C, s, m, name } of ALL) {
@@ -109,7 +110,7 @@ test('men stay where the match has them, and out of each other', () => {
         at.push([w.x(f), w.y(f)]);
         if (w.dives.some((d) => f >= d.f && f <= d.back) || C.takers.some((k) => k.p === w.p && f >= k.a && f <= k.b)) return;
         if (C.joy && f > C.goalF && (w.p === C.joy.p || C.joy.mates[w.p] !== undefined)) return; // (nobody plays: they celebrate)
-        const d = Math.hypot(w.x(f) - x / 100, w.y(f) - y / 100); n++; if (d > 0.51) far++; assert.ok(d < 0.6, `${name}: man ${w.p} is ${d.toFixed(2)} m off at ${f}`);
+        const d = Math.hypot(w.x(f) - x / 100, w.y(f) - y / 100); n++; C.ball(f, O3); const ball = Math.hypot(O3[0] - x / 100, O3[1] - y / 100); if (d > (ball < 3 ? 0.55 : 1.15)) far++; assert.ok(d < 1.3, `${name}: man ${w.p} is ${d.toFixed(2)} m off at ${f}, ${ball.toFixed(1)} m from the ball`);
       });
       frames++; let hit = false; for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) if (Math.hypot(at[i][0] - at[j][0], at[i][1] - at[j][1]) < 0.55) hit = true; if (hit) over++;
     }
@@ -187,6 +188,24 @@ test('the whole match: real numbers everywhere, the ball never leaps in sight, a
     for (const d of C.dead) { if (d.kick < C.u0 + 8 || d.kick > C.u1) continue; restarts++; if (C.ballSeen(d.kick - 5)) ready++; }
   });
   assert.ok(restarts > 80 && ready / restarts > 0.95, `${ready} of ${restarts}`);
+});
+
+test('men run evenly: they do not stop and start again every other second, and they are quick when it matters', () => {
+  let changes = 0; let minutes = 0; let top = 0;
+  for (const { source, m } of MATCHES.slice(0, 2)) {
+    const film = Scenes.film({ events: m.events, track: m.track, end: (m.track.n - 1) / 10 }); let C = null;
+    for (let p = film.first(); p; p = film.after(p)) {
+      C = Scene.prepare(source, p, p.cut ? null : C);
+      for (const w of C.men) {
+        if (w.p === 22 || w.gk) continue; let hi = w.sp[C.u0]; let lo = hi; let up = true;
+        for (let f = C.u0 + 1; f < C.u1; f++) {
+          if (w.down > 0 || C.dead.some((d) => f >= d.from && f < d.kick)) { hi = w.sp[f]; lo = hi; up = true; continue; }
+          minutes += 0.1 / 60; const v = w.sp[f]; top = Math.max(top, v); if (up) { hi = Math.max(hi, v); if (v < hi - 1.2) { changes++; up = false; lo = v; } } else { lo = Math.min(lo, v); if (v > lo + 1.2) { changes++; up = true; hi = v; } }
+        }
+      }
+    }
+  }
+  assert.ok(changes / minutes < 15, `${(changes / minutes).toFixed(1)} changes of pace a man a minute`); assert.ok(top > 7.5, `nobody faster than ${top.toFixed(1)} m/s`);
 });
 
 test('bodies move smoothly: nothing jumps from one hundredth of a second to the next', () => {

@@ -150,7 +150,7 @@
     ctx.moveTo(GX[HD] + r, GY[HD]); ctx.arc(GX[HD], GY[HD], r, 0, Math.PI * 2); ctx.closePath();
   }
 
-  const running = (v) => smooth(1, 3.9, v); // 0 he walks .. 1 he runs
+  const running = (v) => smooth(0.9, 3.5, v); // 0 he walks .. 1 he runs
 
   // how he holds himself at a speed (m/s), arms hanging; the arms' swing comes from his feet (view-scene.js)
   function runPose(q, v) {
@@ -159,7 +159,7 @@
     q[P.sL] = lerp(0.09, 0.02, mv); q[P.sR] = q[P.sL];
     q[P.mL] = 0.05; q[P.mR] = 0.05; q[P.eL] = 0.22; q[P.eR] = 0.22;
     q[P.oL] = lerp(0.14, 0.2, rf); q[P.oR] = q[P.oL];
-    q[P.T] = 0.035 + 0.2 * smooth(1.2, 4.6, v) + 0.09 * smooth(4.5, 8, v);
+    q[P.T] = 0.035 + 0.2 * smooth(1, 4.4, v) + 0.09 * smooth(4.5, 8, v);
     q[P.head] = -0.12 * rf;
   }
 

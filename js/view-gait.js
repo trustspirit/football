@@ -8,7 +8,7 @@
 //                          little too early would stay so for good), then he goes on in the same step
 //   foot(m, i, t, S, out)  foot i (0 left, 1 right) at t seconds: { x, y, z (ankle), yaw, pitch, down, hold (0..1:
 //                          how much of him rests on it) }
-//   touches(m, frames, S)  the times (s) his working foot swings through where a ball in front of him would be
+//   contacts(m, S)         where and when each foot could push a ball on
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
   const { clamp, lerp, smooth, lin } = isNode ? require('./view-math.js') : root.View.Math;
@@ -21,11 +21,11 @@
     return pts[pts.length - 1][1];
   };
   // By speed (m/s): the share of a stride a foot is on the ground (under a half he runs: there are moments with both
-  // feet off it), how high the heel comes through and how long two steps are (own units). He runs from 2 m/s on, sooner
+  // feet off it), how high the heel comes through and how long two steps are (own units). He jogs from 1.6 m/s on, sooner
   // than a real man would: he is drawn larger than life and shown a little faster (Broadcast PLAY), and with a real
   // man's steps two thirds of the men on screen looked as if they were out for a walk.
-  const DUTY = curve([[0, 0.92], [0.6, 0.72], [1.2, 0.62], [2, 0.42], [3, 0.34], [4, 0.3], [5.5, 0.26], [8, 0.21]]);
-  const LIFT = curve([[0, 0.05], [1.2, 0.08], [2, 0.23], [3, 0.37], [4, 0.45], [5.5, 0.53], [8, 0.59]]);
+  const DUTY = curve([[0, 0.92], [0.6, 0.72], [1.1, 0.62], [1.6, 0.44], [2.6, 0.35], [4, 0.3], [5.5, 0.26], [8, 0.21]]);
+  const LIFT = curve([[0, 0.05], [1.1, 0.08], [1.6, 0.2], [2.6, 0.35], [4, 0.45], [5.5, 0.53], [8, 0.59]]);
   const strideOf = curve([[0, 0.9], [1, 1.2], [2, 1.7], [3, 2.2], [4, 2.68], [5.5, 3.35], [7.5, 4.1], [10, 4.9]]);
   const TAU = Math.PI * 2;
   const DT = 0.01; // s
@@ -82,7 +82,7 @@
         s.x = m.x(u) - (hy / l) * w;
         s.y = m.y(u) + (hx / l) * w;
         s.yaw = Math.atan2(hy, hx) + sg * 0.13;
-        s.run = smooth(1.2, 2.6, s.v);
+        s.run = smooth(1, 2.2, s.v);
         s.lift = LIFT(s.v) * S * lerp(1, 0.6, m.ball ? lin(m.ball, u) : 0);
       }
       return f.list;
@@ -130,22 +130,23 @@
     return o;
   }
 
-  const TOUCH = 0.15; // the ankle this far ahead of his hips (own units): his toe is at the ball
-  function touches(m, frames, S) {
+  // Where each foot could push a ball on: late in its swing, low, just before it comes down. In order of time: { u
+  // (frames), foot, x, y (the middle of the ball at his toe) }.
+  const LATE = 0.84; const TOE = 0.17; const BALL = 0.13; // of the swing; own units; m
+  function contacts(m, S) {
     const out = []; const o = {};
-    let was = Infinity;
-    for (let t = 0; t < (frames - 1) / 10; t += DT) {
-      foot(m, m.foot, t, S, o);
-      const u = t * 10; const hx = lin(m.hx, u); const hy = lin(m.hy, u);
-      const ahead = ((o.x - m.x(u)) * hx + (o.y - m.y(u)) * hy) / (Math.hypot(hx, hy) || 1);
-      if (!o.down && was < TOUCH * S && ahead >= TOUCH * S) out.push(t);
-      was = ahead;
+    for (let i = 0; i < 2; i++) {
+      const list = m.steps[i];
+      for (let k = 0; k + 1 < list.length; k++) {
+        const t = lerp(list[k].tl, list[k + 1].ts, LATE); if (t < 0) continue;
+        foot(m, i, t, S, o); const d = TOE * S + BALL; out.push({ u: t * 10, foot: i, x: o.x + Math.cos(o.yaw) * d, y: o.y + Math.sin(o.yaw) * d });
+      }
     }
     m.at = [0, 0];
-    return out;
+    return out.sort((x, y) => x.u - y.u);
   }
 
-  const api = { plan, foot, touches };
+  const api = { plan, foot, contacts };
   if (isNode) module.exports = api;
   else { root.View = root.View || {}; root.View.Gait = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

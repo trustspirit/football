@@ -59,6 +59,22 @@
     });
   }
 
+  // The smoothest way through a tube: near (xs, ys), at frame f no further from it than tube[f]. Like a rubber band drawn
+  // tight inside it: evened out again and again, and put back where it has left the tube. At both ends it goes on straight.
+  function ease(xs, ys, tube, rounds = 14, r = 5) {
+    const n = xs.length; const to = [Float32Array.from(xs), Float32Array.from(ys)]; const from = [xs, ys]; const w = 2 * r + 1; const wide = new Float64Array(n + 2 * r); if (n < 2) return to;
+    for (let k = 0; k < rounds; k++) {
+      for (const a of to) {
+        for (let i = 0; i < r; i++) { wide[r - 1 - i] = 2 * a[0] - a[Math.min(n - 1, i + 1)]; wide[n + r + i] = 2 * a[n - 1] - a[Math.max(0, n - 2 - i)]; }
+        for (let i = 0; i < n; i++) wide[i + r] = a[i];
+        let s = 0; for (let i = 0; i < w - 1; i++) s += wide[i];
+        for (let i = 0; i < n; i++) { s += wide[i + w - 1]; a[i] = s / w; s -= wide[i]; }
+      }
+      for (let f = 0; f < n; f++) { const dx = to[0][f] - from[0][f]; const dy = to[1][f] - from[1][f]; const d = Math.hypot(dx, dy); if (d > tube[f]) { const q = tube[f] / d; to[0][f] = from[0][f] + dx * q; to[1][f] = from[1][f] + dy * q; } }
+    }
+    return to;
+  }
+
   // Key moments [{ t, name: value, ... }] -> (t, out) => out: one smooth curve per name through all of them,
   // without a stop at each (monotone cubic, uneven spacing).
   function track(keys) {
@@ -195,7 +211,7 @@
     ctx.closePath();
   }
 
-  const api = { clamp, lerp, smooth, rng, lin, sampler, both, gauss, track, camera, polyPath, poly, decal, cap };
+  const api = { clamp, lerp, smooth, rng, lin, sampler, both, gauss, ease, track, camera, polyPath, poly, decal, cap };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.View = root.View || {}; root.View.Math = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

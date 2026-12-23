@@ -134,6 +134,45 @@ test('in whole matches no keeper has the ball in his hands out of his box or beh
 });
 const held2 = (C, p, u) => { const J = Float32Array.from(C.pose(C.men[p], u, 1)); C.ball(u, B); return Math.min(gap(hands(J), B), gap(at(J, Body.WL), B), gap(at(J, Body.WL + 1), B)); };
 
+test('a dribble: a foot meets the ball at every touch, and between two touches it rolls straight on and slows down', () => {
+  const met = []; const T3 = [0, 0, 0]; let both = 0; let n = 0; let bend = 0; let far = 0; const gaps = { tight: [], open: [] };
+  each((C, m, when) => { for (const d of C.dribbles) {
+    const w = C.men[d.p]; const l = d.touches; const feet = new Set();
+    l.forEach((t, i) => {
+      if (t.u < C.u0 || t.u > C.u1) return; if (t.foot >= 0) { n++; feet.add(t.foot); const J = C.pose(w, t.u, 1); C.ball(t.u, B); met.push(gap(at(J, Body.TL + t.foot), B)); }
+      const next = l[i + 1]; if (!next || next.u - t.u < 2 || next.u > C.u1 || i === 0 || C.shots.some((k) => k.f0 < next.u && k.f1 > t.u) || C.releases.some((k) => k.f < next.u && k.f + 6 > t.u)) return; const L = Math.hypot(next.x - t.x, next.y - t.y); let v0 = Infinity;
+      for (let u = t.u + 0.2; u < next.u - 0.5; u += 0.3) { // on the line between the two, never back, never faster than before
+        C.ball(u, B); C.ball(u + 0.3, T3); if (B[2] > 0.2) continue; /* (still in the air: off his chest) */ const off = Math.abs((B[0] - t.x) * (next.y - t.y) - (B[1] - t.y) * (next.x - t.x)) / (L || 1); if (L > 0.2) bend = Math.max(bend, off); const v = Math.hypot(T3[0] - B[0], T3[1] - B[1]) / 0.03; assert.ok(v < v0 + 0.25, `${when(u)}: the ball speeds up by itself, ${v0.toFixed(1)} to ${v.toFixed(1)} m/s`); v0 = v; if (w.sp[Math.round(u)] > 2) far = Math.max(far, Math.hypot(B[0] - w.x(u), B[1] - w.y(u)));
+      }
+      if (t.foot >= 0 && next.foot >= 0) { const v = w.sp[Math.round(t.u)]; const near = Math.min(...C.men.filter((o) => o.p < 22 && o.side !== w.side).map((o) => Math.hypot(o.x(t.u) - w.x(t.u), o.y(t.u) - w.y(t.u)))); if (v > 3) gaps[near < 2.5 ? 'tight' : near > 8 ? 'open' : 'other'] ? gaps[near < 2.5 ? 'tight' : 'open'].push(next.u - t.u) : 0; }
+    }); if (feet.size === 2) both++;
+  } });
+  assert.ok(n > 1500, `${n} touches`); assert.ok(median(met) < 0.24, `the toe is ${median(met).toFixed(2)} m from the ball`); assert.ok(met.filter((d) => d > 0.4).length / met.length < 0.05, `${met.filter((d) => d > 0.4).length} of ${met.length} miss it`); assert.ok(bend < 0.03, `it bends by ${bend.toFixed(2)} m`);
+  assert.ok(far < 2.6, `${far.toFixed(1)} m from him`); assert.ok(both > 60, `${both} dribbles with both feet`); assert.ok(median(gaps.tight) < median(gaps.open) - 1, `a touch every ${(median(gaps.tight) / 10).toFixed(2)} s with a man near, ${(median(gaps.open) / 10).toFixed(2)} s in the open`);
+});
+
+test('who gets the ball turns to it and has it in front of him; running on, he lets it by at his side', () => {
+  let slow = 0; let behind = 0; let first = 0; let through = 0;
+  each((C) => { for (const d of C.dribbles) {
+    if (d.a < C.u0 + 1 || d.a > C.u1 - 6) continue; const w = C.men[d.p]; const v = w.sp[d.a]; C.ball(d.a, B); const ahead = (B[0] - w.x(d.a)) * w.hx[d.a] + (B[1] - w.y(d.a)) * w.hy[d.a];
+    if (v < 3 && w.acts.some((a) => a.kind === 'trap' && Math.abs(a.f - d.a) < 2)) { slow++; if (ahead < -0.1) behind++; }
+    const next = d.touches[1]; if (!next || next.foot < 0) continue; first++; let hit = false; for (let u = d.a + 1; u < next.u; u += 0.25) { C.ball(u, B); if (B[2] < 0.6 && Math.hypot(B[0] - w.x(u), B[1] - w.y(u)) < 0.16) hit = true; } if (hit) through++;
+  } });
+  assert.ok(slow > 500 && behind / slow < 0.05, `${behind} of ${slow} have it behind them`); assert.ok(through / first < 0.03, `${through} of ${first} go through his legs`);
+});
+
+test('nobody kicks a ball he keeps: who gets it takes it down, and swings his leg only when it leaves him', () => {
+  let traps = 0; let kicks = 0;
+  each((C, m, when) => {
+    const has = (f, p) => (m.track.flags[(C.a0 + f) * 22 + p] & Track.HAS_BALL) !== 0;
+    for (const w of C.men) for (const a of w.acts) {
+      if (!within(C, a.f, a.f + 3)) continue; if (a.kind === 'trap') traps++; if ((a.kind !== 'pass' && a.kind !== 'shot') || C.shots.some((k) => k.p === w.p && Math.abs(k.f0 - a.f) < 4)) continue; // (a shot may come straight back to him)
+      kicks++; assert.ok(!(has(a.f + 1, w.p) && has(a.f + 2, w.p) && has(a.f + 3, w.p)), `${when(a.f)}: ${w.name} acts out a ${a.kind} and keeps the ball`);
+    }
+  });
+  assert.ok(kicks > 1000 && traps > 600, `${kicks} kicks, ${traps} taken down`);
+});
+
 test('a goal is celebrated: the scorer stops, does what is his own, and those near him come to him', () => {
   let n = 0; let came = 0; let mates = 0; const kinds = new Set();
   each((C, m, when) => {
