@@ -7,6 +7,7 @@
 //     wipe(k, side)                  sheets of paper pulled across the picture, k 0..1; all covered at Stage.CUT
 //     quality                        { scale (canvas px per page px), lower() -> false when it is as low as it gets, best() }
 //     dispose()
+//   Stage.fromStand(w, h, C, u) -> the main camera (Math.camera) for a picture of w x h px
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
   const { clamp, lerp, smooth, lin, camera, cap } = isNode ? require('./view-math.js') : root.View.Math;
@@ -45,6 +46,38 @@
     });
   }
 
+  // ---------- the main camera ----------
+  // High in the main stand, a long way back. The scene says what to look at (C.cam) and how far towards the stand play
+  // comes (C.front); the shape of the picture decides how much of the pitch it can hold. Whatever that is, there is always
+  // some grass in front of play - by the near touchline the line itself - and never much of what lies beyond the line. A
+  // goal under attack is all of it in the picture, and so is play in a corner of the pitch.
+  const SEAT = { back: 55, up: 32, slide: 0.62 }; // m behind the touchline, m up; how far he goes along with play
+  const WIDE = 1.77; const DEEP = [2.39, 1.8]; const MOST = 3.2; // focal length: by the picture's width; by its height at least (held sideways, upright) and at most
+  const ROOM = 9; const LINE = 2.4; const GRASS = 5; // m: grass in front of play; no more than so far beyond the line for it; ever
+  const ASIDE = 0.36; // of the width: play is no further than that from the middle
+  const beyond = (v, r) => (v <= -r ? 0 : v >= r ? v : ((v + r) * (v + r)) / (4 * r)); // how far v is over 0, setting in softly
+  const greater = (a, b, r) => b + beyond(a - b, r); const lesser = (a, b, r) => b - beyond(b - a, r);
+  const SOFT = 0.012; // radians
+  function fromStand(w, h, C, u) {
+    const c = C.cam(u); const k = C.attack(u); const live = 1 - smooth(6, 14, u - C.goalF); const front = C.front(u); // (after a goal it goes in on the scorer)
+    const f = clamp(w * WIDE, h * lerp(DEEP[0], DEEP[1], 1 - smooth(0.8, 1.15, w / h)), h * MOST) * c.zoom; const half = Math.atan(h / 2 / f);
+    const low = lesser(front + ROOM, H + LINE, 3);
+    const from = (x) => {
+      const px = W / 2 + (x - W / 2) * SEAT.slide; const py = H + SEAT.back; const l = Math.hypot(x - px, c.ty - py); const fx = (x - px) / l; const fy = (c.ty - py) / l; // which way he looks, level
+      const down = (y) => Math.atan2(SEAT.up, (x - px) * fx + (y - py) * fy); // how far down he looks at the grass y m across the pitch
+      const tilt = Math.atan2(SEAT.up, l); const d = SEAT.up / Math.tan(lerp(tilt, lesser(greater(tilt, down(low) - half, SOFT), down(H + GRASS) - half, SOFT), live));
+      return camera(w, h, px, py, SEAT.up, px + fx * d, py + fy * d, 0, f);
+    };
+    let x = c.tx; let cam = from(x); if (live <= 0) return cam;
+    const near = smooth(42, 18, k.away) * live;
+    if (near > 0 && cam.at(k.gx + k.dir * 2.6, 34, 0)) { // px of the goal outside
+      const out = beyond(k.dir > 0 ? cam.X - w * 0.965 : w * 0.035 - cam.X, 16);
+      if (out > 0) { x += (k.dir * out * near) / cam.S; cam = from(x); }
+    }
+    cam.at(k.gx - k.dir * k.away, front, 0); const off = cam.X - w / 2; const out = beyond(Math.abs(off) - w * ASIDE, 30);
+    return out > 0 ? from(x + (Math.sign(off) * out * live) / cam.S) : cam;
+  }
+
   function create({ canvas, photo, calm }) {
     const ctx = canvas.getContext('2d', { alpha: false });
     let w = 0; let h = 0; let dpr = 1; let step = 0; let balls = null;
@@ -70,21 +103,6 @@
     };
 
     // ---------- cameras ----------
-    // From the main stand. The scene says what to look at (C.cam); the shape of the picture may ask for more: the goal
-    // under attack is always all of it in the picture, and a tall picture shows the stand rather than empty grass.
-    function fromStand(C, u) {
-      const c = C.cam(u); const k = C.attack(u); const { zoom } = c; let x = c.tx; let y = c.ty;
-      const tall = 1 - smooth(1.1, 1.75, w / h); const narrow = 1 - smooth(0.8, 1.15, w / h); const live = 1 - smooth(6, 14, u - C.goalF); // (after a goal it goes in on the scorer)
-      y -= 10 * tall * live * (1 - smooth(36, 56, C.ballY(u)));
-      const f = Math.max(w * 1.52, h * lerp(2.05, 1.55, narrow)) * zoom;
-      const from = () => camera(w, h, W / 2 + (x - W / 2) * 0.62, H + 41, 31, x, y, 0.7, f);
-      const cam = from(); const near = smooth(42, 18, k.away) * live;
-      if (near <= 0 || !cam.at(k.gx + k.dir * 2.6, 34, 0)) return cam;
-      const over = k.dir > 0 ? cam.X - w * 0.965 : w * 0.035 - cam.X; // px of the goal outside
-      if (over <= 0) return cam;
-      x += (k.dir * over * near) / cam.S;
-      return from();
-    }
     function fromGoal(C, u, r) {
       const k = smooth(C.goal.f0 - 12, C.goalF + 6, u); const [x, y] = r.at(u);
       return camera(w, h, r.cam[0], r.cam[1], r.cam[2], x, y, lerp(1.7, 1.35, k), Math.max(h, w * 0.5) * 1.42 * lerp(0.94, 1.12, k));
@@ -179,7 +197,7 @@
     const deeper = (a, b) => b.z - a.z;
     function draw(C, u, { replay = null, now = 0 }) {
       const since = (u - C.goalF) / 10; // s since the goal
-      const cam = replay ? fromGoal(C, u, replay) : fromStand(C, u);
+      const cam = replay ? fromGoal(C, u, replay) : fromStand(w, h, C, u);
       if (!replay && !calm && since > 0.05 && since < 0.5) { const a = (0.5 - since) * 0.18; cam.px += Math.sin(now * 71) * a; cam.pz += Math.sin(now * 57) * a; }
       const b = C.ball(u, B3); const seen = C.ballSeen(u);
       const { goal } = C; const scored = goal && since > 0;
@@ -243,7 +261,7 @@
     return { build, resize, warm, draw, wipe, quality, dispose };
   }
 
-  const api = { create, CUT, SCALES };
+  const api = { create, fromStand, CUT, SCALES };
   if (isNode) module.exports = api;
   else { root.View = root.View || {}; root.View.Stage = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

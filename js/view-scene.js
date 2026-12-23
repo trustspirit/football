@@ -15,7 +15,8 @@
 //     C.shots              [{ f0, f1, ev, p, keeper }] struck at f0, over at f1 (the line, a hand, a post, a leg)
 //     C.focus[f]           the man to name
 //     C.cam(u)             { tx, ty, zoom } for the main camera; C.replays [{ from, to, cam, at(u) }] for goals
-//     C.attack(u)          the goal the ball is nearer to: { gx, dir, away (m from its line) }; C.ballY(u): how far across
+//     C.attack(u)          the goal the ball is nearer to: { gx, dir, away (m from its line) }; C.front(u): how far across the
+//                          pitch, towards the main stand, the ball comes about now
 //     C.dead               [{ from, kick, type }] while the ball was dead before a restart
 //     C.takers             [{ p, type, a, kick, b }] who takes a set piece or a throw-in: from a to b he is not where the
 //                          record has him, but where one stands and runs up to take it
@@ -908,17 +909,17 @@
       for (let i = -1; i <= 9; i++) { const j = clamp(f + i, 0, n - 1); x += lookX[j]; y += lookY[j]; }
       x /= 11; y /= 11; ahead[f] = x;
       const dir = x > W / 2 ? 1 : -1; const gx = dir > 0 ? W : 0; const near = smooth(44, 14, Math.abs(gx - x));
-      x = lerp(x, gx - dir * 11, near * 0.55); y = lerp(y, MID, 0.35 + near * 0.15); let z = lerp(1, 1.2, near);
+      x = lerp(x, gx - dir * 11, near * 0.55); y = lerp(y, lerp(42, 36, near), 0.5); let z = lerp(1, 1.2, near);
       let loose = false;
       if (goal && f > goalF + 1) { // wide for the goal, then in on the scorer
         const w = smooth(1, 1.7, (f - goalF) / 10); const m = men[goal.p];
         x = lerp(goal.gx - goal.dir * 21, m.x(f), w); y = lerp(33, m.y(f) + 1.5, w); z = lerp(lerp(0.98, 1.75, w), 2.6, smooth(1.3, 2.1, (f - goalF) / 10)); loose = f > goalF + 8;
       }
-      tx[f] = clamp(x, loose ? 7 : 20, loose ? 98 : 85); ty[f] = clamp(y, loose ? 5 : 13, loose ? 62 : 43); zoom[f] = z;
+      tx[f] = clamp(x, loose ? 7 : 20, loose ? 98 : 85); ty[f] = clamp(y, 5, 62); zoom[f] = z;
     }
     const near = gauss(ahead, 4.5); const side = { gx: 0, dir: 1, away: 0 };
     const attack = (u) => { const x = lin(near, u); side.dir = x > W / 2 ? 1 : -1; side.gx = side.dir > 0 ? W : 0; side.away = Math.abs(side.gx - x); return side; };
-    const ys8 = gauss(r.by.map((v) => clamp(v, 0, H)), 8);
+    const front = gauss(lookY.map((_, f) => { let y = 0; for (let i = -13; i <= 13; i++) y = Math.max(y, lookY[clamp(f + i, 0, n - 1)]); return y; }), 7); // (a little before it gets there, and until it has left)
     const gxs = gauss(tx, 4.5); const gys = gauss(ty, 4.5); const gz = gauss(zoom, 5);
     const camOut = { tx: 0, ty: 0, zoom: 1 };
     const cam = (u) => { camOut.tx = lin(gxs, u); camOut.ty = lin(gys, u); camOut.zoom = lin(gz, u); return camOut; };
@@ -936,7 +937,7 @@
     const roll = new Float32Array(n); if (prev) roll[0] = prev.roll[Math.min(prev.n - 1, since)];
     for (let f = 1; f < n; f++) { const d = hidden[f] ? 0 : Math.min(1.6, Math.hypot(r.bx[f] - r.bx[f - 1], r.by[f] - r.by[f - 1]) * 1.7); roll[f] = roll[f - 1] + d * (r.bx[f] < r.bx[f - 1] ? -1 : 1); }
 
-    return { n, a0, u0, u1, a: a0 / 10, scene, men, shots, kicks, goal, goalF, net, focus, replays, roll, hands, dribbles, takers, releases, joy, dead: waits, visible, pose, ball, ballSeen, cam, attack, ballY: (u) => lin(ys8, u) };
+    return { n, a0, u0, u1, a: a0 / 10, scene, men, shots, kicks, goal, goalF, net, focus, replays, roll, hands, dribbles, takers, releases, joy, dead: waits, visible, pose, ball, ballSeen, cam, attack, front: (u) => lin(front, u) };
   }
   const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   function start(source, scene, prev) {

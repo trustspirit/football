@@ -58,6 +58,48 @@ test('held upright, small, and at every quality', () => {
   assert.deepEqual(seen, [2, 1.6, 1.3, 1]); assert.equal(stage.quality.lower(), false);
 });
 
+// Whole matches, as the broadcast shows them: where things are in the picture, for the pictures an iPad, a phone and a
+// wide window have.
+const FILMS = [1, 2, 3].map((seed) => {
+  const m = Engine.create(line(HOME), line(AWAY), seed); m.advance(Infinity);
+  const source = { track: m.track, events: m.events, seed, men, dead: Scenes.deadBalls({ events: m.events, track: m.track }) };
+  const film = Scenes.film({ events: m.events, track: m.track, end: (m.track.n - 1) / 10 }); const list = []; let C = null;
+  for (let p = film.first(); p; p = film.after(p)) { C = Scene.prepare(source, p, p.cut ? null : C); list.push(C); }
+  return list;
+});
+const PICTURES = [[1140, 603], [975, 545], [1312, 795], [800, 690], [374, 520], [1390, 570]];
+const inPlay = (each, step = 2) => { const b = [0, 0, 0]; for (const film of FILMS) for (const C of film) for (let u = C.u0; u < C.u1; u += step) { if (u > C.goalF || !C.ballSeen(u)) continue; C.ball(u, b); if (b[1] < -0.5 || b[1] > 68.5 || b[0] < 0 || b[0] > 105) continue; each(C, u, b); } };
+
+test('the camera keeps play in the picture: the ball, the feet of the man on it and the touchline he runs along', () => {
+  for (const [w, h] of PICTURES) {
+    let n = 0; let low = 0; let high = 0; let aside = 0; let wide = 0; let line = 0; let feet = 0; let had = 0;
+    inPlay((C, u, b) => {
+      const cam = Stage.fromStand(w, h, C, u); n++;
+      assert.ok(cam.at(b[0], b[1], 0)); if (cam.Y > h * 0.96) low++; if (cam.Y < h * 0.06) high++; if (cam.X < 0 || cam.X > w) aside++;
+      if (b[1] > 58) { wide++; cam.at(b[0], 68, 0); if (cam.Y > h * 0.99) line++; }
+      const d = C.dribbles.find((x) => u >= x.a && u <= x.b); if (d) { had++; const m = C.men[d.p]; cam.at(m.x(u), m.y(u), 0); if (cam.Y > h * 0.95) feet++; }
+    });
+    const what = `${w}x${h}`; assert.ok(n > 9000 && wide > 800 && had > 4000, `${n} ${wide} ${had}`);
+    assert.ok(low / n < 0.001, `${what}: the ball at the lower edge or below it ${((100 * low) / n).toFixed(1)} % of play`);
+    assert.ok(feet / had < 0.001, `${what}: the feet of the man on the ball cut off ${((100 * feet) / had).toFixed(1)} % of the time`);
+    assert.ok(line / wide < 0.01, `${what}: play by the near touchline without the line ${((100 * line) / wide).toFixed(1)} %`);
+    assert.ok(high / n < 0.001 && aside / n < (w < h ? 0.03 : 0.005), `${what}: ball too high ${high}, aside ${aside} of ${n}`);
+  }
+});
+
+test('the camera shows the pitch, not the grass in front of it, and moves smoothly', () => {
+  for (const [w, h] of PICTURES) {
+    let n = 0; let front = 0; let most = 0;
+    inPlay((C, u) => { const cam = Stage.fromStand(w, h, C, u); cam.at(C.cam(u).tx, 74.5, 0); n++; if (cam.Y < h) front++; }, 5);
+    assert.ok(front / n < 0.01, `${w}x${h}: more than 6 m of grass in front of the touchline ${((100 * front) / n).toFixed(1)} % of the time`);
+    for (const C of FILMS[0]) {
+      let a = null; let b = null;
+      for (let u = C.u0; u < Math.min(C.u1, C.goalF); u += 0.5) { const c = Stage.fromStand(w, h, C, u); if (a && b) most = Math.max(most, Math.abs(c.fz - 2 * b.fz + a.fz) * c.f); a = b; b = c; }
+    }
+    assert.ok(most < h * 0.004, `${w}x${h}: the picture jerks by ${most.toFixed(2)} px`);
+  }
+});
+
 test('no type is set while the match runs, once a scene has been seen', () => {
   const stage = make(); const C = of('goal'); walk(stage, C, null, 1); assert.ok(notes.text > 0, 'names were set'); reset(); walk(stage, C, null, 1); assert.equal(notes.text, 0);
 });
