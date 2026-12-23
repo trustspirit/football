@@ -16,7 +16,7 @@
 //
 //   Broadcast.watch(quality, report) -> (gapMs, drawMs): called each frame. Too slow twice in a row lowers the
 //     resolution; if no step helps (low power mode holds every page at 30 a second) it is put back and left alone.
-//     report({ fps, low, draw, scale }) every WINDOW frames.
+//     report({ fps, low, draw, scale }) every WINDOW frames.  Broadcast.tally() -> { add(kind, report), sum() }
 (function (root) {
   const isNode = typeof module !== 'undefined' && module.exports;
   const { clamp, lerp, smooth } = isNode ? require('./view-math.js') : root.View.Math;
@@ -113,7 +113,22 @@
     };
   }
 
-  const api = { run, watch, pace, PLAY, STRIKE, AFTER };
+  // The watch's reports of a whole match, by what was on screen: how many frames a second usually, and in slow moments
+  // (the slowest tenth of them), the drawing time, and the lowest resolution.
+  function tally() {
+    const kinds = {}; let scale = Infinity;
+    const at = (list, key, q) => { const l = list.map((x) => x[key]).sort((a, b) => a - b); return l[Math.min(l.length - 1, Math.floor(l.length * q))]; };
+    return {
+      add(kind, r) { (kinds[kind] = kinds[kind] || []).push(r); scale = Math.min(scale, r.scale); },
+      sum() {
+        const out = {};
+        for (const k of Object.keys(kinds)) out[k] = { fps: at(kinds[k], 'fps', 0.5), low: at(kinds[k], 'low', 0.1), draw: at(kinds[k], 'draw', 0.5) };
+        return scale === Infinity ? out : { ...out, scale };
+      },
+    };
+  }
+
+  const api = { run, watch, tally, pace, PLAY, STRIKE, AFTER };
   if (isNode) module.exports = api;
   else root.Broadcast = api;
 })(typeof window !== 'undefined' ? window : globalThis);

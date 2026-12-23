@@ -83,6 +83,12 @@ test('the watch: slow twice in a row lowers the resolution; if that does not hel
   const d = make(); feed(d, 900, 200); assert.equal(d.q.at, 0, 'long pauses are not slowness'); assert.equal(d.lines.length, 0);
 });
 
+test('the tally of a match: usual and slow frames for each kind of moment', () => {
+  const t = Broadcast.tally(); assert.deepEqual(t.sum(), {}); const at = (kind, fps, low, draw = 4, scale = 2) => t.add(kind, { fps, low, draw, scale });
+  for (let k = 0; k < 20; k++) at('play', 60, 50 + k % 3); at('play', 60, 12); at('goal', 58, 40, 6); at('goal', 57, 33, 6); at('goal', 40, 31, 8); at('again', 59, 44, 5, 1.6);
+  assert.deepEqual(t.sum(), { play: { fps: 60, low: 50, draw: 4 }, goal: { fps: 57, low: 31, draw: 6 }, again: { fps: 59, low: 44, draw: 5 }, scale: 1.6 });
+});
+
 // ---------- whole matches ----------
 const TV = { engine2: true, broadcast: true, stamina: false };
 const fakeView = (log = []) => ({ Scene, Stage: { CUT: Stage.CUT, create: () => ({ build() {}, resize() {}, warm() {}, wipe() {}, dispose() { log.push('dispose'); }, draw: (C, u, o) => { log.last = { t: C.a + u / 10, replay: !!o.replay }; }, quality: { scale: 2, lower: () => false, best() {} } }) } });
@@ -139,6 +145,13 @@ test('skip, leave and play again, in a scene, in a replay and while it is still 
   }
 });
 
+test('turning the device draws the same moment at once, and leaves the last picture behind the result', async () => {
+  const calls = []; const view = fakeView(); const make = view.Stage.create; view.Stage.create = (o) => ({ ...make(o), resize: () => calls.push('resize'), draw: (C, u) => calls.push(u), wipe: () => calls.push('paper') });
+  const g = createGame(3000, TV, 1, { View: view }); g.Match.start(homeOf(0), awayOf(0)); await g.frame(); calls.length = 0; g.turned(); assert.deepEqual(calls, ['resize', 'paper'], 'while the match is computed');
+  await until(g, () => g.Match.debug().tv && g.Match.debug().tv.u > 20); const { u } = g.Match.debug().tv; calls.length = 0; g.turned(); assert.deepEqual(calls, ['resize', u]); assert.equal(g.Match.debug().tv.u, u);
+  g.byId['#skip'].handlers.click(); await until(g, g.finished, 600); calls.length = 0; g.turned(); assert.deepEqual(calls, []);
+});
+
 test('next scene: a button of its own in place of the speeds, which come back with today\'s screen', async () => {
   const g = createGame(3000, TV, 0, { View: fakeView() }); g.Match.start(homeOf(0), awayOf(0)); await until(g, () => g.Match.debug().tv && g.Match.debug().tv.t > 0); const a = g.Match.debug().tv.t; assert.equal(g.byId['#tv-next'].hidden, false); assert.equal(g.byId['#speeds'].hidden, true);
   g.byId['#tv-next'].handlers.click(); for (let k = 0; k < 45; k++) await g.frame(); assert.ok(g.Match.debug().tv.t > a + 5); g.byId['#back'].handlers.click(); assert.equal(g.byId['#tv-next'].hidden, true); assert.equal(g.byId['#speeds'].hidden, false);
@@ -159,6 +172,13 @@ test('with the classic engine, or switched off, the screen is today\'s', async (
 test('the real picture in the real match screen: a minute of it, with the numbers shown', async () => {
   reset(); const g = createGame(3000, { ...TV, meter: true }); g.Match.start(homeOf(0), awayOf(0)); for (let k = 0; k < 900; k++) await g.frame();
   assert.deepEqual(g.errors, []); assert.deepEqual(notes.bad, []); assert.equal(notes.depth, 0); assert.ok(notes.fills > 100000); assert.match(g.byId['#tv-meter'].textContent, /초당 \d+장.*느린 순간 \d+장.*그리기.*해상도/); assert.equal(g.byId['#tv-meter'].hidden, false);
+});
+
+test('with the numbers on, the result screen sums them up; without, it says nothing', async () => {
+  for (const meter of [true, false]) {
+    const g = createGame(3000, { ...TV, meter }, 0, { View: fakeView() }); g.Match.start(homeOf(0), awayOf(0)); await until(g, () => g.Match.debug().tv && g.Match.debug().tv.replaying); await until(g, () => !g.Match.debug().tv.replaying); g.byId['#skip'].handlers.click(); await until(g, g.finished, 600);
+    const el = g.byId['#res-meter']; assert.equal(el.hidden, !meter); if (meter) assert.match(el.textContent, /^성능: 평소 30장 \(느린 순간 30장\), 골 30장 \(30장\), 다시 보기 30장 \(30장\), 그리기 0\.0ms, 해상도 2\.0배$/);
+  }
 });
 
 test('both switches are in the settings, and off until chosen', () => {

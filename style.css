@@ -1141,6 +1141,8 @@ body.is-playing { position: fixed; inset: 0; width: 100%; }
 .tv__tag[hidden], .tv__meter[hidden] { display: none; }
 .tv__meter { position: absolute; right: 14px; top: 14px; padding: 4px 10px; background: var(--ink); color: var(--paper); font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tv__meter:empty { display: none; }
+.result__meter { flex: 1 1 100%; word-break: keep-all; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+.result__meter[hidden] { display: none; }
 /* the scorer: his card slides up after a goal */
 .tv__card {
   position: absolute;

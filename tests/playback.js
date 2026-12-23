@@ -71,7 +71,9 @@ function createGame(seed, options = {}, perfStep = 0, over = {}) {
   const speedButtons = [1, 2, 4].map((s) => { const b = stubElement(); b.dataset.speed = String(s); return b; });
   const errors = [];
   const stored = {};
-  const win = { addEventListener() {}, scrollTo() {}, localStorage: { getItem: (k) => (k in stored ? stored[k] : null), setItem: (k, v) => { stored[k] = String(v); } } };
+  const sized = []; // who wants to know of another size
+  const ResizeObserver = class { constructor(fn) { sized.push(fn); } observe() {} };
+  const win = { addEventListener() {}, scrollTo() {}, ResizeObserver, localStorage: { getItem: (k) => (k in stored ? stored[k] : null), setItem: (k, v) => { stored[k] = String(v); } } };
   const doc = {
     body: stubElement(),
     querySelector: (s) => byId[s] || (byId[s] = s === '#tv-canvas' ? Object.assign(Canvas.canvas(), { hidden: false }) : stubElement()),
@@ -85,6 +87,7 @@ function createGame(seed, options = {}, perfStep = 0, over = {}) {
   const env = {
     window: win,
     document: doc,
+    ResizeObserver,
     Math: math,
     performance: { now: () => (clock.perf = (clock.perf || 0) + perfStep) + clock.now },
     requestAnimationFrame: (cb) => { clock.raf.push(cb); return 0; },
@@ -123,6 +126,7 @@ function createGame(seed, options = {}, perfStep = 0, over = {}) {
   return {
     Match: win.Match, frame, errors, byId, sounds,
     waiting: () => clock.raf.length + clock.timeouts.length,
+    turned: () => sized.forEach((fn) => fn()), // the pitch has another size
     flags: () => Flags.list(win.localStorage), win,
     setSpeed: (s) => speedButtons.find((b) => b.dataset.speed === String(s)).handlers.click(),
     finished: () => byId['#result'] && byId['#result'].hidden === false,

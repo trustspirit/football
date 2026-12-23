@@ -2034,6 +2034,7 @@
     const res = e2.result();
     if (!res) return;
     if (tv) restTv();
+    sumUp();
     // the result screen keeps the events and the stats, not the position track
     result = { ...res, track: null };
     disposeE2();
@@ -2119,8 +2120,11 @@
     const end = (track.n - 1) / 10;
     const source = { track, events: match.events, seed: match.seed, men };
     tv.stage.build({ home: teams.home.name, away: teams.away.name });
-    tv.watch = Broadcast.watch(tv.stage.quality, ({ fps, low, draw: ms, scale }) => {
-      if (!$('#tv-meter').hidden) $('#tv-meter').textContent = `초당 ${fps}장, 느린 순간 ${low}장, 그리기 ${ms.toFixed(1)}ms, 해상도 ${scale.toFixed(1)}배`;
+    tv.tally = Broadcast.tally();
+    tv.watch = Broadcast.watch(tv.stage.quality, (r) => {
+      const { C, u, replaying } = tv.run;
+      tv.tally.add(replaying ? 'again' : C && u > C.goalF ? 'goal' : 'play', r);
+      if (!$('#tv-meter').hidden) $('#tv-meter').textContent = `초당 ${r.fps}장, 느린 순간 ${r.low}장, 그리기 ${r.draw.toFixed(1)}ms, 해상도 ${r.scale.toFixed(1)}배`;
     });
     tv.run = Broadcast.run({
       stage: tv.stage, end, scenes: Scenes.pick({ events: match.events, end }),
@@ -2130,6 +2134,16 @@
       onEnd: finishE2,
       onError: failTv,
     });
+  }
+
+  // The numbers of the whole match, on the result screen (with 성능 표시 on).
+  function sumUp() {
+    const el = $('#res-meter');
+    const { play, goal, again, scale } = tv && tv.tally && Options.get('meter') ? tv.tally.sum() : {};
+    el.hidden = !play;
+    if (!play) return;
+    const kind = (name, k, slow = '') => (k ? `, ${name} ${k.fps}장 (${slow}${k.low}장)` : '');
+    el.textContent = `성능: ${kind('평소', play, '느린 순간 ').slice(2)}${kind('골', goal)}${kind('다시 보기', again)}, 그리기 ${Math.max(...[play, goal, again].filter(Boolean).map((k) => k.draw)).toFixed(1)}ms, 해상도 ${scale.toFixed(1)}배`;
   }
 
   // The scenes have reached t: what has happened by then is announced, the clock and the ball's sounds follow.
@@ -2516,8 +2530,11 @@
     new ResizeObserver(() => {
       pxPerM = ($('#pitch').clientWidth || 1155) / W;
       if (!tv) { draw(); return; }
-      tv.stage.resize(); // (which empties the canvas: the same moment again at once)
-      if (tv.run) tv.run.redraw();
+      if (tv.run && tv.run.over) return; // the last picture, behind the result: stretched rather than gone
+      try {
+        tv.stage.resize(); // (which empties the canvas: the same moment again at once)
+        if (tv.run) tv.run.redraw(); else tv.stage.wipe(View.Stage.CUT, 'home');
+      } catch (err) { failTv(err); }
     }).observe($('#pitch'));
   }
   $('#back').addEventListener('click', leave);
