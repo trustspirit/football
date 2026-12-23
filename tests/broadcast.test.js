@@ -11,68 +11,90 @@ const Scene = require('../js/view-scene.js');
 const Scenes = require('../js/scenes.js');
 
 // ---------- the running order ----------
-const SCENES = [{ a: 10, b: 16 }, { a: 30, b: 37, goal: true }, { a: 50, b: 54 }];
-const prepare = (s) => {
-  const n = Math.round((s.b - s.a) * 10) + 1; const shot = { f0: 24, f1: 30, ev: { side: 'away' } };
-  return { a: s.a, b: s.b, n, shots: [shot], goal: s.goal ? shot : null, goalF: s.goal ? 30 : Infinity, replays: s.goal ? [{ from: 2, to: 44 }] : [], scene: s };
+// pieces: 10..16 a cut, 16..30 on from it, 30..37 on from that with a goal, 50..54 after a cut
+const PIECES = [{ a: 10, b: 16, cut: true, seam: true }, { a: 16, b: 30, cut: false, seam: true }, { a: 30, b: 37, cut: false, seam: false, goal: true }, { a: 50, b: 54, cut: true, seam: false }];
+const prepared = (s) => { // (as Scene.prepare: from 5 s before a piece that goes on from another)
+  const a = s.cut ? s.a : s.a - 5; const u0 = Math.round((s.a - a) * 10); const u1 = Math.round((s.b - a) * 10); const shot = { f0: u0 + 24, f1: u0 + 30, ev: { side: 'away', type: s.goal ? 'goal' : 'miss' } }; const shots = s.goal || s.shot ? [shot] : [];
+  return { a, u0, u1, n: u1 + 1 + (s.seam ? 50 : 0), shots, dead: s.dead || [], goal: s.goal ? shot : null, goalF: s.goal ? shot.f1 : Infinity, replays: s.goal ? [{ from: u0 + 2, to: u0 + 44 }] : [], scene: s };
 };
-function show(over = {}) {
-  const seen = { draws: [], times: [], replays: [], ends: 0, errors: [], wipes: [] };
-  const stage = { warm() {}, draw: (C, u, o) => seen.draws.push({ a: C.a, u, replay: !!o.replay, wipe: null }), wipe: (k) => { seen.wipes.push(k); if (seen.draws.length) seen.draws[seen.draws.length - 1].wipe = k; } };
-  const run = Broadcast.run({ stage, scenes: SCENES, end: 60, prepare, onTime: (t, quiet) => seen.times.push({ t, quiet }), onReplay: (on) => seen.replays.push(on), onEnd: () => { seen.ends++; }, onError: (e, t) => seen.errors.push({ e, t }), ...over });
+const orderOf = (list) => ({ first: () => list[0] || null, after: (p) => list[list.indexOf(p) + 1] || null, skip: (t) => list.find((p) => p.a > t + 1) || null });
+function show(over = {}, list = PIECES) {
+  const seen = { draws: [], times: [], replays: [], ends: 0, errors: [], works: [] };
+  const stage = { warm() {}, draw: (C, u, o) => seen.draws.push({ a: C.scene.a, t: C.a + u / 10, u: u - C.u0, replay: !!o.replay, wipe: null }), wipe: (k) => { if (seen.draws.length) seen.draws[seen.draws.length - 1].wipe = k; } };
+  const start = (p, prev) => { const w = { p, prev, left: 12, asked: [], step(ms) { w.asked.push(ms); w.left = ms === Infinity ? 0 : w.left - 1; return w.left > 0 ? null : prepared(p); } }; seen.works.push(w); return w; };
+  const run = Broadcast.run({ stage, order: orderOf(list), end: 60, start, speed: () => 1, onTime: (t, quiet) => seen.times.push({ t, quiet }), onReplay: (on) => seen.replays.push(on), onEnd: () => { seen.ends++; }, onError: (e, t) => seen.errors.push({ e, t }), ...over });
   const play = (sec, dt = 1 / 60) => { for (let k = 0; k < Math.round(sec / dt) && !seen.ends; k++) run.frame(dt, 0); };
-  return { run, seen, stage, play };
+  const until = (f) => { for (let k = 0; k < 9000 && !f(); k++) run.frame(1 / 60, 0); assert.ok(f()); };
+  return { run, seen, stage, play, until, last: () => seen.draws[seen.draws.length - 1] };
 }
 
-test('the scenes follow each other, a goal is shown again, and the time on the clock only goes on', () => {
+test('piece after piece, a goal shown again, and the time on the clock only goes on', () => {
   const { seen, play, run } = show(); play(60);
   assert.equal(seen.ends, 1); assert.deepEqual(seen.errors, []);
-  const order = seen.draws.map((d) => `${d.a}${d.replay ? 'r' : ''}`).filter((k, i, l) => k !== l[i - 1]); assert.deepEqual(order, ['10', '30', '30r', '50']);
+  assert.deepEqual(seen.draws.map((d) => `${d.a}${d.replay ? 'r' : ''}`).filter((k, i, l) => k !== l[i - 1]), ['10', '16', '30', '30r', '50']);
   for (let i = 1; i < seen.times.length; i++) assert.ok(seen.times[i].t >= seen.times[i - 1].t, `${seen.times[i - 1].t} then ${seen.times[i].t}`);
-  // between the scenes it is told quietly, in them aloud, and nothing at all while a goal is shown again
-  for (const { t, quiet } of seen.times) assert.equal(quiet, !SCENES.some((s) => t > s.a && t <= s.b), `${t} ${quiet}`);
+  for (const { t, quiet } of seen.times) assert.equal(quiet, !(t > 10 && t <= 37) && !(t > 50 && t <= 54), `${t} ${quiet}`); // (aloud in play, quietly over what is left out, nothing in a replay)
   assert.equal(seen.times[seen.times.length - 1].t, 60); assert.deepEqual(seen.replays.filter((on, i, l) => on !== l[i - 1]), [false, true, false]);
   assert.equal(run.over, true); const n = seen.draws.length; run.frame(0.02, 0); assert.equal(seen.draws.length, n, 'nothing after the end');
 });
 
-test('the picture changes only while the paper covers it', () => {
-  const { seen, play } = show(); play(60);
-  for (let i = 1; i < seen.draws.length; i++) { const p = seen.draws[i - 1]; const d = seen.draws[i]; if (p.a !== d.a || p.replay !== d.replay) { assert.equal(d.wipe, Stage.CUT); assert.equal(p.wipe, Stage.CUT, 'the covered picture stands for a frame before the work is done'); } }
-  assert.equal(seen.draws[0].wipe, Stage.CUT);
+test('a seam: no paper, no pause, and time goes on evenly; a cut: only while the paper covers the picture', () => {
+  const { seen, play } = show(); play(60); let seams = 0; let cuts = 0;
+  for (let i = 1; i < seen.draws.length; i++) {
+    const p = seen.draws[i - 1]; const d = seen.draws[i]; if (p.a === d.a && p.replay === d.replay) continue;
+    if (!d.replay && !p.replay && d.a !== 50) { seams++; assert.equal(d.wipe, null); assert.ok(d.t > p.t && d.t - p.t < 0.03, `${p.t} then ${d.t}`); } else { cuts++; assert.equal(d.wipe, Stage.CUT); assert.equal(p.wipe, Stage.CUT, 'the covered picture stands for a frame before the work is done'); }
+  }
+  assert.equal(seams, 2); assert.equal(cuts, 2); assert.equal(seen.draws[0].wipe, Stage.CUT);
+});
+
+test('the next piece is prepared ahead, a few milliseconds a frame, from the one before', () => {
+  const { seen, play } = show(); play(60); assert.deepEqual(seen.works.map((w) => w.p.a), [10, 16, 30, 50]);
+  for (const w of seen.works) { assert.ok(w.asked.every((ms) => ms <= 16), `${w.p.a}: ${Math.max(...w.asked)} ms at once`); assert.equal(!!w.prev, !w.p.cut); if (w.prev) assert.equal(w.prev.scene, PIECES[PIECES.indexOf(w.p) - 1]); }
+  const late = show({}, [{ a: 10, b: 10.6, cut: true, seam: true }, { a: 10.6, b: 20, cut: false, seam: false }]); late.play(12); assert.equal(late.seen.ends, 1); assert.ok(late.seen.works[1].asked.includes(Infinity) || late.seen.works[1].left === 0, 'if it is not ready in time it is finished on the spot');
 });
 
 test('lively in the build-up, slower from just before the strike, slow motion when shown again', () => {
   const { seen, play } = show(); play(60); const pace = (a, replay, u0, u1) => { const d = seen.draws.filter((x) => x.a === a && x.replay === replay && x.u >= u0 && x.u <= u1); return (d[d.length - 1].u - d[0].u) / 10 / ((d.length - 1) / 60); };
-  assert.ok(Math.abs(pace(30, false, 4, 14) - Broadcast.PLAY) < 0.02, `build-up ${pace(30, false, 4, 14)}`); assert.ok(Math.abs(pace(30, false, 23, 30) - Broadcast.STRIKE) < 0.03, `strike ${pace(30, false, 23, 30)}`);
-  assert.ok(Math.abs(pace(30, false, 38, 60) - Broadcast.AFTER) < 0.03, `after ${pace(30, false, 38, 60)}`); assert.ok(Broadcast.PLAY >= 1.24, 'at least as fast as life for men this large'); assert.ok(Math.abs(pace(30, true, 24, 32) - 0.3) < 0.03, `again ${pace(30, true, 24, 32)}`);
+  assert.ok(Math.abs(pace(16, false, 4, 100) - Broadcast.PLAY) < 0.02, `play ${pace(16, false, 4, 100)}`); assert.ok(Math.abs(pace(30, false, 23, 30) - Broadcast.STRIKE) < 0.03, `strike ${pace(30, false, 23, 30)}`);
+  assert.ok(Math.abs(pace(30, true, 24, 32) - 0.3) < 0.03, `again ${pace(30, true, 24, 32)}`); assert.ok(Broadcast.PLAY >= 1.24, 'at least as fast as life for men this large');
 });
 
-test('a frame that comes 5 s late moves the scene on by a tenth of a second at most', () => {
-  const { run, seen, play } = show(); play(3); const u = seen.draws[seen.draws.length - 1].u; run.frame(5, 0); assert.ok(seen.draws[seen.draws.length - 1].u - u <= 1.51);
+test('a chosen speed is for open play: near a shot it is given up in time, and a long wait goes by quicker', () => {
+  const list = [{ a: 0, b: 30, cut: true, seam: false, dead: [{ from: 100, kick: 180 }] }, { a: 40, b: 60, cut: true, seam: false, shot: true }]; const { seen, play } = show({ speed: () => 4 }, list); play(60); assert.equal(seen.ends, 1);
+  const pace = (a, u0, u1) => { const d = seen.draws.filter((x) => x.a === a && x.u >= u0 && x.u <= u1); return (d[d.length - 1].u - d[0].u) / 10 / ((d.length - 1) / 60); };
+  assert.ok(Math.abs(pace(0, 30, 95) - 4 * Broadcast.PLAY) < 0.2, `open play ${pace(0, 30, 95)}`); assert.ok(pace(0, 125, 150) > 1.8 * 4 * Broadcast.PLAY, `waiting ${pace(0, 125, 150)}`); assert.ok(Math.abs(pace(40, 23, 30) - Broadcast.STRIKE) < 0.05, `strike ${pace(40, 23, 30)}`); assert.ok(Math.abs(pace(40, 80, 150) - 4 * Broadcast.PLAY) < 0.3, `after it ${pace(40, 80, 150)}`);
 });
 
-test('next: on to the next scene behind the paper, also out of a replay; two taps are one', () => {
-  const { run, seen, play } = show(); play(2); run.next(); run.next(); play(1); assert.equal(seen.draws[seen.draws.length - 1].a, 30);
-  const while_ = (f) => { for (let k = 0; k < 6000 && f(); k++) run.frame(1 / 60, 0); }; while_(() => !seen.draws[seen.draws.length - 1].replay); play(1.2); assert.ok(run.replaying); run.next(); play(1.2);
-  assert.equal(seen.draws[seen.draws.length - 1].a, 50); assert.equal(run.replaying, false); play(1); run.next(); play(2); assert.equal(seen.ends, 1); assert.equal(seen.times[seen.times.length - 1].t, 60);
+test('a frame that comes 5 s late moves things on by a tenth of a second at most', () => {
+  const { run, play, last } = show(); play(3); const { t } = last(); run.frame(5, 0); assert.ok(last().t - t <= 0.151);
+});
+
+test('next: on to the next shot behind the paper, also out of a replay; two taps are one', () => {
+  const { run, seen, play, until, last } = show(); play(2); run.next(); run.next(); play(1.6); assert.equal(last().a, 16); until(() => run.replaying && !run.wiping); run.next(); play(1.6);
+  assert.equal(last().a, 50); assert.equal(run.replaying, false); play(0.2); run.next(); play(2); assert.equal(seen.ends, 1); assert.equal(seen.times[seen.times.length - 1].t, 60);
 });
 
 test('next, asked for while the paper is still opening, comes as soon as it has', () => {
-  const { run, seen, play } = show(); play(0.1); assert.ok(run.wiping); run.next(); play(1.6); assert.equal(seen.draws[seen.draws.length - 1].a, 30); play(1); assert.equal(seen.draws[seen.draws.length - 1].a, 30, 'one tap, one scene');
+  const { run, play, last } = show({}, [{ a: 10, b: 30, cut: true, seam: false }, { a: 40, b: 60, cut: true, seam: false }, { a: 70, b: 90, cut: true, seam: false }]); play(0.35); assert.ok(run.wiping); run.next(); play(1.8); assert.equal(last().a, 40); play(1); assert.equal(last().a, 40, 'one tap, one scene');
 });
 
 test('the time on screen goes back with a replay, and stopping stops everything', () => {
-  const { run, seen, play } = show(); for (let k = 0; k < 6000 && !run.replaying; k++) run.frame(1 / 60, 0); play(0.7); assert.ok(run.t < 34, `${run.t}`); assert.ok(run.live >= 36, `${run.live}`);
+  const { run, seen, play, until } = show(); until(() => run.replaying && !run.wiping); assert.ok(run.t < 34, `${run.t}`); assert.ok(run.live >= 36, `${run.live}`);
   run.stop(); const n = seen.draws.length; const t = seen.times.length; play(3); run.next(); assert.equal(seen.draws.length, n); assert.equal(seen.times.length, t); assert.equal(seen.ends, 0);
 });
 
 test('a drawing that fails is reported once, with the time the match had reached', () => {
   const s = show(); s.play(4); s.stage.draw = () => { throw new Error('no picture'); }; s.play(1);
-  assert.equal(s.seen.errors.length, 1); assert.equal(s.seen.errors[0].e.message, 'no picture'); assert.ok(s.seen.errors[0].t > 12 && s.seen.errors[0].t < 16, `${s.seen.errors[0].t}`); assert.equal(s.seen.ends, 0);
-  const bad = show({ prepare: () => { throw new Error('no scene'); } }); bad.play(1); assert.equal(bad.seen.errors.length, 1);
+  assert.equal(s.seen.errors.length, 1); assert.equal(s.seen.errors[0].e.message, 'no picture'); assert.ok(s.seen.errors[0].t > 12 && s.seen.errors[0].t < 17, `${s.seen.errors[0].t}`); assert.equal(s.seen.ends, 0);
+  const bad = show({ start: () => ({ step() { throw new Error('no scene'); } }) }); bad.play(1); assert.equal(bad.seen.errors.length, 1);
 });
 
-test('a match without a single scene just ends', () => { const { seen, play } = show({ scenes: [] }); play(3); assert.equal(seen.ends, 1); assert.deepEqual(seen.times, [{ t: 60, quiet: true }]); });
+test('a match without a single piece just ends', () => { const { seen, play } = show({}, []); play(3); assert.equal(seen.ends, 1); assert.deepEqual(seen.times, [{ t: 60, quiet: true }]); });
+
+test('the two orders: the whole match, or its shots only', () => {
+  const scenes = [{ a: 20, b: 30 }, { a: 50, b: 60 }]; const h = Broadcast.highlights(scenes); assert.equal(h.first(), scenes[0]); assert.equal(h.after(scenes[0]), scenes[1]); assert.equal(h.after(scenes[1]), null); assert.equal(h.skip(5, scenes[0]), scenes[1]);
+  const film = { first: () => 'first', after: (p) => `after ${p}`, at: (t) => `at ${t}` }; const w = Broadcast.whole(film, scenes); assert.equal(w.first(), 'first'); assert.equal(w.after('x'), 'after x'); assert.equal(w.skip(3), 'at 20'); assert.equal(w.skip(25), 'at 50'); assert.equal(w.skip(55), null);
+});
 
 test('the watch: slow twice in a row lowers the resolution; if that does not help, it is put back', () => {
   const make = () => { const q = { at: 0, get scale() { return [2, 1.6, 1.3, 1][q.at]; }, lower() { if (q.at === 3) return false; q.at++; return true; }, best() { q.at = 0; } }; const lines = []; return { q, lines, watch: Broadcast.watch(q, (s) => lines.push(s)) }; };
@@ -96,13 +118,13 @@ const marked = (g) => logLines(g).filter((l) => /^(⚽|🟨|🟥|🔁|하프타�
 const until = async (g, f, n = 40000) => { for (let k = 0; k < n && !f(); k++) await g.frame(); assert.ok(f(), 'it came to that'); };
 const off = async (n) => { const g = createGame(3000 + n, { ...TV, broadcast: false }); g.setSpeed(4); g.Match.start(homeOf(n), awayOf(n)); await until(g, g.finished); return g; };
 
-test('the same match, watched from the stand: the same score, scorers, cards and result', async () => {
-  for (const n of [0, 3]) {
-    const log = []; const g = createGame(3000 + n, TV, 0, { View: fakeView(log) }); g.Match.start(homeOf(n), awayOf(n)); let last = -1; let events = null;
-    while (!g.finished()) { await g.frame(); const c = parseInt(g.byId['#clock'].textContent, 10); assert.ok(c >= last, `the clock goes back: ${last} ${c}`); last = c; const { match } = g.Match.debug(); if (match) events = match.events; }
+test('the same match, watched from the stand: the same score, scorers, cards and result, all of it or its shots only', async () => {
+  for (const [n, highlights] of [[0, false], [3, false], [3, true]]) {
+    const log = []; const g = createGame(3000 + n, { ...TV, highlights }, 0, { View: fakeView(log) }); g.Match.start(homeOf(n), awayOf(n)); g.setSpeed(4); let last = -1; let events = null; const heard = new Set();
+    while (!g.finished()) { await g.frame(); const c = parseInt(g.byId['#clock'].textContent, 10); assert.ok(c >= last, `the clock goes back: ${last} ${c}`); last = c; heard.add(g.byId['#clock'].textContent); const { match } = g.Match.debug(); if (match) events = match.events; }
     const was = await off(n); assert.deepEqual(g.errors, []); assert.deepEqual(marked(g), marked(was)); assert.equal(g.byId['#sb-home'].textContent, was.byId['#sb-home'].textContent);
     const goals = events.filter((e) => e.type === 'goal').length; assert.equal(g.sounds.filter((s) => s === 'roar').length, goals, 'every goal is heard once'); assert.equal(g.sounds.filter((s) => s === 'whistle').length > 1, true);
-    assert.equal(g.byId['#pitch'].classList.contains('is-tv'), true, 'the last picture stays behind the result'); assert.equal(g.waiting(), 0, 'nothing keeps running');
+    if (!highlights) assert.ok(heard.size > 85, `${heard.size} of the minutes seen`); assert.equal(g.byId['#pitch'].classList.contains('is-tv'), true, 'the last picture stays behind the result'); assert.equal(g.waiting(), 0, 'nothing keeps running');
   }
 });
 
@@ -152,9 +174,10 @@ test('turning the device draws the same moment at once, and leaves the last pict
   g.byId['#skip'].handlers.click(); await until(g, g.finished, 600); calls.length = 0; g.turned(); assert.deepEqual(calls, []);
 });
 
-test('next scene: a button of its own in place of the speeds, which come back with today\'s screen', async () => {
-  const g = createGame(3000, TV, 0, { View: fakeView() }); g.Match.start(homeOf(0), awayOf(0)); await until(g, () => g.Match.debug().tv && g.Match.debug().tv.t > 0); const a = g.Match.debug().tv.t; assert.equal(g.byId['#tv-next'].hidden, false); assert.equal(g.byId['#speeds'].hidden, true);
-  g.byId['#tv-next'].handlers.click(); for (let k = 0; k < 45; k++) await g.frame(); assert.ok(g.Match.debug().tv.t > a + 5); g.byId['#back'].handlers.click(); assert.equal(g.byId['#tv-next'].hidden, true); assert.equal(g.byId['#speeds'].hidden, false);
+test('next shot, and speeds of its own: 1x to begin with, the choice kept; the usual screen has its own', async () => {
+  const g = createGame(3000, TV, 0, { View: fakeView() }); g.setSpeed(4); const on = () => [1, 2, 4].filter((v) => g.speedOn(v)); assert.deepEqual(on(), [4]); g.Match.start(homeOf(0), awayOf(0)); assert.deepEqual(on(), [1]);
+  await until(g, () => g.Match.debug().tv && g.Match.debug().tv.t > 6); const t = () => g.Match.debug().tv.t; const pace = async () => { const a = t(); for (let k = 0; k < 20; k++) await g.frame(); return (t() - a) / (20 * 0.033); }; const one = await pace(); g.setSpeed(2); assert.deepEqual(on(), [2]); const two = await pace(); assert.ok(Math.abs(one - Broadcast.PLAY) < 0.1 && Math.abs(two - 2 * Broadcast.PLAY) < 0.2, `${one} ${two}`);
+  const a = t(); assert.equal(g.byId['#tv-next'].hidden, false); g.byId['#tv-next'].handlers.click(); for (let k = 0; k < 45; k++) await g.frame(); assert.ok(t() > a + 5); g.byId['#back'].handlers.click(); assert.equal(g.byId['#tv-next'].hidden, true); assert.deepEqual(on(), [4]);
 });
 
 test('when the picture fails the match goes on in today\'s screen from the same moment', async () => {
@@ -181,7 +204,7 @@ test('with the numbers on, the result screen sums them up; without, it says noth
   }
 });
 
-test('both switches are in the settings, and off until chosen', () => {
-  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8'); assert.match(html, /data-opt="broadcast"/); assert.match(html, /data-opt="meter"/);
-  const win = {}; new Function('window', 'localStorage', fs.readFileSync(path.join(__dirname, '../js/options.js'), 'utf8'))(win, { getItem: () => null, setItem() {} }); assert.equal(win.Options.get('broadcast'), false); assert.equal(win.Options.get('meter'), false);
+test('the switches are in the settings, and off until chosen', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8'); for (const o of ['broadcast', 'highlights', 'meter']) assert.match(html, new RegExp(`data-opt="${o}"`));
+  const win = {}; new Function('window', 'localStorage', fs.readFileSync(path.join(__dirname, '../js/options.js'), 'utf8'))(win, { getItem: () => null, setItem() {} }); for (const o of ['broadcast', 'highlights', 'meter']) assert.equal(win.Options.get(o), false); assert.equal(win.Options.get('tvSpeed'), 1);
 });

@@ -129,6 +129,7 @@ function createGame(seed, options = {}, perfStep = 0, over = {}) {
     turned: () => sized.forEach((fn) => fn()), // the pitch has another size
     flags: () => Flags.list(win.localStorage), win,
     setSpeed: (s) => speedButtons.find((b) => b.dataset.speed === String(s)).handlers.click(),
+    speedOn: (s) => speedButtons.find((b) => b.dataset.speed === String(s)).classList.contains('is-on'),
     finished: () => byId['#result'] && byId['#result'].hidden === false,
   };
 }

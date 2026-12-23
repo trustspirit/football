@@ -86,8 +86,14 @@
         </li>
         <li>
           <label class="opt">
-            <span class="opt__text"><b>중계 화면</b><small>관중석에서 보는 중계처럼, 모든 슛 장면을 자연스러운 속도로 보여주고 나머지는 건너뛰어요. 새 엔진에서만 되고, 아직 시험 중이에요.</small></span>
+            <span class="opt__text"><b>중계 화면</b><small>킥오프부터 종료까지 관중석에서 보는 중계처럼 보여줘요. 골은 골대 뒤에서 한 번 더 나와요. 새 엔진에서만 되고, 아직 시험 중이에요.</small></span>
             <input type="checkbox" class="switch" data-opt="broadcast">
+          </label>
+        </li>
+        <li>
+          <label class="opt">
+            <span class="opt__text"><b>하이라이트만</b><small>중계 화면에서 슛과 퇴장 장면만 골라 보여줘요.</small></span>
+            <input type="checkbox" class="switch" data-opt="highlights">
           </label>
         </li>
         <li>
@@ -146,7 +152,7 @@
             <button data-speed="2" class="is-on">2×</button>
             <button data-speed="4">4×</button>
           </div>
-          <button id="tv-next" hidden>다음 장면 ▸▸</button>
+          <button id="tv-next" hidden>다음 슛 ▸▸</button>
           <button id="mute" class="ctl-icon" aria-label="사운드 끄기" aria-pressed="false">🔊</button>
           <button id="flag" class="ctl-icon" aria-label="이 장면 이상함" title="이 장면 이상함 — 나중에 그대로 다시 돌려볼 수 있게 표시">⚑</button>
         </div>

@@ -2042,13 +2042,15 @@
   }
 
   // ---------- the broadcast view (js/view*.js; a setting) ----------
-  // The whole match is computed first, behind a sheet of paper, then shown in scenes from the main stand: every shot
-  // and every red card at a natural pace, a goal once more from behind it (js/scenes.js, js/view.js). The clock, the
-  // score, the log and the sounds stay here: they follow the time the scenes reach. If the picture ever fails, the
-  // match goes on in the drawing above from the same moment.
+  // The whole match is computed first, behind a sheet of paper, then shown from the main stand: from the kick-off to
+  // the final whistle, or (another setting) its shots and red cards only; a goal once more from behind it
+  // (js/scenes.js, js/view.js). The clock, the score, the log and the sounds stay here: they follow the time the
+  // picture reaches. If it ever fails, the match goes on in the drawing above from the same moment.
   let tv = null; // { stage, run (Broadcast.run, once the match is computed), watch, fonts, patience }
   const lessMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const FONTS_MS = 1500; // the longest the paper waits for the lettering's fonts
+  let tvSpeed = [1, 2, 4].includes(Options.get('tvSpeed')) ? Options.get('tvSpeed') : 1; // chosen for this view; the drawing above has its own
+  const showSpeed = (v) => document.querySelectorAll('[data-speed]').forEach((b) => b.classList.toggle('is-on', +b.dataset.speed === v));
 
   function openTv() {
     try {
@@ -2058,10 +2060,10 @@
       $('#tv-meter').hidden = !Options.get('meter');
       $('#tv-meter').textContent = '';
       $('#tv-next').hidden = false;
-      $('#speeds').hidden = true;
       const mine = { run: null, watch: null, fonts: !(document.fonts && document.fonts.load), patience: performance.now() + FONTS_MS };
       mine.stage = View.Stage.create({ canvas: $('#tv-canvas'), photo: (id) => Photos.face(PLAYER_BY_ID[id]), calm: lessMotion() });
       tv = mine;
+      showSpeed(tvSpeed);
       tv.stage.resize();
       if (!mine.fonts) {
         Promise.all([document.fonts.load('400 60px Anton', 'GOAL'), document.fonts.load('600 14px "IBM Plex Sans KR"', '손흥민')])
@@ -2075,8 +2077,8 @@
     tv = null;
     $('#pitch').classList.remove('is-tv');
     $('#tv-next').hidden = true;
-    $('#speeds').hidden = false;
     if (!was) return;
+    showSpeed(speed);
     if (was.run) was.run.stop();
     try { if (was.stage) was.stage.dispose(); } catch (_) { /* it failed before */ }
   }
@@ -2094,7 +2096,7 @@
     if (!tv.run) { // the match is computed, a frame's budget at a time
       try {
         tv.stage.wipe(View.Stage.CUT, 'home');
-        if (e2.compute(E2.Player.SKIP_MS) && (tv.fonts || now > tv.patience)) startScenes();
+        if (e2.compute(E2.Player.SKIP_MS) && (tv.fonts || now > tv.patience)) startShow();
       } catch (err) { failTv(err); }
       return;
     }
@@ -2103,11 +2105,12 @@
     if (!tv || tv.run.over) return;
     tv.watch(gap, performance.now() - from);
     const { C, u, replaying, wiping } = tv.run;
+    if (C && C !== tv.C) { tv.C = C; if (C.goal) nameScorer(C); }
     $('#tv-card').classList.toggle('is-on', !!C && !!C.goal && !replaying && !wiping && u > C.goalF + 11.5);
     if (!replaying) crowdTension(now);
   }
 
-  function startScenes() {
+  function startShow() {
     const { match, track } = e2;
     // who is on the pitch at t: the line-ups with the substitutions made by then
     const first = ['home', 'away'].flatMap((side) => teams[side].lineup.map((entry, i) => ({ id: entry.player.id, name: entry.player.short, no: i + 1, gk: entry.slot.role === 'GK', side })));
@@ -2118,7 +2121,8 @@
       return on;
     };
     const end = (track.n - 1) / 10;
-    const source = { track, events: match.events, seed: match.seed, men };
+    const source = { track, events: match.events, seed: match.seed, men, dead: Scenes.deadBalls({ events: match.events, track }) };
+    const scenes = Scenes.pick({ events: match.events, end });
     tv.stage.build({ home: teams.home.name, away: teams.away.name });
     tv.tally = Broadcast.tally();
     tv.watch = Broadcast.watch(tv.stage.quality, (r) => {
@@ -2127,8 +2131,10 @@
       if (!$('#tv-meter').hidden) $('#tv-meter').textContent = `초당 ${r.fps}장, 느린 순간 ${r.low}장, 그리기 ${r.draw.toFixed(1)}ms, 해상도 ${r.scale.toFixed(1)}배`;
     });
     tv.run = Broadcast.run({
-      stage: tv.stage, end, scenes: Scenes.pick({ events: match.events, end }),
-      prepare: (scene) => { const C = View.Scene.prepare(source, scene); if (C.goal) nameScorer(C); return C; },
+      stage: tv.stage, end,
+      order: Options.get('highlights') ? Broadcast.highlights(scenes) : Broadcast.whole(Scenes.film({ events: match.events, track, end }), scenes),
+      start: (piece, from) => View.Scene.start(source, piece, from),
+      speed: () => tvSpeed,
       onTime: reachTv,
       onReplay: (on) => { $('#tv-tag').hidden = !on; },
       onEnd: finishE2,
@@ -2146,7 +2152,7 @@
     el.textContent = `성능: ${kind('평소', play, '느린 순간 ').slice(2)}${kind('골', goal)}${kind('다시 보기', again)}, 그리기 ${Math.max(...[play, goal, again].filter(Boolean).map((k) => k.draw)).toFixed(1)}ms, 해상도 ${scale.toFixed(1)}배`;
   }
 
-  // The scenes have reached t: what has happened by then is announced, the clock and the ball's sounds follow.
+  // The picture has reached t: what has happened by then is announced, the clock and the ball's sounds follow.
   function reachTv(t, hush) {
     const before = e2.t;
     e2.seek(t);
@@ -2472,8 +2478,9 @@
   window.addEventListener('resize', () => { pxPerM = ($('#pitch').clientWidth || 1155) / W; });
   document.querySelectorAll('[data-speed]').forEach((b) => {
     b.addEventListener('click', () => {
-      speed = +b.dataset.speed;
-      document.querySelectorAll('[data-speed]').forEach((x) => x.classList.toggle('is-on', x === b));
+      const v = +b.dataset.speed;
+      if (tv) { tvSpeed = v; Options.set('tvSpeed', v); } else speed = v;
+      showSpeed(v);
     });
   });
   $('#skip').addEventListener('click', () => {
