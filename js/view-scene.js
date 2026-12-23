@@ -388,7 +388,8 @@
   }
 
   // ---------- a scene ----------
-  function* build({ track, events, seed, men: on, dead }, scene, prev) {
+  function* build({ track, events, seed, men: on, dead }, scene, before) {
+    const prev = before && before.a0 + before.n > Math.round(scene.a * 10) ? before : null; // (nothing goes on from a scene that ended before this one)
     const end = (track.n - 1) / 10; const film = scene.who !== undefined; // (a piece of the whole match, not a highlight)
     const wa = prev ? Math.max(prev.a, scene.a - PAD) : scene.a; const wb = scene.seam ? Math.min(end, scene.b + PAD) : scene.b;
     const a0 = Math.round(wa * 10);

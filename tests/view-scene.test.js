@@ -163,6 +163,12 @@ test('at a seam there is nothing to see: men, ball and camera are where they wer
   assert.ok(seams > 100, `${seams} seams`); assert.ok(other / named < 0.01, `another man is named ${other} times in ${named}`); assert.ok(worst.joint[0] < 0.06, `a joint jumps ${worst.joint}`); assert.ok(shows / (seams * 46) < 0.01, `${shows} men not quite where they were`); assert.ok(worst.ball[0] < 0.06, `the ball jumps ${worst.ball}`); assert.ok(worst.look[0] < 0.05, `the camera jumps ${worst.look}`); assert.ok(worst.zoom[0] < 0.005, `the zoom jumps ${worst.zoom}`);
 });
 
+test('a scene does not go on from one that ended long before it: it stands on its own', () => {
+  const { source, scenes } = MATCHES[0]; const [first, second] = scenes; assert.ok(second.a > first.b + 1); const C = Scene.prepare(source, second, Scene.prepare(source, first)); const own = Scene.prepare(source, second);
+  for (const u of [C.u0, (C.u0 + C.u1) / 2, C.u1]) for (const m of C.men) { C.pose(m, u, 0); assert.ok(m.J.every(Number.isFinite), `${m.name} is nowhere at ${u}`); }
+  assert.equal(C.a, own.a); assert.equal(C.n, own.n);
+});
+
 test('a piece can be prepared a little at a time, with the same outcome', () => {
   const { film, source } = FILMS[0]; const a = film.first(); const A = Scene.prepare(source, a); const b = film.after(a); const s = Scene.start(source, b, A); const took = []; let C = null; while (!C) { const t = performance.now(); C = s.step(0); took.push(performance.now() - t); }
   const whole = Scene.prepare(source, b, A); assert.ok(took.length > 30, `${took.length} steps`); took.sort((x, y) => x - y); const all = took.reduce((x, y) => x + y, 0); const long = took[Math.floor(took.length * 0.9)]; assert.ok(long / all < 0.12, `a step is ${((100 * long) / all).toFixed(0)} % of the work`); // (not in ms: the computer may be busy)

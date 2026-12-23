@@ -1,6 +1,6 @@
 // How a finished Engine 2 match is cut for the broadcast view. Times are sim seconds on recorded frames (0.1 s).
-//   Scenes.pick({ events, end }) -> [{ a, b, shots, cards, from, goal }]   the highlights: every shot and every red
-//     card with what led to it; in order, never overlapping, inside 0..end
+//   Scenes.pick({ events, end }) -> [{ a, b, shots, cards, from, goal, cut, seam }]   the highlights: every shot and every
+//     red card with what led to it; in order, never overlapping, inside 0..end; none goes on from the one before
 //     shots   the goal / save / miss events it is for; cards: the red-card fouls
 //     from    'open', or the restart it comes from: 'corner', 'freekick', 'penalty', 'throwin'
 //     goal    one of its shots went in
@@ -41,7 +41,7 @@
         last.b = Math.max(last.b, b);
         (shot ? last.shots : last.cards).push(e);
         last.goal = last.goal || e.type === 'goal';
-      } else scenes.push({ a, b, shots: shot ? [e] : [], cards: shot ? [] : [e], from, goal: e.type === 'goal' });
+      } else scenes.push({ a, b, shots: shot ? [e] : [], cards: shot ? [] : [e], from, goal: e.type === 'goal', cut: true, seam: false });
     });
     return scenes;
   }
