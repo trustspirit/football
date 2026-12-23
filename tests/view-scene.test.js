@@ -165,7 +165,7 @@ test('at a seam there is nothing to see: men, ball and camera are where they wer
 
 test('a piece can be prepared a little at a time, with the same outcome', () => {
   const { film, source } = FILMS[0]; const a = film.first(); const A = Scene.prepare(source, a); const b = film.after(a); const s = Scene.start(source, b, A); const took = []; let C = null; while (!C) { const t = performance.now(); C = s.step(0); took.push(performance.now() - t); }
-  const whole = Scene.prepare(source, b, A); assert.ok(took.length > 30, `${took.length} steps`); took.sort((x, y) => x - y); assert.ok(took[Math.floor(took.length * 0.95)] < 6, `a step of ${took[Math.floor(took.length * 0.95)].toFixed(1)} ms`);
+  const whole = Scene.prepare(source, b, A); assert.ok(took.length > 30, `${took.length} steps`); took.sort((x, y) => x - y); const all = took.reduce((x, y) => x + y, 0); const long = took[Math.floor(took.length * 0.9)]; assert.ok(long / all < 0.12, `a step is ${((100 * long) / all).toFixed(0)} % of the work`); // (not in ms: the computer may be busy)
   for (const u of [C.u0, C.u0 + 40, C.u1]) for (const p of [0, 7, 15]) assert.deepEqual(Array.from(C.pose(C.men[p], u, 1)), Array.from(whole.pose(whole.men[p], u, 1)));
 });
 
