@@ -19,7 +19,8 @@
 //     C.dead               [{ from, kick, type }] while the ball was dead before a restart
 //     C.takers             [{ p, type, a, kick, b }] who takes a set piece or a throw-in: from a to b he is not where the
 //                          record has him, but where one stands and runs up to take it
-//     C.releases           [{ p, f, kind, hand }] a keeper lets go of a ball he held, at f: 'throws', 'rolls' or 'punts' it
+//     C.releases           [{ p, f, kind, hand }] a keeper lets go of a ball he held, at f: 'throws', 'rolls' or 'punts' it,
+//                          or 'drops' it at his feet before he leaves his box
 //     C.joy                how a goal is celebrated (Joy.plan), or null
 //     C.net                where a goal hit the net: { at (s after the line), side, y, z, dx, push[] (100 a second) }
 (function (root) {
@@ -38,6 +39,7 @@
 
   const W = 105; const H = 68; const MID = 34;
   const POST0 = 30.34; const POST1 = 37.66; const BAR = 2.44;
+  const BOX_X = 16.5; const BOX0 = 13.84; const BOX1 = 54.16; // the penalty area
   const SCALE = 1.24; // men are drawn a little larger than life, so they read from the stand
   const RADIUS = 0.19; // so is the ball
   const BALL = 0.15; // its centre above the recorded height
@@ -200,19 +202,33 @@
   }
 
   // Who has it from when to when: at his feet, or in his hands (a keeper in his box, but not from a team-mate's foot).
+  // In the match a keeper may walk out of his box with it. He puts it down before the line (`down`) and goes on with it at
+  // his feet; with no time for that he has it at his feet from the start.
+  const AHEAD = 0.7; // m he holds it in front of him
+  const BACK = 0.6; // m he stands back to keep it inside (pose)
+  const PUT = 6; // frames before that he lets it drop
+  const inside = (r, p, f) => Math.min(BOX_X - (p === 0 ? r.px[p][f] : W - r.px[p][f]), r.py[p][f] - BOX0, BOX1 - r.py[p][f]); // m
   function holdsOf(r, kicks, inHands) { // inHands: he already had it so when this stretch began
     const feet = []; const hands = [];
     for (let f = 0; f < r.n; f++) {
       const p = r.holder[f];
       if (p < 0) continue;
-      const own = p === 0 ? r.px[p][f] < 16.5 : p === 11 && r.px[p][f] > W - 16.5;
+      const own = (p === 0 || p === 11) && inside(r, p, f) > 0;
       const was = hands[hands.length - 1]; const had = feet[feet.length - 1];
       if (was && was.p === p && f - was.b <= 1) { was.b = f; continue; }
       if (had && had.p === p && f - had.b <= 1) { had.b = f; continue; }
       const by = own ? kicks.filter((k) => k.f <= f && k.f > f - 45).pop() : null;
       (own && (f > 0 || inHands !== false) && !(by && by.p !== p && !by.head && (by.p < 11) === (p < 11)) ? hands : feet).push({ p, a: f, b: f });
     }
-    return { feet, hands };
+    const kept = [];
+    for (const h of hands) {
+      let f = h.a; while (f <= h.b && inside(r, h.p, f) > AHEAD - BACK) f++;
+      if (f > h.b) { kept.push(h); continue; }
+      while (f > h.a && inside(r, h.p, f - 1) < AHEAD) f--;
+      if (f - PUT - h.a < 7) { feet.push(h); continue; }
+      kept.push({ ...h, b: f - PUT, down: true }); feet.push({ p: h.p, a: f - PUT + 1, b: h.b, dropped: true });
+    }
+    return { feet: feet.sort((x, y) => x.a - y.a), hands: kept };
   }
 
   // A ball out of the air: met with the head where his head is, and never dropped faster than it falls.
@@ -395,6 +411,7 @@
   function releasesOf(r, hands, kicks, waits, looks) {
     const list = [];
     for (const h of hands) {
+      if (h.down) { list.push({ p: h.p, a: h.a, f: h.b, kind: 'drops', dx: 0, dy: 0, hand: 1, off: null, from: null, spot: null }); continue; }
       const f = h.b; const to = f + 3; if (f < 4 || to > r.n - 3 || waits.some((w) => Math.abs(w.kick - f) < 5) || hands.some((x) => x.a > f && x.a < f + 7)) continue; // (a set piece; or he has it back at once: a scramble)
       const dx = r.bx[to] - r.bx[f]; const dy = r.by[to] - r.by[f]; const d = Math.hypot(dx, dy); if (d < 1) continue; // (put down at his feet)
       let high = 0; for (let k = f; k < Math.min(r.n, f + 25) && (k < f + 3 || r.holder[k] < 0); k++) high = Math.max(high, r.bh[k]);
@@ -430,7 +447,7 @@
     settle(r, shots, sizes);
     const kicks = kicksOf(r, hidden, shots);
     const { feet: holds, hands } = holdsOf(r, kicks, prev && prev.hands.some((q) => q.p === r.holder[0] && since >= q.a && since <= q.b));
-    const arrives = (q) => q.a > 1 && speedOf(r, q.a - 1) > 4 && !hidden[q.a - 1];
+    const arrives = (q) => !q.dropped && q.a > 1 && speedOf(r, q.a - 1) > 4 && !hidden[q.a - 1];
     const traps = holds.filter((q) => arrives(q) && !r.flag(q.p, q.a, Track.JUMP));
     for (const q of traps) { // brought down with the chest: it is there when he meets it, and drops at his feet
       q.chest = recorded[q.a - 1] > 0.95; if (!q.chest) continue; const top = 1.36 * sizes[q.p]; const h0 = r.bh[Math.max(0, q.a - 4)];
@@ -495,7 +512,7 @@
       // towards (dx, dy) from frame a to b, as strongly as w(f) says; which way round is settled once, at frame `at`
       const towards = (at, dx, dy, a, b, w) => { const to = turn[at] + around(Math.atan2(dy, dx) - turn[at]); for (let f = Math.max(0, a); f < Math.min(n, b); f++) turn[f] += (to - turn[f]) * w(f); };
       for (const k of kicks) if (k.p === p) towards(k.f, k.dx, k.dy, k.f - 8, k.f + 9, (f) => 0.6 * Math.exp(-(((f - k.f) / 2.6) ** 2)));
-      for (const l of releases) if (l.p === p) towards(l.f, l.dx, l.dy, l.f - 9, l.f + 9, (f) => 0.95 * Math.exp(-(((f - l.f) / 4) ** 2)));
+      for (const l of releases) if (l.p === p && l.kind !== 'drops') towards(l.f, l.dx, l.dy, l.f - 9, l.f + 9, (f) => 0.95 * Math.exp(-(((f - l.f) / 4) ** 2)));
       if (joy && joy.p === p && joy.still && joy.kind !== 'slide') towards(Math.min(n - 1, joy.f), 0.001, joy.kind === 'siu' ? -1 : 1, joy.f - 4, n, (f) => smooth(joy.f - 4, joy.f + 1, f)); // (to the main stand; he leaps round to it)
       for (const d of dives[p]) { // on the grass as he went down, then up facing the way he dived
         const down = turn[d.f]; d.hx = Math.cos(down); d.hy = Math.sin(down);
@@ -565,6 +582,7 @@
       if (m.gk) for (const k of shots) if (k.keeper === p) m.saves.push({ k, off: null });
       for (const l of releases) {
         if (l.p !== p) continue;
+        if (l.kind === 'drops') { m.moves.push({ kind: 'holdsOut', f: l.f + 3.5, side: 1 }); continue; }
         if (l.kind !== 'punts') { m.moves.push({ kind: l.kind, f: l.f, side: l.hand ? 1 : -1 }); continue; }
         l.spot = [m.x(l.f) + l.dx * 0.66, m.y(l.f) + l.dy * 0.66, 0.5]; m.moves.push({ kind: 'holdsOut', f: l.f, side: 1 });
         m.acts.push({ kind: 'shot', f: l.f, t: l.f / 10, foot: m.foot, dx: l.dx, dy: l.dy, size: 1, px: m.x(l.f), py: m.y(l.f), spot: l.spot });
@@ -641,15 +659,16 @@
     }
     // from both his hands into one, or down onto his foot; then from there into the flight of the record
     const DROP = 3.4; // frames from his hands to his foot
-    function inHand(l, u, o) {
-      pose(men[l.p], u, 0, HELD); const w = l.kind === 'punts' ? 0 : smooth(l.f - 5.5, l.f - 3.6, u); const h = (Body.WL + l.hand) * 3; const e = (Body.EL + l.hand) * 3;
-      for (let j = 0; j < 3; j++) o[j] = lerp(between(HELD, j), HELD[h + j] + (HELD[h + j] - HELD[e + j]) * 0.42, w); // (beyond his wrist)
+    function grasp(J, l, u, o) { // where he holds it
+      const w = !l || l.kind === 'punts' || l.kind === 'drops' ? 0 : smooth(l.f - 5.5, l.f - 3.6, u); const h = (Body.WL + (l ? l.hand : 0)) * 3; const e = (Body.EL + (l ? l.hand : 0)) * 3;
+      for (let j = 0; j < 3; j++) o[j] = lerp(between(J, j), J[h + j] + (J[h + j] - J[e + j]) * 0.42, w); // (beyond his wrist)
       return o;
     }
+    const inHand = (l, u, o) => { pose(men[l.p], u, 0, HELD); return grasp(HELD, l, u, o); };
     function letGo(l, u, o) {
       if (u > l.f) {
         if (!l.off) { const at = l.spot || inHand(l, l.f, [0, 0, 0]); l.off = free(l.f, [0, 0, 0]).map((v, j) => at[j] - v); }
-        const w = 1 - smooth(l.f, l.f + 6, u); for (let j = 0; j < 3; j++) o[j] += l.off[j] * w;
+        const w = 1 - smooth(l.f, l.f + 6, u); const z = o[2] + l.off[2] * w; const s = (u - l.f) / 10; const top = l.kind === 'drops' ? BALL + l.off[2] - 4.905 * s * s : z; for (let j = 0; j < 2; j++) o[j] += l.off[j] * w; o[2] = l.kind === 'drops' ? Math.max(o[2], top) : z;
       } else if (l.spot && u > l.f - DROP) {
         if (!l.from) l.from = inHand(l, l.f - DROP, [0, 0, 0]);
         const s = (u - l.f + DROP) / DROP; for (let j = 0; j < 3; j++) o[j] = lerp(l.from[j], l.spot[j], j < 2 ? s : s * s);
@@ -722,10 +741,10 @@
       let low = 0; let wide = 0; let calm = 1; // calm 0: he takes a set piece, and stands up straight until he does
       for (const k of takers) if (k.p === m.p) calm = Math.min(calm, 1 - (k.a <= 0 ? 1 : smooth(k.a, k.a + 8, u)) * (1 - smooth(k.b - 6, k.b, u)));
       let grip = 0; if (m.gk) for (const h of hands) if (h.p === m.p && u > h.a - 1 && u < h.b + 3) grip = Math.max(grip, smooth(h.a - 1, h.a + 1.5, u) * (1 - smooth(h.b - 0.5, h.b + 3, u))); // 0..1: the ball held to his chest
-      if (grip > 0) for (const l of releases) if (l.p === m.p && u > l.f - 9) grip *= l.kind === 'punts' ? 1 - smooth(l.f - 9, l.f - 6, u) : 1 - smooth(l.f - 5.5, l.f - 3.4, u);
+      if (grip > 0) for (const l of releases) if (l.p === m.p && u > l.f - 9) grip *= l.kind === 'punts' ? 1 - smooth(l.f - 9, l.f - 6, u) : l.kind === 'drops' ? 1 - smooth(l.f - 6, l.f - 2, u) : 1 - smooth(l.f - 5.5, l.f - 3.4, u);
       if (m.gk) {
         const own = m.side === 'home' ? 0 : W;
-        const w = smooth(42, 26, Math.abs(B3[0] - own)) * (1 - smooth(2, 4.5, sp)) * (1 - smooth(0, 0.4, since)) * 0.92 * (1 - grip) * calm;
+        const w = smooth(42, 26, Math.abs(B3[0] - own)) * (1 - smooth(2, 4.5, sp)) * (1 - smooth(0, 0.4, since)) * 0.92 * (1 - grip) * (1 - db) * calm;
         Body.blend(q, POSE.ready, w, ARMS); q[P.T] += (POSE.ready[P.T] - q[P.T]) * w; low = 0.15 * w; wide = 0.17 * w;
       } else if (m.side !== 'ref' && since < 0) {
         const w = smooth(9, 3, Math.hypot(B3[0] - x, B3[1] - y)) * (1 - smooth(2.4, 5, sp)) * calm;
@@ -810,8 +829,16 @@
         const touch = smooth(f1 - 2.5, f1 - 0.2, u) * (1 - smooth(f1 + 0.6, f1 + 4, u));
         if (touch > 0) { free(Math.min(u, f1 - 0.001), T3); if (s.hand !== 1) Moves.reach(out, S, 0, T3[0], T3[1], T3[2], touch); if (s.hand !== 0) Moves.reach(out, S, 1, T3[0], T3[1], T3[2], touch); }
       }
+      if (m.gk) for (const h of hands) { // what he has in his hands stays in his box, and in front of his line: he stands back by as much as that takes
+        if (h.p !== m.p || u <= h.a - 6 || u >= h.b + 8) continue;
+        const save = m.saves.find((s) => s.k.f1 > h.a - 7 && s.k.f1 <= h.a + 1); const w = (save ? smooth(save.k.f1, h.a + 3, u) : smooth(h.a - 6, h.a + 1, u)) * (1 - smooth(h.b, h.b + 8, u));
+        grasp(out, releases.find((l) => l.p === h.p && l.f === h.b), Math.min(u, h.b), T3H); const near = m.p ? W - BOX_X + 0.25 : 0.3; const far = m.p ? W - 0.3 : BOX_X - 0.25;
+        const dx = (clamp(T3H[0], near, far) - T3H[0]) * w; const dy = (clamp(T3H[1], BOX0 + 0.25, BOX1 - 0.25) - T3H[1]) * w;
+        if (dx || dy) for (let j = 0; j < out.length; j += 3) { out[j] += dx; out[j + 1] += dy; }
+      }
       return out;
     }
+    const T3H = [0, 0, 0];
     const visible = (m, u) => !m.on || (m.on[clamp(Math.floor(u), 0, n - 1)] === 1 && m.on[clamp(Math.ceil(u), 0, n - 1)] === 1);
 
     // ---------- the man to name ----------

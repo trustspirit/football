@@ -83,15 +83,56 @@ test('a shooter takes a miss or a save to heart, unless he is still in play; the
 });
 
 test('a keeper lets go of a ball he holds with his hand or off his foot, and it flies on from there', () => {
-  const n = {}; const far = { throws: [], rolls: [], punts: [] };
+  const n = {}; const far = { throws: [], rolls: [], punts: [], drops: [] };
   each((C, m, when) => { for (const l of C.releases) {
     if (!within(C, l.f - 7, l.f + 7) || C.shots.some((k) => k.f0 >= l.f && k.f0 < l.f + 7)) continue; /* (or it is shot straight back at him) */ n[l.kind] = (n[l.kind] || 0) + 1; const w = C.men[l.p]; const u = l.f - 0.01; const J = Float32Array.from(C.pose(w, u, 1)); C.ball(u, B); const { hand } = l; if (w.down > 0.05) { n.down = (n.down || 0) + 1; continue; } /* (he has only just caught it, and lies there) */ const foot = l.kind === 'punts' ? w.acts.find((a) => a.f === l.f).foot : 0;
-    far[l.kind].push(gap(l.kind === 'punts' ? at(J, Body.TL + foot) : at(J, Body.WL + hand), B)); if (l.kind === 'throws') assert.ok(B[2] > 1.5, `${when(u)}: thrown from ${B[2].toFixed(2)} m`); if (l.kind === 'rolls') assert.ok(B[2] < 0.95, `${when(u)}: rolled from ${B[2].toFixed(2)} m`);
+    far[l.kind].push(gap(l.kind === 'punts' ? at(J, Body.TL + foot) : l.kind === 'drops' ? hands(J) : at(J, Body.WL + hand), B)); if (l.kind === 'throws') assert.ok(B[2] > 1.5, `${when(u)}: thrown from ${B[2].toFixed(2)} m`); if (l.kind === 'rolls') assert.ok(B[2] < 0.95, `${when(u)}: rolled from ${B[2].toFixed(2)} m`);
     let was = null; for (let v = l.f - 6.5; v < l.f + 6.1; v += 0.1) { C.ball(v, B); if (was) assert.ok(gap(was, B) < 0.42, `${when(v)} ${l.kind}: the ball leaps ${gap(was, B).toFixed(2)} m in a hundredth of a second`); was = B.slice(); }
     assert.ok(!w.acts.some((a) => Math.abs(a.f - l.f) < 4 && l.kind !== 'punts'), `${when(u)}: with the foot as well`);
   } });
-  assert.ok(n.throws > 8 && n.rolls > 3 && n.punts > 1 && n.down < 12, JSON.stringify(n)); for (const k of Object.keys(far)) assert.ok(Math.max(...far[k]) < 0.45, `${k}: ${Math.max(...far[k]).toFixed(2)} m from it`);
+  assert.ok(n.throws > 8 && n.rolls > 3 && n.punts > 1 && n.down < 12, JSON.stringify(n)); for (const k of Object.keys(far)) if (far[k].length) assert.ok(Math.max(...far[k]) < 0.45, `${k}: ${Math.max(...far[k]).toFixed(2)} m from it`);
 });
+
+// a made-up record: the home keeper has the ball from 1 s on and goes where at(t) says; everyone else is far away
+function alone(at, secs, until = secs) {
+  const n = Math.round(secs * 10) + 1; const pos = new Int16Array(n * 44); const ball = new Int16Array(n * 3); const ref = new Int16Array(n * 2).fill(5000); const flags = new Uint8Array(n * 22);
+  for (let f = 0; f < n; f++) {
+    const t = f / 10; const [x, y] = at(t); const gone = Math.max(0, t - until);
+    for (let p = 0; p < 22; p++) { pos[f * 44 + 2 * p] = (p ? 60 + (p % 5) * 6 : x) * Track.SCALE; pos[f * 44 + 2 * p + 1] = (p ? 6 + p * 2.6 : y) * Track.SCALE; }
+    ball[f * 3] = (t < 1 ? x + (1 - t) * 14 : x + 0.4 + gone * 18) * Track.SCALE; ball[f * 3 + 1] = y * Track.SCALE; if (t >= 1 && t <= until) flags[f * 22] = Track.HAS_BALL;
+  }
+  return Scene.prepare({ track: { n, pos, ball, ref, flags }, events: [], seed: 3, men, dead: [] }, { a: 0, b: secs, shots: [], cards: [], who: 0, cut: true, seam: false });
+}
+const BOX = { x: 16.5, y0: 13.84, y1: 54.16 }; // of the home side
+const held = (C, u) => { const J = Float32Array.from(C.pose(C.men[0], u, 1)); C.ball(u, B); return gap(hands(J), B); };
+
+test('a keeper who leaves his box puts the ball down before the line and goes on with it at his feet', () => {
+  for (const [name, at] of [['the front', (t) => [9 + Math.max(0, t - 2) * 2.6, 34]], ['the side', (t) => [8, 20 - Math.max(0, t - 2) * 2.4]]]) {
+    const C = alone(at, 9, 8); assert.ok(held(C, 22) < 0.3, `${name}: in his hands at first`); let down = 0; let was = null; let most = 0;
+    for (let u = 16; u < 80; u += 0.25) {
+      const h = held(C, u); const outside = B[0] > BOX.x || B[1] < BOX.y0; if (outside) assert.ok(h > 0.5 && B[2] < 0.75, `${name} at ${(u / 10).toFixed(2)}: ${h.toFixed(2)} m from his hands, ${B[2].toFixed(2)} m up, outside the box`); if (outside && !down) down = u;
+      if (was) most = Math.max(most, gap(was, B)); was = B.slice();
+    }
+    assert.ok(down > 30, `${name}: he does leave it`); assert.ok(most < 0.35, `${name}: the ball leaps ${most.toFixed(2)} m`); C.ball(70, B); assert.ok(B[2] < 0.2 && Math.hypot(B[0] - C.men[0].x(70), B[1] - C.men[0].y(70)) < 1.3, `${name}: it is at his feet later on`); assert.ok(!C.hands.some((h) => h.b > down), name);
+  }
+});
+
+test('a keeper on the edge of his box, or on his line, has the ball in his hands inside it', () => {
+  for (const [name, x, y] of [['front', 16.3, 34], ['side', 9, 14.1], ['corner', 16.2, 53.9], ['goal line', 0.1, 33]]) {
+    const C = alone(() => [x, y], 6); let n = 0;
+    for (let u = 13; u < 58; u += 0.5) { if (held(C, u) > 0.35) continue; n++; assert.ok(B[0] > 0.2 && B[0] < BOX.x && B[1] > BOX.y0 && B[1] < BOX.y1, `${name} at ${u}: the ball at ${B[0].toFixed(2)}, ${B[1].toFixed(2)}`); }
+    assert.ok(n > 60, `${name}: he holds it, ${n}`); assert.ok(Math.hypot(C.men[0].x(30) - x, C.men[0].y(30) - y) < 0.6);
+  }
+});
+
+test('in whole matches no keeper has the ball in his hands out of his box or behind his line', () => {
+  let n = 0;
+  each((C, m, when) => { for (const h of C.hands) for (let u = Math.max(C.u0, h.a + 1.6); u <= Math.min(C.u1, h.b); u += 0.5) {
+    if (held2(C, h.p, u) > 0.35) continue; n++; const x = h.p ? 105 - B[0] : B[0]; assert.ok(x > 0.1 && x < BOX.x && B[1] > BOX.y0 && B[1] < BOX.y1, `${when(u)}: the ball at ${x.toFixed(2)}, ${B[1].toFixed(2)}`);
+  } });
+  assert.ok(n > 300, `${n} moments`);
+});
+const held2 = (C, p, u) => { const J = Float32Array.from(C.pose(C.men[p], u, 1)); C.ball(u, B); return Math.min(gap(hands(J), B), gap(at(J, Body.WL), B), gap(at(J, Body.WL + 1), B)); };
 
 test('a goal is celebrated: the scorer stops, does what is his own, and those near him come to him', () => {
   let n = 0; let came = 0; let mates = 0; const kinds = new Set();
