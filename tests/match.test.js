@@ -561,8 +561,9 @@ test('every script in index.html exists and is cached by the service worker', ()
 });
 
 test('opened from the home screen, the strip behind the status bar is our own solid paper', () => {
-  // iPadOS 26 and later colours that strip itself: a fixed, opaque element at the very top gives it its
-  // colour; without one a haze is laid over whatever lies there. The page and the manifest must agree.
+  // iPadOS 26 and later lay a haze over the top of a home-screen app unless they find a fixed, opaque element
+  // there to take the colour from. WebKit (LocalFrameView::fixedContainerEdges) looks 4 px below the top, and
+  // it has to be a real element (a ::before counts as its parent), more than 10 px high.
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   const html = read('index.html');
   const css = read('style.css');
@@ -571,9 +572,11 @@ test('opened from the home screen, the strip behind the status bar is our own so
   assert.equal(meta('apple-mobile-web-app-status-bar-style'), 'default');
   assert.equal(meta('theme-color'), paper);
   assert.equal(JSON.parse(read('manifest.webmanifest')).theme_color, paper);
-  const strip = /body::before\s*\{([^}]*)\}/.exec(css);
-  assert.ok(strip, 'body::before is the strip');
-  for (const rule of [/position:\s*fixed/, /top:\s*0/, /height:\s*env\(safe-area-inset-top/, /background:\s*var\(--paper\)/]) assert.match(strip[1], rule);
+  assert.match(html, /<body>\s*<div class="top-strip" aria-hidden="true"><\/div>/, 'a real element, directly in the page');
+  const strip = /\n\.top-strip\s*\{([^}]*)\}/.exec(css)[1];
+  for (const rule of [/position:\s*fixed/, /top:\s*0/, /left:\s*0/, /right:\s*0/, /height:\s*env\(safe-area-inset-top/, /background:\s*var\(--paper\)/]) assert.match(strip, rule);
+  const least = /@media \(display-mode: standalone\)\s*\{\s*\.top-strip\s*\{\s*height:\s*max\((\d+)px, env\(safe-area-inset-top/.exec(css);
+  assert.ok(least && +least[1] > 10, 'high enough even when the inset is reported as 0');
 });
 
 test('the settings list has the engine 2 switch', () => {

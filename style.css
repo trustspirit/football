@@ -33,10 +33,9 @@ body {
   font-size: 15px;
   line-height: 1.45;
 }
-/* Opened from the home screen the page reaches under the status bar. iPadOS 26 and later colour that strip
-   themselves: a fixed, opaque element at the very top gives it its colour, without one a haze is laid over it. */
-body::before {
-  content: '';
+/* Opened from the home screen, iPadOS 26 and later lay a haze over the top of the page unless there is a fixed,
+   opaque element to take the colour from: a real one (not ::before), over 10 px high, 4 px below the top. */
+.top-strip {
   position: fixed;
   top: 0;
   left: 0;
@@ -44,7 +43,9 @@ body::before {
   height: env(safe-area-inset-top);
   background: var(--paper);
   z-index: 90;
-  pointer-events: none;
+}
+@media (display-mode: standalone) {
+  .top-strip { height: max(12px, env(safe-area-inset-top)); }
 }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
@@ -1063,7 +1064,7 @@ body.is-playing .masthead { display: none; }
 
 /* ---------- tablets in landscape: give the squad pitch as much room as possible ---------- */
 @media (min-width: 901px) and (max-height: 960px) {
-  .masthead { padding-top: 8px; padding-bottom: 6px; }
+  .masthead { padding-top: 12px; padding-bottom: 6px; }
   .masthead h1 { font-size: 30px; }
   .masthead__lede { display: none; }
   .screen--draft { padding-top: 10px; padding-bottom: 10px; min-height: 0; }
