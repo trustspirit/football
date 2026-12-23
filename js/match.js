@@ -1993,6 +1993,7 @@
         if (loud) Sound.whistle('half');
         log(45, `하프타임 ${live.score.home} : ${live.score.away}`, null, true);
         banner('HALF TIME');
+        if (tv) tv.half = 'due';
         return;
       case 'end': {
         $('#added').hidden = true;
@@ -2054,12 +2055,16 @@
 
   function openTv() {
     try {
-      $('#pitch').classList.add('is-tv'); // (first: the canvas is measured on the page)
+      $('#match').classList.add('is-tv'); // (first: the canvas is measured on the page)
+      $('#pitch').classList.add('is-tv');
+      openLog(false);
       $('#tv-tag').hidden = true;
       $('#tv-card').classList.remove('is-on');
+      $('#tv-half').classList.remove('is-on');
       $('#tv-meter').hidden = !Options.get('meter');
       $('#tv-meter').textContent = '';
       $('#tv-next').hidden = false;
+      $('#tv-log').hidden = false;
       const mine = { run: null, watch: null, fonts: !(document.fonts && document.fonts.load), patience: performance.now() + FONTS_MS };
       mine.stage = View.Stage.create({ canvas: $('#tv-canvas'), photo: (id) => Photos.face(PLAYER_BY_ID[id]), calm: lessMotion() });
       tv = mine;
@@ -2075,8 +2080,11 @@
   function closeTv() {
     const was = tv;
     tv = null;
+    $('#match').classList.remove('is-tv');
     $('#pitch').classList.remove('is-tv');
+    openLog(false);
     $('#tv-next').hidden = true;
+    $('#tv-log').hidden = true;
     if (!was) return;
     showSpeed(speed);
     if (was.run) was.run.stop();
@@ -2105,6 +2113,7 @@
     if (!tv || tv.run.over) return;
     tv.watch(gap, performance.now() - from);
     const { C, u, replaying, wiping } = tv.run;
+    if (!wiping) tv.hurried = false;
     if (C && C !== tv.C) { tv.C = C; if (C.goal) nameScorer(C); }
     $('#tv-card').classList.toggle('is-on', !!C && !!C.goal && !replaying && !wiping && u > C.goalF + 11.5);
     if (!replaying) crowdTension(now);
@@ -2123,6 +2132,7 @@
     const end = (track.n - 1) / 10;
     const source = { track, events: match.events, seed: match.seed, men, dead: Scenes.deadBalls({ events: match.events, track }) };
     const scenes = Scenes.pick({ events: match.events, end });
+    tv.men = men;
     tv.stage.build({ home: teams.home.name, away: teams.away.name });
     tv.tally = Broadcast.tally();
     tv.watch = Broadcast.watch(tv.stage.quality, (r) => {
@@ -2137,6 +2147,7 @@
       speed: () => tvSpeed,
       onTime: reachTv,
       onReplay: (on) => { $('#tv-tag').hidden = !on; },
+      held: halfTime,
       onEnd: finishE2,
       onError: failTv,
     });
@@ -2175,7 +2186,38 @@
     $('#tv-name').textContent = scorer.ko;
     $('#tv-how').textContent = `${mm(ev)}분${how}${assist}`;
   }
-  $('#tv-next').addEventListener('click', () => { if (tv && tv.run) tv.run.next(); });
+  // Half-time: the score and a few numbers stand on the paper for a while, or until 후반 시작. Not on the way to a shot.
+  const HALF_MS = 6000;
+  function halfTime() {
+    if (tv.half === 'due') { tv.half = tv.hurried ? 0 : performance.now() + Math.max(2000, HALF_MS / tvSpeed); if (tv.half) fillHalf(); }
+    const on = !!tv.half && performance.now() < tv.half;
+    if (!on) tv.half = 0;
+    $('#tv-half').classList.toggle('is-on', on);
+    return on;
+  }
+  function fillHalf() {
+    const h = Sim.newStats(); const a = Sim.newStats(); const goals = [];
+    for (const e of e2.match.events) { if (e.type === 'half') break; E2.Label.tally({ home: h, away: a }, e); if (e.type === 'goal') goals.push(e); }
+    scoreLine($('#half-score'), live.score);
+    scorerLines($('#half-scorers'), goals, (g) => tv.men(g.t)[(g.side === 'home' ? 0 : 11) + g.from].name);
+    const share = Math.round((h.completed / (h.completed + a.completed || 1)) * 100);
+    statRows($('#half-stats'), [
+      ['점유율', `${share}%`, `${100 - share}%`],
+      ['슈팅 (유효)', `${h.shots} (${h.onTarget})`, `${a.shots} (${a.onTarget})`],
+      ['기대 득점 (xG)', h.xg.toFixed(2), a.xg.toFixed(2)],
+      ['코너킥', h.corners, a.corners],
+      ['파울 (경고)', `${h.fouls} (${h.yellows})`, `${a.fouls} (${a.yellows})`],
+    ]);
+  }
+  $('#half-on').addEventListener('click', () => { if (tv) tv.half = 0; });
+  // The log: its last line under the picture, all of it as a sheet over it.
+  function openLog(on) {
+    $('.feed').classList.toggle('is-open', on);
+    $('#tv-log').setAttribute('aria-expanded', String(on));
+    if (on) $('#log').scrollTop = 0;
+  }
+  $('#tv-log').addEventListener('click', () => openLog($('#tv-log').getAttribute('aria-expanded') !== 'true'));
+  $('#tv-next').addEventListener('click', () => { if (tv && tv.run) { tv.hurried = true; tv.half = 0; tv.run.next(); } });
 
   // Let go of the Engine 2 match and its track (end, skip, replay, leaving).
   function disposeE2() {
@@ -2186,6 +2228,18 @@
   }
 
   // ---------- result ----------
+  const mk = (tg, cls, text) => { const el = document.createElement(tg); el.className = cls; el.textContent = text; return el; };
+  const pct = (a, b) => Math.round((a / (b || 1)) * 100) + '%';
+  const refill = (el, children) => { el.innerHTML = ''; el.append(...children); };
+  const scoreLine = (el, score) => refill(el, [mk('span', 'rs__name rs__name--home', teams.home.name), mk('b', 'rs__num', `${score.home} : ${score.away}`), mk('span', 'rs__name rs__name--away', teams.away.name)]);
+  function scorerLines(el, goals, nameOf) {
+    const tag = { header: ' (헤딩)', long: ' (중거리)', freekick: ' (프리킥)', penalty: ' (PK)' };
+    const of = (side) => goals.filter((g) => g.side === side).map((g) => `${nameOf(g)} ${mm(g)}'${tag[g.kind] || ''}`).join(', ') || '—';
+    refill(el, [mk('p', 'log--home', of('home')), mk('p', 'log--away', of('away'))]);
+    el.hidden = goals.length === 0;
+  }
+  const statRows = (table, rows) => refill(table, rows.map(([label, h, a]) => { const tr = document.createElement('tr'); tr.append(mk('td', 'h', String(h)), mk('th', '', label), mk('td', 'a', String(a))); return tr; }));
+
   function showResult() {
     // settle the pitch behind the overlay and stop the animation loop (saves battery on tablets)
     clearOverrides();
@@ -2195,26 +2249,8 @@
     rafGen++;
     const { stats, events } = result;
     const totalPasses = stats.home.passes + stats.away.passes || 1;
-    const goals = events.filter((e) => e.type === 'goal');
-    const tag = { header: ' (헤딩)', long: ' (중거리)', freekick: ' (프리킥)', penalty: ' (PK)' };
-    const scorers = (side) => goals.filter((g) => g.side === side)
-      .map((g) => `${PLAYER_BY_ID[g.pid].short} ${mm(g)}'${tag[g.kind] || ''}`)
-      .join(', ') || '—';
-
-    const mk = (tg, cls, text) => { const el = document.createElement(tg); el.className = cls; el.textContent = text; return el; };
-    const score = $('#res-score');
-    score.innerHTML = '';
-    score.append(
-      mk('span', 'rs__name rs__name--home', teams.home.name),
-      mk('b', 'rs__num', `${result.score.home} : ${result.score.away}`),
-      mk('span', 'rs__name rs__name--away', teams.away.name),
-    );
-    const sc = $('#res-scorers');
-    sc.innerHTML = '';
-    sc.append(mk('p', 'log--home', scorers('home')), mk('p', 'log--away', scorers('away')));
-    sc.hidden = goals.length === 0;
-
-    const pct = (a, b) => Math.round((a / (b || 1)) * 100) + '%';
+    scoreLine($('#res-score'), result.score);
+    scorerLines($('#res-scorers'), events.filter((e) => e.type === 'goal'), (g) => PLAYER_BY_ID[g.pid].short);
     const h = stats.home;
     const a = stats.away;
     const rows = [
@@ -2233,13 +2269,7 @@
       ['경고 / 퇴장', `${h.yellows} / ${h.reds}`, `${a.yellows} / ${a.reds}`],
     ];
     if (result.referee) rows.push(['주심', result.referee.name, refStyle(result.referee.strict)]);
-    const table = $('#res-stats');
-    table.innerHTML = '';
-    rows.forEach(([label, hv, av]) => {
-      const tr = document.createElement('tr');
-      tr.append(mk('td', 'h', String(hv)), mk('th', '', label), mk('td', 'a', String(av)));
-      table.append(tr);
-    });
+    statRows($('#res-stats'), rows);
     renderFlow();
     renderRatings(mk);
     showTab('stats');

@@ -55,7 +55,7 @@ function stubElement() {
     prepend(...n) { this.children.unshift(...n); },
     querySelector() { return this.child || (this.child = stubElement()); },
     addEventListener(type, fn) { this.handlers[type] = fn; },
-    setAttribute() {}, focus() {}, remove() {},
+    attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, focus() {}, remove() {},
     get offsetWidth() { return 1; },
     clientWidth: 1155,
   };

@@ -78,6 +78,14 @@ test('next, asked for while the paper is still opening, comes as soon as it has'
   const { run, play, last } = show({}, [{ a: 10, b: 30, cut: true, seam: false }, { a: 40, b: 60, cut: true, seam: false }, { a: 70, b: 90, cut: true, seam: false }]); play(0.35); assert.ok(run.wiping); run.next(); play(1.8); assert.equal(last().a, 40); play(1); assert.equal(last().a, 40, 'one tap, one scene');
 });
 
+test('the paper stays for as long as the page has something on it; the next shot can be asked for meanwhile', () => {
+  const list = [{ a: 10, b: 16, cut: true, seam: false }, { a: 30, b: 40, cut: true, seam: false }, { a: 50, b: 60, cut: true, seam: false }]; let busy = false; let asked = 0; const over = { held: () => { asked++; return busy; } };
+  const s = show(over, list); s.play(3); busy = true; s.until(() => s.last().a === 30); const { t } = s.last(); s.play(5); assert.equal(s.last().t, t, 'nothing moves under it'); assert.equal(s.last().wipe, Stage.CUT); assert.ok(asked > 200, `${asked}`); assert.equal(s.seen.works.filter((w) => w.p.a === 30).length, 1);
+  busy = false; s.play(1.5); assert.ok(s.last().t > t); assert.equal(s.run.wiping, false);
+  const two = show(over, list); two.play(3); busy = true; two.until(() => two.last().a === 30); two.play(0.2); two.run.next(); two.play(0.5); assert.equal(two.last().a, 50); assert.equal(two.last().wipe, Stage.CUT); two.run.next(); assert.equal(two.seen.ends, 1, 'no shot is left: the end');
+  const when = []; const goal = show({ held: () => { when.push(goal.run.replaying); return false; } }); goal.play(60); assert.ok(goal.seen.replays.includes(true)); assert.ok(when.length > 0); assert.ok(!when.includes(true), 'never between a goal and its replay');
+});
+
 test('the time on screen goes back with a replay, and stopping stops everything', () => {
   const { run, seen, play, until } = show(); until(() => run.replaying && !run.wiping); assert.ok(run.t < 34, `${run.t}`); assert.ok(run.live >= 36, `${run.live}`);
   run.stop(); const n = seen.draws.length; const t = seen.times.length; play(3); run.next(); assert.equal(seen.draws.length, n); assert.equal(seen.times.length, t); assert.equal(seen.ends, 0);
@@ -113,7 +121,8 @@ test('the tally of a match: usual and slow frames for each kind of moment', () =
 
 // ---------- whole matches ----------
 const TV = { engine2: true, broadcast: true, stamina: false };
-const fakeView = (log = []) => ({ Scene, Stage: { CUT: Stage.CUT, create: () => ({ build() {}, resize() {}, warm() {}, wipe() {}, dispose() { log.push('dispose'); }, draw: (C, u, o) => { log.last = { t: C.a + u / 10, replay: !!o.replay }; }, quality: { scale: 2, lower: () => false, best() {} } }) } });
+const thereThey = (C, u) => { const men = C.men.filter((m) => C.visible(m, u)); assert.ok(men.length > 15, `${men.length} men`); for (const m of men) { C.pose(m, u, 0); assert.ok(m.J.every(Number.isFinite), `${m.name} is nowhere at ${C.a + u / 10}`); } }; // (looked at now and then; it ends up in the game's errors)
+const fakeView = (log = []) => ({ Scene, Stage: { CUT: Stage.CUT, create: () => ({ build() {}, resize() {}, warm() {}, wipe() {}, dispose() { log.push('dispose'); }, draw: (C, u, o) => { log.last = { t: C.a + u / 10, replay: !!o.replay }; log.n = (log.n || 0) + 1; if (C !== log.C || log.n % 60 === 0) thereThey(C, u); log.C = C; }, quality: { scale: 2, lower: () => false, best() {} } }) } });
 const marked = (g) => logLines(g).filter((l) => /^(⚽|🟨|🟥|🔁|하프타임|경기 종료|추가 시간)/.test(l));
 const until = async (g, f, n = 40000) => { for (let k = 0; k < n && !f(); k++) await g.frame(); assert.ok(f(), 'it came to that'); };
 const off = async (n) => { const g = createGame(3000 + n, { ...TV, broadcast: false }); g.setSpeed(4); g.Match.start(homeOf(n), awayOf(n)); await until(g, g.finished); return g; };
@@ -178,6 +187,22 @@ test('next shot, and speeds of its own: 1x to begin with, the choice kept; the u
   const g = createGame(3000, TV, 0, { View: fakeView() }); g.setSpeed(4); const on = () => [1, 2, 4].filter((v) => g.speedOn(v)); assert.deepEqual(on(), [4]); g.Match.start(homeOf(0), awayOf(0)); assert.deepEqual(on(), [1]);
   await until(g, () => g.Match.debug().tv && g.Match.debug().tv.t > 6); const t = () => g.Match.debug().tv.t; const pace = async () => { const a = t(); for (let k = 0; k < 20; k++) await g.frame(); return (t() - a) / (20 * 0.033); }; const one = await pace(); g.setSpeed(2); assert.deepEqual(on(), [2]); const two = await pace(); assert.ok(Math.abs(one - Broadcast.PLAY) < 0.1 && Math.abs(two - 2 * Broadcast.PLAY) < 0.2, `${one} ${two}`);
   const a = t(); assert.equal(g.byId['#tv-next'].hidden, false); g.byId['#tv-next'].handlers.click(); for (let k = 0; k < 45; k++) await g.frame(); assert.ok(t() > a + 5); g.byId['#back'].handlers.click(); assert.equal(g.byId['#tv-next'].hidden, true); assert.deepEqual(on(), [4]);
+});
+
+test('half-time: the score and the numbers so far stand on the paper for a while, or until a tap; not on the way to a shot', async () => {
+  const start = (highlights) => { const g = createGame(3000, { ...TV, highlights }, 0, { View: fakeView() }); g.Match.start(homeOf(0), awayOf(0)); g.setSpeed(4); return g; }; const sheet = (g) => g.byId['#tv-half'].classList.contains('is-on'); const past = (g) => parseInt(g.byId['#clock'].textContent, 10) > 46;
+  const g = start(false); await until(g, () => sheet(g)); const { events } = g.Match.debug().match; const first = events.slice(0, events.findIndex((e) => e.type === 'half')); const count = (side, ...types) => String(first.filter((e) => e.side === side && types.includes(e.type)).length);
+  assert.ok(g.Match.debug().tv.wiping); assert.equal(g.byId['#half-score'].children[1].textContent, `${count('home', 'goal')} : ${count('away', 'goal')}`); const rows = g.byId['#half-stats'].children.map((tr) => tr.children.map((c) => c.textContent)); const row = (name) => rows.find((r) => r[1].startsWith(name));
+  assert.equal(rows.length, 5); assert.deepEqual([row('슈팅')[0], row('슈팅')[2]], ['home', 'away'].map((s) => `${count(s, 'goal', 'save', 'miss')} (${count(s, 'goal', 'save')})`)); assert.deepEqual([row('코너킥')[0], row('코너킥')[2]], [count('home', 'corner'), count('away', 'corner')]); assert.equal(parseInt(row('점유율')[0], 10) + parseInt(row('점유율')[2], 10), 100);
+  let n = 0; while (sheet(g) && n < 999) { await g.frame(); n++; } assert.ok(n * 33 > 1500 && n * 33 < 4000, `${n * 33} ms at 4x`); await until(g, () => past(g)); assert.equal(sheet(g), false); assert.deepEqual(g.errors, []);
+  const tap = start(true); await until(tap, () => sheet(tap)); tap.byId['#half-on'].handlers.click(); await tap.frame(); assert.equal(sheet(tap), false); await until(tap, () => past(tap));
+  const next = start(true); let seen = false; while (!past(next)) { next.byId['#tv-next'].handlers.click(); for (let k = 0; k < 25; k++) { await next.frame(); seen = seen || sheet(next); } } assert.equal(seen, false);
+});
+
+test('the log opens over the picture and closes again, and is as it was in the usual screen', async () => {
+  const g = createGame(3000, TV, 0, { View: fakeView() }); g.Match.start(homeOf(0), awayOf(0)); const open = () => g.byId['.feed'].classList.contains('is-open'); assert.equal(g.byId['#match'].classList.contains('is-tv'), true); assert.equal(g.byId['#tv-log'].hidden, false); assert.equal(open(), false);
+  g.byId['#tv-log'].handlers.click(); assert.equal(open(), true); assert.equal(g.byId['#tv-log'].attrs['aria-expanded'], 'true'); g.byId['#tv-log'].handlers.click(); assert.equal(open(), false); g.byId['#tv-log'].handlers.click();
+  g.byId['#back'].handlers.click(); assert.equal(open(), false); assert.equal(g.byId['#match'].classList.contains('is-tv'), false); assert.equal(g.byId['#tv-log'].hidden, true);
 });
 
 test('when the picture fails the match goes on in today\'s screen from the same moment', async () => {

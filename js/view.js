@@ -12,6 +12,8 @@
 //     speed()           1, 2, 4: how fast open play goes by; never a shot
 //     onTime(t, quiet)  the match has reached t: aloud in play, quietly over what is left out; never back, not in a replay
 //     onReplay(on)      a goal is being shown again / no longer
+//     held()            -> true while the page has something of its own on the paper (half-time): it stays closed. Asked
+//                       between two pieces, not between a goal and its replay
 //     onEnd()           after the last piece;  onError(err, t): the picture failed when the match had reached t
 //   run.frame(dt, now)  each frame: real seconds since the last one; now: a clock for the stands and the flags (s)
 //   run.next()          on to the next shot           run.redraw()  the same moment again (another canvas size)
@@ -60,7 +62,7 @@
     let piece = order.first(); let C = null; let u = 0; let replay = null; let shown = false; // shown: its goal has been shown again
     let next = null; // { piece, work, C }: what comes after it
     let live = 0; let clock = 0; let hold = 0; let stand = 0; let over = false; let asked = false;
-    let wipe = null; // { k 0..1, ready() -> true when what it covers has been changed, team, state: 'closing' | 'covered' | 'opening' }
+    let wipe = null; // { k 0..1, ready() -> true when what it covers has been changed, changed, team, state: 'closing' | 'covered' | 'opening' }
 
     const teamOf = (p) => { const e = p && (p.shots || []).find((x) => x.type === 'goal') || (p && (p.shots || p.cards || [])[0]); return (e && e.side) || 'home'; };
     function tell(t, quiet) { if (t > live || quiet) { live = Math.max(live, t); o.onTime(live, quiet); } }
@@ -80,7 +82,10 @@
     const again = () => { replay = C.replays[0]; shown = true; u = replay.from; o.onReplay(true); return true; };
     function finish() { over = true; o.onReplay(false); tell(o.end, true); o.onEnd(); }
     function change(ready, team) { if (!wipe) wipe = { k: 0, ready, team, state: 'closing' }; }
-    function skip() { const p = order.skip(live, piece); if (p) change(show(next && next.piece === p ? next : prepare(p, null)), teamOf(p)); else finish(); }
+    function skip() {
+      const p = order.skip(live, piece); if (!p) { finish(); return; }
+      const ready = show(next && next.piece === p ? next : prepare(p, null)); if (wipe) Object.assign(wipe, { ready, changed: false }); else change(ready, teamOf(p));
+    }
     const picture = () => { if (C) stage.draw(C, u, { replay, now: clock }); if (wipe) stage.wipe(wipe.k, wipe.team); };
 
     function guard(fn) {
@@ -90,7 +95,7 @@
     function step(late) {
       let dt = clamp(late, 0, LATE);
       if (wipe) {
-        if (wipe.state === 'covered') { if (wipe.ready()) wipe.state = 'opening'; dt = 0; } else {
+        if (wipe.state === 'covered') { wipe.changed = wipe.changed || wipe.ready(); if (wipe.changed && (replay || !o.held || !o.held())) wipe.state = 'opening'; dt = 0; } else {
           wipe.k += dt / WIPE;
           if (wipe.state === 'closing' && wipe.k >= CUT) { wipe.k = CUT; wipe.state = 'covered'; } // (it stands for a frame, then the work is done: no movement stutters)
           if (wipe.k >= 1) { wipe = null; if (asked) { asked = false; skip(); if (over) return; } }
@@ -116,7 +121,7 @@
     return {
       frame(dt, now) { guard(() => { clock = now; if (!piece) { finish(); return; } step(dt); if (!over) picture(); }); },
       redraw() { guard(picture); },
-      next() { guard(() => { if (!wipe) skip(); else if (wipe.state === 'opening') asked = true; }); }, // (while the paper closes it is on its way already)
+      next() { guard(() => { if (!wipe || wipe.changed && wipe.state === 'covered') skip(); else if (wipe.state === 'opening') asked = true; }); }, // (while the paper closes it is on its way already)
       stop() { over = true; },
       get over() { return over; },
       get t() { return C ? C.a + u / 10 : 0; },

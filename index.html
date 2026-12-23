@@ -137,6 +137,13 @@
             <canvas id="tv-canvas" aria-hidden="true"></canvas>
             <b class="tv__tag" id="tv-tag" hidden>다시 보기</b>
             <div class="tv__card" id="tv-card"><span id="tv-photo"></span><div><strong id="tv-name"></strong><span id="tv-how"></span></div></div>
+            <div class="tv__half" id="tv-half">
+              <p class="result__kicker">Half Time</p>
+              <div class="result__score" id="half-score"></div>
+              <div class="result__scorers" id="half-scorers"></div>
+              <table class="result__stats" id="half-stats"></table>
+              <button class="btn" id="half-on">후반 시작</button>
+            </div>
             <span class="tv__meter" id="tv-meter" hidden></span>
           </div>
           <div class="banner" id="banner" aria-hidden="true"></div>
@@ -153,6 +160,7 @@
             <button data-speed="4">4×</button>
           </div>
           <button id="tv-next" hidden>다음 슛 ▸▸</button>
+          <button id="tv-log" aria-expanded="false" aria-controls="log" hidden>기록</button>
           <button id="mute" class="ctl-icon" aria-label="사운드 끄기" aria-pressed="false">🔊</button>
           <button id="flag" class="ctl-icon" aria-label="이 장면 이상함" title="이 장면 이상함 — 나중에 그대로 다시 돌려볼 수 있게 표시">⚑</button>
         </div>

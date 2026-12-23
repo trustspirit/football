@@ -1162,4 +1162,38 @@ body.is-playing { position: fixed; inset: 0; width: 100%; }
 .tv__card[data-side='away'] > div { border-color: var(--away); }
 .tv__card strong { font-weight: 600; font-size: clamp(22px, 3vw, 38px); line-height: 1.15; }
 .tv__card div span { font-size: 15px; }
-@media (prefers-reduced-motion: reduce) { .tv__card, .tv__card.is-on { transition: none; } }
+/* half-time: the score and a few numbers on the paper */
+.tv__half {
+  position: absolute; z-index: 1;
+  left: 50%; top: 50%;
+  width: min(500px, calc(100% - 28px)); max-height: calc(100% - 28px);
+  overflow-y: auto;
+  padding: 20px clamp(14px, 4vw, 32px) 22px;
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  box-shadow: 10px 10px 0 var(--ink);
+  transform: translate(-50%, 90cqh);
+  visibility: hidden;
+  transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1), visibility 0s 0.35s;
+}
+.tv__half.is-on { transform: translate(-50%, -50%); visibility: visible; transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.tv__half .rs__num { white-space: nowrap; }
+.tv__half .btn { display: block; margin: 16px auto 0; }
+@media (prefers-reduced-motion: reduce) { .tv__card, .tv__card.is-on, .tv__half, .tv__half.is-on { transition: none; } }
+
+/* ---------- the broadcast view held sideways: the picture takes the width, one line of the log and the controls below ---------- */
+@media (min-aspect-ratio: 1001/1000) and (min-width: 761px) {
+  .screen--match.is-tv { gap: 8px; }
+  .screen--match.is-tv .stage { position: relative; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 8px; }
+  .screen--match.is-tv .feed { flex-direction: row-reverse; align-items: stretch; max-height: none; min-height: 54px; }
+  .screen--match.is-tv .controls { flex: none; flex-wrap: nowrap; padding: 5px 8px; border-bottom: 0; border-left: 2px solid var(--ink); white-space: nowrap; }
+  .screen--match.is-tv .controls #tv-next, .screen--match.is-tv .controls #tv-log { margin-left: 8px; }
+  .screen--match.is-tv .feed:not(.is-open) .log { flex: 1 1 0; min-width: 0; overflow: hidden; display: grid; align-content: center; }
+  .screen--match.is-tv .feed:not(.is-open) .log li { border-bottom: 0; }
+  .screen--match.is-tv .feed:not(.is-open) .log li:nth-child(n + 2) { display: none; }
+  .screen--match.is-tv .feed:not(.is-open) .log li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .screen--match.is-tv .feed.is-open { justify-content: flex-start; }
+  .screen--match.is-tv .feed.is-open .log { position: absolute; z-index: 20; top: 0; right: 0; bottom: 62px; width: min(380px, 46%); background: var(--paper); border: 3px solid var(--ink); box-shadow: -6px 0 0 var(--ink); overflow-y: auto; }
+}
+@media (max-aspect-ratio: 1/1), (max-width: 760px) { .controls #tv-log { display: none; } } /* (the log is always there) */
+.controls button[aria-expanded='true'] { background: var(--ink); color: var(--paper); }
