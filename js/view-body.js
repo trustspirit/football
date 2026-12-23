@@ -8,6 +8,7 @@
   const THIGH = 0.45; const SHIN = 0.43; const ANKLE = 0.08; const FOOT = 0.17; const HIP = 0.1;
   const TRUNK = 0.515; const SHOULDER = 0.19; const NECK = 0.194; const UPPER = 0.29; const FORE = 0.27;
   const LEG = (THIGH + SHIN) * 0.996; // as far as a leg reaches
+  const SOFT = 0.955; // ...and from this share of it on ever less willingly
 
   // joints: L then R of each pair
   const HC = 0; const HL = 1; const KL = 3; const AL = 5; const TL = 7; const CH = 9; const SL = 10; const EL = 12; const WL = 14; const HD = 16;
@@ -106,12 +107,14 @@
       const sg = i ? 1 : -1; const H = (HL + i) * 3; const foot = feet[i];
       let dx = foot.x - out[H]; let dy = foot.y - out[H + 1]; let dz = foot.z - out[H + 2];
       let d = Math.hypot(dx, dy, dz) || 1e-6;
-      if (d > reach) { const k = reach / d; dx *= k; dy *= k; dz *= k; d = reach; } // too far: the foot comes with him
+      const near = reach * SOFT;
+      if (d > near) { const e = near + (reach - near) * (1 - Math.exp(-(d - near) / (reach - near))); const k = e / d; dx *= k; dy *= k; dz *= k; d = e; } // too far: the foot comes with him, and the knee never snaps straight
       const ux = dx / d; const uy = dy / d; const uz = dz / d;
       const along = (a * a - b * b + d * d) / (2 * d); const off = Math.sqrt(Math.max(0, a * a - along * along));
-      // the knee points where he faces, a little outwards
-      let px = hx - sg * hy * 0.18; let py = hy + sg * hx * 0.18; let pz = 0.12;
-      const dot = px * ux + py * uy + pz * uz; px -= dot * ux; py -= dot * uy; pz -= dot * uz;
+      // The knee bends forward: square to the leg, ahead of it when it hangs, below it when the heel is up behind him,
+      // above it when the foot is up in front - and a little outwards.
+      const uf = ux * hx + uy * hy; const out1 = 0.18 * sg; const side = (uy * hx - ux * hy) * out1;
+      const px = -uz * hx - out1 * hy - side * ux; const py = -uz * hy + out1 * hx - side * uy; const pz = uf - side * uz;
       const pl = Math.hypot(px, py, pz) || 1;
       const K = (KL + i) * 3; const A = (AL + i) * 3; const T = (TL + i) * 3; const cp = Math.cos(foot.pitch) * FOOT * S;
       out[K] = out[H] + ux * along + (px / pl) * off;

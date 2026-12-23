@@ -144,3 +144,56 @@ test('the keeper gets up after a dive before he does anything else', () => {
   }
   assert.ok(dives > 30, `${dives} dives`);
 });
+
+// ---------- the whole match, piece after piece ----------
+const FILMS = MATCHES.slice(0, 3).map(({ m, source }, k) => { const end = (m.track.n - 1) / 10; return { m, source: { ...source, dead: Scenes.deadBalls({ events: m.events, track: m.track }) }, film: Scenes.film({ events: m.events, track: m.track, end }), name: `match ${k + 1}` }; });
+const each = (fn) => { for (const F of FILMS) { let C = null; for (let p = F.film.first(); p; p = F.film.after(p)) { const N = Scene.prepare(F.source, p, p.cut ? null : C); fn(N, p, C, F); C = N; } } };
+
+test('at a seam there is nothing to see: men, ball and camera are where they were', () => {
+  let seams = 0; let named = 0; let other = 0; const worst = { joint: [0], ball: [0], look: [0], zoom: [0] }; let shows = 0; const note = (k, v, at) => { if (k === 'joint' && v > 0.005) shows++; if (v > worst[k][0]) worst[k] = [v, at]; }; const o = [0, 0, 0]; const q = [0, 0, 0];
+  each((N, p, C, F) => {
+    if (p.cut) return; seams++;
+    for (const dt of [-0.2, 0]) {
+      const t = p.a + dt; const u = (t - C.a) * 10; const v = (t - N.a) * 10; const at = `${F.name} at ${t.toFixed(1)}`;
+      for (const w of C.men) { const z = N.men[w.p]; assert.equal(z.id, w.id); assert.equal(C.visible(w, u), N.visible(z, v)); if (!C.visible(w, u)) continue; const A = Float32Array.from(C.pose(w, u, t)); const B = N.pose(z, v, t); let d = 0; for (let j = 0; j < A.length; j += 3) d = Math.max(d, Math.hypot(A[j] - B[j], A[j + 1] - B[j + 1], A[j + 2] - B[j + 2])); note('joint', d, `${at} man ${w.p}`); }
+      assert.equal(C.ballSeen(u), N.ballSeen(v), at); if (C.ballSeen(u)) { C.ball(u, o); N.ball(v, q); note('ball', Math.hypot(o[0] - q[0], o[1] - q[1], o[2] - q[2]), at); }
+      const c = { ...C.cam(u) }; const d = N.cam(v); note('look', Math.hypot(c.tx - d.tx, c.ty - d.ty), at); note('zoom', Math.abs(c.zoom - d.zoom), at); named++; if (C.focus[Math.round(u)] !== N.focus[Math.round(v)]) other++;
+    }
+  });
+  assert.ok(seams > 100, `${seams} seams`); assert.ok(other / named < 0.01, `another man is named ${other} times in ${named}`); assert.ok(worst.joint[0] < 0.06, `a joint jumps ${worst.joint}`); assert.ok(shows / (seams * 46) < 0.01, `${shows} men not quite where they were`); assert.ok(worst.ball[0] < 0.06, `the ball jumps ${worst.ball}`); assert.ok(worst.look[0] < 0.05, `the camera jumps ${worst.look}`); assert.ok(worst.zoom[0] < 0.005, `the zoom jumps ${worst.zoom}`);
+});
+
+test('a piece can be prepared a little at a time, with the same outcome', () => {
+  const { film, source } = FILMS[0]; const a = film.first(); const A = Scene.prepare(source, a); const b = film.after(a); const s = Scene.start(source, b, A); const took = []; let C = null; while (!C) { const t = performance.now(); C = s.step(0); took.push(performance.now() - t); }
+  const whole = Scene.prepare(source, b, A); assert.ok(took.length > 30, `${took.length} steps`); took.sort((x, y) => x - y); assert.ok(took[Math.floor(took.length * 0.95)] < 6, `a step of ${took[Math.floor(took.length * 0.95)].toFixed(1)} ms`);
+  for (const u of [C.u0, C.u0 + 40, C.u1]) for (const p of [0, 7, 15]) assert.deepEqual(Array.from(C.pose(C.men[p], u, 1)), Array.from(whole.pose(whole.men[p], u, 1)));
+});
+
+test('the whole match: real numbers everywhere, the ball never leaps in sight, and it lies ready before every restart', () => {
+  const o = [0, 0, 0]; const q = [0, 0, 0]; let ready = 0; let restarts = 0;
+  each((C, p, _, F) => {
+    assert.equal(C.u0, Math.round((p.a - C.a) * 10)); assert.equal(C.u1, Math.round((p.b - C.a) * 10));
+    for (let u = C.u0; u < C.u1 - 0.5; u += 0.5) {
+      C.ball(u, o); assert.ok(o.every(Number.isFinite)); const c = C.cam(u); assert.ok(Number.isFinite(c.tx + c.ty + c.zoom)); if (!C.ballSeen(u) || !C.ballSeen(u + 0.5)) continue; C.ball(u + 0.5, q); const d = Math.hypot(q[0] - o[0], q[1] - o[1], q[2] - o[2]); assert.ok(d < 2.3, `${F.name} at ${(C.a + u / 10).toFixed(1)}: the ball moves ${d.toFixed(1)} m in 0.05 s`);
+    }
+    for (let u = C.u0; u < C.u1; u += 13) C.men.forEach((m) => { if (C.visible(m, u)) { const J = C.pose(m, u, u / 10); for (let j = 0; j < J.length; j++) assert.ok(Number.isFinite(J[j])); } });
+    for (const d of C.dead) { if (d.kick < C.u0 + 8 || d.kick > C.u1) continue; restarts++; if (C.ballSeen(d.kick - 5)) ready++; }
+  });
+  assert.ok(restarts > 80 && ready / restarts > 0.95, `${ready} of ${restarts}`);
+});
+
+test('bodies move smoothly: nothing jumps from one hundredth of a second to the next', () => {
+  const { film, source } = FILMS[1]; let C = null; let secs = 0; const n = { hips: 0, feet: 0, head: 0 }; let worst = [0, ''];
+  let k = 0; for (let p = film.first(); p && k < 9; p = film.after(p), k++) {
+    C = Scene.prepare(source, p, p.cut ? null : C);
+    for (const w of C.men) {
+      if (w.p % 4) continue; let a = null; let b = null;
+      for (let u = C.u0; u < C.u1; u += 0.1) {
+        if (!C.visible(w, u)) { a = null; b = null; continue; } const J = Float32Array.from(C.pose(w, u, u / 10)); secs += 0.01;
+        if (a) for (const [name, j] of [['hips', 0], ['feet', 5], ['feet', 6], ['head', 16]]) { const d = Math.hypot(...[0, 1, 2].map((i) => J[j * 3 + i] - 2 * b[j * 3 + i] + a[j * 3 + i])); if (d > 0.03) n[name]++; if (name === 'hips' && d > worst[0]) worst = [d, `man ${w.p} at ${(C.a + u / 10).toFixed(2)}`]; }
+        a = b; b = J;
+      }
+    }
+  }
+  assert.ok(n.hips / secs < 0.08, `hips ${(n.hips / secs).toFixed(3)} a second`); assert.ok(n.feet / secs < 0.4, `feet ${(n.feet / secs).toFixed(3)} a second`); assert.ok(n.head / secs < 0.12, `head ${(n.head / secs).toFixed(3)} a second`); assert.ok(worst[0] < 0.2, `hips jump ${worst}`);
+});

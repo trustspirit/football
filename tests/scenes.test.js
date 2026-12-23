@@ -93,3 +93,67 @@ test('the player computes a match ahead without moving, then goes to a moment ha
   assert.deepEqual(seen, p.match.events);
   assert.ok(p.over);
 });
+
+// ---------- the whole match ----------
+const film = (m) => Scenes.film({ events: m.events, track: m.track, end: (m.track.n - 1) / 10 });
+const pieces = (m) => { const f = film(m); const l = []; for (let p = f.first(); p; p = f.after(p)) { l.push(p); assert.ok(l.length < 200, 'it comes to an end'); } return l; };
+
+test('the whole match: pieces from the kick-off to the end, joined without a gap or with paper over what is left out', () => {
+  const left = [];
+  for (const m of MATCHES) {
+    const end = (m.track.n - 1) / 10; const l = pieces(m);
+    assert.equal(l[0].a, 0); assert.equal(l[0].cut, true); assert.ok(Math.abs(l[l.length - 1].b - end) < 0.11, `${l[l.length - 1].b} of ${end}`); let out = 0;
+    l.forEach((p, i) => {
+      assert.ok(p.b > p.a, `${p.a}-${p.b}`); assert.ok(p.b - p.a <= 33, `${(p.b - p.a).toFixed(1)} s long`);
+      if (!i) return; const q = l[i - 1]; assert.equal(q.seam, !p.cut); if (!p.cut) assert.equal(p.a, q.b); else { assert.ok(p.a >= q.b, `back from ${q.b} to ${p.a}`); out += p.a - q.b; }
+    });
+    left.push(out / end);
+    assert.deepEqual(l.flatMap((p) => p.shots), m.events.filter(isShot)); assert.deepEqual(l.flatMap((p) => p.cards), m.events.filter(isRed)); assert.ok(l.every((p) => p.shots.filter((e) => e.type === 'goal').length <= 1));
+  }
+  assert.ok(Math.max(...left) < 0.2, `left out ${left.map((x) => (100 * x).toFixed(0)).join(' ')} %`); // (celebrations, half-time, long waits for a restart)
+});
+
+test('after a goal the celebration, then paper until the kick-off; the same at half-time', () => {
+  let goals = 0;
+  for (const m of MATCHES) {
+    const l = pieces(m); const kick = (t) => m.events.find((e) => e.type === 'kickoff' && e.t > t);
+    l.forEach((p, i) => {
+      const goal = p.shots.find((e) => e.type === 'goal'); if (!goal) return; goals++;
+      assert.ok(!p.seam && (p.b - goal.t < 3.3 || i === l.length - 1) && p.b - goal.t > 1, `goal at ${goal.t}, on until ${p.b}`); const k = kick(goal.t); if (k) { const q = l[i + 1]; assert.ok(q.cut && k.t - q.a < 1.6 && k.t > q.a, `kick-off at ${k.t}, back at ${q.a}`); }
+    });
+    const half = m.events.find((e) => e.type === 'half'); const i = l.findIndex((p) => half.t > p.a + 0.05 && half.t <= p.b + 0.05); if (l[i].cut && kick(half.t).t - l[i].a < 1.6) continue; /* (a goal just before it: straight to the second half) */ assert.ok(l[i].b - half.t < 1.5 && l[i + 1].cut && kick(half.t).t - l[i + 1].a < 1.6, `half-time at ${half.t}, on until ${l[i].b}, back at ${l[i + 1].a} for ${kick(half.t).t}`);
+  }
+  assert.ok(goals > 30, `${goals} goals`);
+});
+
+test('nothing that is play is left out, and nobody changes places in the middle of a piece', () => {
+  for (const m of MATCHES) {
+    const l = pieces(m); const t = m.track; const shown = (s) => l.some((p) => s >= p.a - 1e-6 && s <= p.b + 1e-6);
+    for (const e of m.events) if (['pass', 'dribble', 'intercept', 'goal', 'save', 'miss', 'corner', 'freekick', 'penalty', 'throwin', 'goalkick', 'kickoff'].includes(e.type)) assert.ok(shown(e.t), `${e.type} at ${e.t}`);
+    for (let f = 0; f < t.n; f++) { let has = false; for (let p = 0; p < 22 && !has; p++) has = (t.flags[f * 22 + p] & Track.HAS_BALL) !== 0; if (has && !shown(f / 10)) { const dead = l.some((p, i) => p.cut && i && f / 10 > l[i - 1].b && f / 10 < p.a); assert.ok(dead); const next = m.events.find((e) => e.t >= f / 10); assert.ok(next, `${f / 10}`); } }
+    for (const e of m.events.filter((x) => x.type === 'sub')) { // only behind the paper, or while the ball waits at a piece's beginning (after the last restart: not shown)
+      const p = l.find((x) => e.t > x.a && e.t <= x.b); if (!p) continue; const live = m.events.find((x) => x.t >= p.a && ['corner', 'freekick', 'penalty', 'throwin', 'goalkick', 'kickoff'].includes(x.type));
+      if (live && live.t >= e.t - 0.01) assert.ok(p.cut && p.who >= e.t, `${e.t} in ${p.a}-${p.b}`); else { assert.equal(p, l[l.length - 1], `${e.t} in ${p.a}-${p.b}`); assert.ok(p.who < e.t); }
+    }
+  }
+});
+
+test('a seam is at a quiet moment: the ball in play, no keeper down, no shot near', () => {
+  let n = 0; let rough = 0;
+  for (const m of MATCHES) {
+    const dead = Scenes.deadBalls({ events: m.events, track: m.track });
+    for (const p of pieces(m)) {
+      if (!p.seam) continue; n++; const f = Math.round(p.b * 10); let calm = !dead.some((d) => p.b > d.from && p.b < d.kick + 2);
+      for (let k = f - 50; k <= f + 12; k++) for (const g of [0, 11]) if (m.track.flags[k * 22 + g] & (Track.DIVE_L | Track.DIVE_R)) calm = false;
+      for (const e of m.events) if (isShot(e) && e.t > p.b - 3 && e.t < p.b + 7) calm = false;
+      if (!calm) rough++;
+    }
+  }
+  assert.ok(n > 250, `${n} seams`); assert.ok(rough / n < 0.08, `${rough} of ${n} at a bad moment`); // (that nothing shows even there: view-scene.test.js)
+});
+
+test('from any moment on: the piece that begins there, or after what is left out', () => {
+  const m = MATCHES[1]; const f = film(m); const all = pieces(m);
+  for (const s of pick(m)) { const p = f.at(s.a); assert.equal(p.cut, true); assert.ok(p.a >= s.a && p.a < s.a + 16, `${s.a} -> ${p.a}`); assert.ok(p.b > p.a); const after = f.after(p); if (after) assert.ok(after.a >= p.b); }
+  const cut = all.find((p, i) => i && p.cut && p.a > all[i - 1].b + 2); assert.equal(f.at(cut.a - 1).a, cut.a);
+});

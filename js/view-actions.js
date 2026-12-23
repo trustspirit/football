@@ -114,6 +114,7 @@
     f.yaw = turnTo(f.yaw, dir + sg * T.yaw, w);
     f.pitch += (T.pitch - f.pitch) * w;
     if (w > 0.5) f.down = 0;
+    f.hold *= 1 - w;
 
     if (K.plant) { // the standing foot beside the ball, pointing where it goes
       const o = feet[1 - act.foot]; const g = smooth(K.stand[0], K.stand[1], d) * (1 - smooth(K.stand[2], K.stand[3], d));
@@ -125,6 +126,7 @@
       o.yaw = turnTo(o.yaw, dir - sg * 0.1, g);
       o.pitch += (-heel * 6 - o.pitch) * g;
       if (g > 0.5) o.down = 1;
+      o.hold += (1 - o.hold) * g;
     }
     return w;
   }
