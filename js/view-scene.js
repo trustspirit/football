@@ -398,7 +398,7 @@
     const r = read(track, a0, n);
     yield;
     const who = on(film ? scene.who : Math.min(...scene.shots.concat(scene.cards).map((e) => e.t)));
-    const looks = who.map((w) => Looks.get(w.id)).concat(Looks.REFEREE);
+    const looks = who.map((w) => Looks.get(w.id)).concat(Looks.referee(seed));
     const sizes = looks.map((l) => (SCALE * l.h) / 183);
 
     const shots = shotsOf(r, film ? { shots: events.filter((e) => (e.type === 'goal' || e.type === 'save' || e.type === 'miss') && e.t > wa + 0.15 && e.t <= wb) } : scene, sizes);

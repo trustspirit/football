@@ -29,9 +29,14 @@
     fade: [[0, 0.54], [35, 0.52], [62, 0.42], [80, 0.32], [100, 0.26], [130, 0.14], [180, 0.04]],
     curly: [[0, 0.44], [35, 0.4], [62, 0.24], [80, 0.02], [100, -0.08], [130, -0.44], [180, -0.6]],
     bun: [[0, 0.62], [35, 0.55], [62, 0.32], [80, 0.04], [100, -0.05], [130, -0.4], [180, -0.55]],
+    afro: [[0, 0.4], [35, 0.36], [62, 0.16], [80, -0.06], [100, -0.16], [130, -0.5], [180, -0.66]],
+    long: [[0, 0.5], [35, 0.42], [62, 0.14], [80, -0.24], [100, -0.55], [130, -0.9], [180, -1]],
+    wild: [[0, 0.44], [35, 0.36], [62, 0.06], [80, -0.34], [100, -0.62], [130, -0.92], [180, -1]],
+    dreads: [[0, 0.48], [35, 0.42], [62, 0.18], [80, -0.14], [100, -0.42], [130, -0.8], [180, -0.95]],
+    helmet: [[0, 0.34], [35, 0.28], [62, -0.12], [80, -0.5], [100, -0.62], [130, -0.7], [180, -0.75]],
     buzz: [[0, 0.55], [35, 0.5], [62, 0.34], [80, 0.06], [100, -0.06], [130, -0.45], [180, -0.6]],
   };
-  const PUFF = { short: 0.012, mop: 0.022, fade: 0.016, curly: 0.022, bun: 0.01, buzz: 0.004 }; // how far it stands off
+  const PUFF = { short: 0.012, mop: 0.022, fade: 0.016, curly: 0.022, bun: 0.01, buzz: 0.004, afro: 0.04, long: 0.018, wild: 0.042, dreads: 0.016, helmet: 0.02 }; // how far it stands off
   const lineAt = (pts, deg) => {
     for (let i = 1; i < pts.length; i++) if (deg <= pts[i][0]) { const a = pts[i - 1]; const b = pts[i]; return lerp(a[1], b[1], (deg - a[0]) / (b[0] - a[0])); }
     return pts[pts.length - 1][1];
@@ -112,14 +117,31 @@
     ctx.ellipse(0, 0, w + puff, h + puff, 0, Math.atan2(y1 / (h + puff), x1 / (w + puff)), Math.atan2(y0 / (h + puff), x0 / (w + puff)), true);
     ctx.closePath();
   }
-  function curls(tips) {
-    const n = 9; const rh = R[HD];
+  function curls(big) {
+    const n = 9; const r = 0.034 * R[HD] * big;
     for (let i = 0; i <= n; i++) {
-      if (tips && i % 2) continue;
-      const a = Math.PI + 0.1 + (i / n) * (Math.PI - 0.2); const k = tips ? 0.98 : 0.9; const r = (tips ? 0.024 : 0.034) * rh;
-      const x = Math.cos(a) * (G.w + G.puff) * k; const y = Math.sin(a) * (G.h + G.puff) * k;
+      const a = Math.PI + 0.1 + (i / n) * (Math.PI - 0.2); const x = Math.cos(a) * (G.w + G.puff) * 0.9; const y = Math.sin(a) * (G.h + G.puff) * 0.9;
       ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); ctx.closePath();
     }
+  }
+  // Hair that hangs down behind him: in one piece, or in locks. Seen from the front it is behind his neck.
+  const hangs = () => look.cut === 'long' || look.cut === 'dreads' || look.cut === 'wild'; const round = () => (look.cut === 'curly' ? 1 : look.cut === 'afro' ? 1.35 : look.cut === 'wild' ? 1.5 : 0); // curls of this size
+  function mane() {
+    const { h, side } = G; const w = G.w + G.puff; const x = -side * G.w * 0.42; const k = lerp(1, 0.82, Math.abs(side));
+    if (look.cut === 'wild') { // curls all round, down to the shoulders
+      for (let i = 0; i < 9; i++) { const a = -0.35 + (i / 8) * (Math.PI + 0.7); const r = 0.4 * w; const cx = x * 0.6 + Math.cos(a) * w * 1.12; const cy = 0.35 * h + Math.sin(a) * h * 0.86; ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, TAU); ctx.closePath(); }
+      ctx.moveTo(x * 0.6 + w * 1.1, 0.4 * h); ctx.ellipse(x * 0.6, 0.4 * h, w * 1.1, h * 0.86, 0, 0, TAU); ctx.closePath();
+      return;
+    }
+    if (look.cut === 'long') {
+      ctx.moveTo(x - w * k, -0.2 * h);
+      ctx.bezierCurveTo(x - w * k * 1.12, 0.6 * h, x - w * k * 1.08, 1.2 * h, x - w * k * 0.72, 1.52 * h);
+      ctx.quadraticCurveTo(x, 1.72 * h, x + w * k * 0.72, 1.52 * h);
+      ctx.bezierCurveTo(x + w * k * 1.08, 1.2 * h, x + w * k * 1.12, 0.6 * h, x + w * k, -0.2 * h);
+      ctx.closePath();
+      return;
+    }
+    for (let i = 0; i < 6; i++) { const a = -1 + (2 * i) / 5; const x0 = x + a * w * k * 0.86; cap(ctx, x0, -0.1 * h, 0.17 * w, x0 + a * 0.1 * w, (1.06 + (i % 2) * 0.16 - Math.abs(a) * 0.1) * h, 0.12 * w); }
   }
   const bun = () => { ctx.moveTo(G.bx + G.br, G.by); ctx.arc(G.bx, G.by, G.br, 0, TAU); };
   const headUp = () => { ctx.save(); ctx.translate(X[HD], Y[HD]); ctx.rotate(G.roll); };
@@ -131,8 +153,9 @@
     for (let i = 0; i < 2; i++) { shorts(i); thigh(i); calf(i); boot(i); sleeve(i); upperArm(i); foreArm(i); hand(i); }
     ctx.fill(); ctx.stroke();
     headUp();
-    start(); skull(); hair(G.puff, G.pts); if (G.bun) bun(); ctx.fill(); ctx.stroke();
-    if (look.cut === 'curly') { start(); curls(false); ctx.fill(); ctx.stroke(); }
+    start(); skull(); if (look.cut !== 'bald') hair(G.puff, G.pts); if (G.bun) bun(); ctx.fill(); ctx.stroke();
+    if (hangs()) { start(); mane(); ctx.fill(); ctx.stroke(); }
+    if (round()) { start(); curls(round()); ctx.fill(); ctx.stroke(); }
     ctx.restore();
   }
   // the shaded side of a limb
@@ -228,7 +251,8 @@
     if (joy) { ctx.ellipse(x, 0.56 * h, w * 0.3 * Math.max(0.5, front), h * 0.17, 0, 0, TAU); fill('#5a2018'); } else { ctx.moveTo(x - w * 0.24 * front, 0.54 * h); ctx.lineTo(x + w * 0.24 * front, 0.54 * h); draws('#7c4334', h * 0.06); }
   }
   function head(joy) {
-    const { w, h, side, front } = G; const col = HAIR[look.hair]; const behind = G.bun && front > 0;
+    const { w, h, side, front } = G; const col = look.cut === 'helmet' ? '#23262e' : HAIR[look.hair]; const behind = G.bun && front > 0; const down = hangs();
+    if (down && front > -0.25) { headUp(); start(); mane(); fill(col); ctx.restore(); }
     start(); neck(); fill(tone && front <= -0.2 ? skin[1] : skin[0]);
     headUp();
     if (behind) { start(); bun(); fill(col); }
@@ -240,8 +264,11 @@
     if (look.beard && front > -0.35) beard();
     if (fine) face(joy);
     if (look.cut === 'fade') { start(); hair(0.003 * R[HD], LINE.short); ctx.globalAlpha = 0.45; fill(col); ctx.globalAlpha = 1; }
-    start(); hair(G.puff, G.pts); if (look.cut === 'buzz') ctx.globalAlpha = 0.86; fill(col); ctx.globalAlpha = 1;
-    if (look.cut === 'curly') { start(); curls(false); fill(col); if (look.tips) { start(); curls(true); fill(look.tips); } }
+    if (look.cut !== 'bald') { start(); hair(G.puff, G.pts); if (look.cut === 'buzz') ctx.globalAlpha = 0.86; fill(col); ctx.globalAlpha = 1; } else if (look.skin < 5) { start(); hair(0.002 * R[HD], LINE.buzz); ctx.globalAlpha = 0.13; fill(HAIR[look.hair]); ctx.globalAlpha = 1; } // (a shaved head keeps its shadow)
+    if (round()) { start(); curls(round()); fill(col); }
+    if (down && front <= -0.25) { start(); mane(); fill(col); }
+    if (look.tips && down) { start(); const x = -side * w * 0.42; for (let i = 0; i < 6; i++) { const a = -1 + (2 * i) / 5; const x0 = x + a * (w + G.puff) * lerp(1, 0.82, Math.abs(side)) * 0.86; const y1 = (1.06 + (i % 2) * 0.16 - Math.abs(a) * 0.1) * h; cap(ctx, x0 + a * 0.07 * w, 0.72 * h, 0.13 * w, x0 + a * 0.1 * w, y1, 0.12 * w); } fill(look.tips); } // (the ends of his locks)
+    if (look.band && fine) { start(); ctx.moveTo(-w * 0.99, -0.3 * h); ctx.quadraticCurveTo(0, (front > 0 ? -0.62 : -0.2) * h, w * 0.99, -0.3 * h); draws(look.band, 0.13 * h); }
     if (G.bun && !behind) { start(); bun(); fill(col); }
     ctx.restore();
   }
@@ -285,7 +312,7 @@
     for (const p of PARTS) { if (p.k === 2) trunk(no, o.dpr); else if (p.k === 3) head(o.joy); else arm(p.k, p.z < mid); }
   }
 
-  const api = { draw, forget, KIT };
+  const api = { draw, forget, KIT, HAIR, CUTS: [...Object.keys(LINE), 'bald'] };
   if (isNode) module.exports = api;
   else { root.View = root.View || {}; root.View.Man = api; }
 })(typeof window !== 'undefined' ? window : globalThis);
