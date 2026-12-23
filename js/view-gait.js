@@ -1,0 +1,134 @@
+// Broadcast view: feet that stay where they are put. Where a man will be is known (the match is recorded), so
+// every footprint is planned before it is made: a planted foot is fixed to the grass, the other swings to its
+// next print, and the knees follow (Body.standOn).
+//   plan(m, frames, S)     m: { p, x(u), y(u), sp[], hx[], hy[], stride, foot, ball[]? } at 10 frames a second
+//                          (ball: 0..1, he has the ball at his feet). Fills m.steps and m.phase.
+//   foot(m, i, t, S, out)  foot i (0 left, 1 right) at t seconds: { x, y, z (ankle), yaw, pitch, down }
+//   touches(m, frames, S)  the times (s) his working foot swings through where a ball in front of him would be
+(function (root) {
+  const isNode = typeof module !== 'undefined' && module.exports;
+  const { clamp, lerp, smooth, lin } = isNode ? require('./view-math.js') : root.View.Math;
+
+  const curve = (pts) => (v) => {
+    if (v <= pts[0][0]) return pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      if (v <= pts[i][0]) { const a = pts[i - 1]; const b = pts[i]; return lerp(a[1], b[1], (v - a[0]) / (b[0] - a[0])); }
+    }
+    return pts[pts.length - 1][1];
+  };
+  // by speed (m/s): the share of a stride a foot is on the ground, how high the heel comes through (own units)
+  const DUTY = curve([[0, 0.92], [0.6, 0.72], [1.3, 0.62], [2.5, 0.46], [4, 0.35], [6, 0.28], [8.5, 0.22]]);
+  const LIFT = curve([[0, 0.05], [1.3, 0.08], [2.5, 0.16], [4, 0.3], [6, 0.43], [8.5, 0.55]]);
+  const strideOf = (v) => (1 + 0.42 * v) * 0.92; // two steps, own units
+  const TAU = Math.PI * 2;
+  const DT = 0.01; // s
+  const AIR = TAU * 1.15; // a foot in the air always comes down, however slow he has become
+  const HEEL_UP = 0.12; const HEEL_ON = 0.09; // the heel lifts and rolls forward before the foot leaves
+
+  function plan(m, frames, S) {
+    const secs = (frames - 1) / 10;
+    const n = Math.ceil(secs / DT) + 1;
+    m.phase = new Float32Array(n);
+    let ph = (m.p * 1.7) % TAU; // (no two men in step)
+    const v0 = m.sp[0];
+    const feet = [Math.PI, 0].map((off) => {
+      const into = (ph + off) % TAU;
+      const cur = { ts: -into / TAU, tl: undefined, v: v0, duty: DUTY(v0), from: ph + off - into };
+      if (into >= TAU * cur.duty) cur.tl = -(into - TAU * cur.duty) / TAU;
+      return { off, cur, list: [] };
+    });
+    for (let i = 0; i < n; i++) {
+      const t = i * DT;
+      const v = lin(m.sp, t * 10);
+      m.phase[i] = ph;
+      let swinging = false;
+      for (const f of feet) {
+        const into = ph + f.off - f.cur.from;
+        if (f.cur.tl === undefined && into >= TAU * f.cur.duty) f.cur.tl = t;
+        if (into >= TAU) { f.list.push(f.cur); f.cur = { ts: t, tl: undefined, v, duty: DUTY(v), from: f.cur.from + TAU }; }
+        if (f.cur.tl !== undefined) swinging = true;
+      }
+      const withBall = m.ball ? lin(m.ball, t * 10) : 0;
+      let rate = (TAU * v) / (strideOf(v) * S * m.stride * lerp(1, 0.76, withBall)); // (shorter, quicker steps with the ball)
+      if (swinging) rate = Math.max(rate, AIR);
+      ph += rate * DT;
+    }
+    m.steps = feet.map((f, i) => {
+      if (f.cur.tl === undefined) f.cur.tl = secs + 0.6;
+      f.list.push(f.cur);
+      const sg = i ? 1 : -1;
+      for (const s of f.list) {
+        // he passes over the print a little before the middle of its time on the ground
+        const u = clamp(lerp(s.ts, s.tl, lerp(0.5, 0.42, smooth(1.5, 4, s.v))), 0, secs) * 10;
+        const hx = lin(m.hx, u); const hy = lin(m.hy, u); const l = Math.hypot(hx, hy) || 1;
+        const w = lerp(0.115, 0.06, smooth(1, 6, s.v)) * S * sg; // (a runner's prints fall nearly in line)
+        s.x = m.x(u) - (hy / l) * w;
+        s.y = m.y(u) + (hx / l) * w;
+        s.yaw = Math.atan2(hy, hx) + sg * 0.13;
+        s.run = smooth(1.2, 3.6, s.v);
+        s.lift = LIFT(s.v) * S * lerp(1, 0.6, m.ball ? lin(m.ball, u) : 0);
+      }
+      return f.list;
+    });
+    m.at = [0, 0]; // (where foot() looked last)
+  }
+
+  function find(m, i, t) {
+    const list = m.steps[i];
+    let k = m.at[i];
+    while (k > 0 && list[k].ts > t) k--;
+    while (k < list.length - 1 && list[k + 1].ts <= t) k++;
+    m.at[i] = k;
+    return k;
+  }
+
+  function foot(m, i, t, S, o) {
+    const list = m.steps[i];
+    const k = find(m, i, t);
+    const a = list[k];
+    const c = Math.cos(a.yaw); const s = Math.sin(a.yaw);
+    const push = lerp(0.6, 1, a.run) * smooth(0.25, 1.1, a.v);
+    if (t <= a.tl || k === list.length - 1) { // on the grass: heel down, flat, heel up
+      const q = clamp((t - a.ts) / Math.max(0.05, a.tl - a.ts), 0, 1);
+      const heel = smooth(0.6, 1, q) * push;
+      o.x = a.x + c * heel * HEEL_ON * S;
+      o.y = a.y + s * heel * HEEL_ON * S;
+      o.z = (0.08 + heel * HEEL_UP) * S;
+      o.yaw = a.yaw;
+      o.pitch = 0.22 * (1 - smooth(0, 0.16, q)) * smooth(0.6, 1.6, a.v) - heel * 0.85;
+      o.down = 1;
+      return o;
+    }
+    const b = list[k + 1];
+    const q = clamp((t - a.tl) / Math.max(0.05, b.ts - a.tl), 0, 1);
+    const e = smooth(0, 1, Math.pow(q, 0.9));
+    const turn = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
+    const low = -1.2 * a.run - 0.2;
+    o.x = lerp(a.x + c * push * HEEL_ON * S, b.x, e);
+    o.y = lerp(a.y + s * push * HEEL_ON * S, b.y, e);
+    o.z = (0.08 + push * HEEL_UP * (1 - q) * (1 - q)) * S + lerp(a.lift, b.lift, q) * Math.sin(Math.PI * Math.pow(q, 0.74));
+    o.yaw = a.yaw + turn * q;
+    o.pitch = q < 0.32 ? lerp(-0.85 * push, low, q / 0.32) : lerp(low, 0.22, smooth(0.32, 0.96, q));
+    o.down = 0;
+    return o;
+  }
+
+  const TOUCH = 0.15; // the ankle this far ahead of his hips (own units): his toe is at the ball
+  function touches(m, frames, S) {
+    const out = []; const o = {};
+    let was = Infinity;
+    for (let t = 0; t < (frames - 1) / 10; t += DT) {
+      foot(m, m.foot, t, S, o);
+      const u = t * 10; const hx = lin(m.hx, u); const hy = lin(m.hy, u);
+      const ahead = ((o.x - m.x(u)) * hx + (o.y - m.y(u)) * hy) / (Math.hypot(hx, hy) || 1);
+      if (!o.down && was < TOUCH * S && ahead >= TOUCH * S) out.push(t);
+      was = ahead;
+    }
+    m.at = [0, 0];
+    return out;
+  }
+
+  const api = { plan, foot, touches };
+  if (isNode) module.exports = api;
+  else { root.View = root.View || {}; root.View.Gait = api; }
+})(typeof window !== 'undefined' ? window : globalThis);

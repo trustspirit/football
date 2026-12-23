@@ -1,0 +1,113 @@
+// The bodies of the broadcast view: camera, footsteps, reach, kicks and the keeper's dive, in numbers.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const M = require('../js/view-math.js');
+const Body = require('../js/view-body.js');
+const Gait = require('../js/view-gait.js');
+const Actions = require('../js/view-actions.js');
+
+const S = 1.24;
+const joint = (J, j) => [J[j * 3], J[j * 3 + 1], J[j * 3 + 2]];
+const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], (a[2] || 0) - (b[2] || 0));
+
+// a man on a path x(t), y(t) (s), as the scene hands him to the gait: 10 frames a second
+function walker(path, secs, over = {}) {
+  const n = Math.round(secs * 10) + 1;
+  const at = (f) => path(Math.max(0, Math.min(n - 1, f)) / 10);
+  const xs = Array.from({ length: n }, (_, f) => at(f)[0]);
+  const ys = Array.from({ length: n }, (_, f) => at(f)[1]);
+  const v = xs.map((_, f) => { const a = Math.max(0, f - 1); const b = Math.min(n - 1, f + 1); return [((xs[b] - xs[a]) * 10) / (b - a), ((ys[b] - ys[a]) * 10) / (b - a)]; });
+  const sp = v.map(([x, y]) => Math.hypot(x, y));
+  const m = { p: 3, x: M.sampler(xs), y: M.sampler(ys), sp, hx: v.map(([x], f) => (sp[f] > 0.1 ? x / sp[f] : 1)), hy: v.map(([, y], f) => (sp[f] > 0.1 ? y / sp[f] : 0)), stride: 1, foot: 1, ...over };
+  Gait.plan(m, n, S);
+  return m;
+}
+const straight = (v) => (t) => [10 + v * t, 30];
+
+test('the camera: what it looks at is in the middle, a shape reaching behind it is cut, not dropped', () => {
+  const cam = M.camera(1000, 600, 50, 110, 30, 60, 30, 0, 1500);
+  assert.ok(cam.at(60, 30, 0));
+  assert.ok(Math.abs(cam.X - 500) < 1e-6 && Math.abs(cam.Y - 300) < 1e-6);
+  cam.at(61, 30, 0); assert.ok(cam.X > 500, 'x to the right, seen from the main stand');
+  cam.at(60, 30, 2); assert.ok(cam.Y < 300, 'up is up');
+  assert.equal(cam.at(50, 150, 30), false, 'behind it');
+  const pts = [];
+  const ctx = { moveTo: (x, y) => pts.push([x, y]), lineTo: (x, y) => pts.push([x, y]), closePath() {} };
+  assert.ok(M.polyPath(ctx, cam, [[-20, -20], [125, -20], [125, 200], [-20, 200]]));
+  assert.ok(pts.length >= 4 && pts.flat().every(Number.isFinite));
+});
+
+test('a planted foot stays where it was put, walking, running, sprinting and round a bend', () => {
+  const paths = { walk: straight(1.4), run: straight(5), sprint: straight(8), bend: (t) => [30 + 12 * Math.cos(t * 0.45), 30 + 12 * Math.sin(t * 0.45)] };
+  for (const [name, path] of Object.entries(paths)) {
+    const m = walker(path, 6); const o = {}; let steps = 0; let air = 0; let longest = 0;
+    const was = [null, null];
+    for (let t = 0.8; t < 5.4; t += 0.01) {
+      let down = 0;
+      for (const i of [0, 1]) {
+        Gait.foot(m, i, t, S, o); down += o.down;
+        const flat = o.down && o.z < 0.08 * S + 0.012;
+        if (flat && was[i]) { const d = Math.hypot(o.x - was[i][0], o.y - was[i][1]); assert.ok(d < 0.02, `${name}: foot moved ${d.toFixed(3)} m while flat`); } else if (flat) { was[i] = [o.x, o.y]; steps++; } else if (!o.down) was[i] = null;
+        const reach = Math.hypot(o.x - m.x(t * 10), o.y - m.y(t * 10)); assert.ok(reach < 1.25 * S, `${name}: foot ${reach.toFixed(2)} m from him`);
+      }
+      air = down ? 0 : air + 0.01; longest = Math.max(longest, air);
+    }
+    assert.ok(steps >= 5, `${name}: ${steps} steps`);
+    assert.ok(longest <= 0.25, `${name}: off the ground for ${longest.toFixed(2)} s`);
+  }
+});
+
+test('when he stops, both feet come down and stay down', () => {
+  const m = walker((t) => [10 + 4 * Math.min(t, 2), 30], 6); const o = {};
+  for (let t = 3; t < 5.5; t += 0.05) for (const i of [0, 1]) { Gait.foot(m, i, t, S, o); assert.equal(o.down, 1, `foot ${i} at ${t.toFixed(2)}`); }
+});
+
+test('legs keep their length on any footing, and nothing goes under the grass', () => {
+  const J = new Float32Array(Body.NJ * 3); const q = new Float32Array(Body.NP); const { THIGH, SHIN } = Body;
+  const m = walker(straight(6), 4); const feet = [{}, {}];
+  for (let t = 0.5; t < 3.5; t += 0.03) {
+    for (const i of [0, 1]) Gait.foot(m, i, t, S, feet[i]);
+    Body.runPose(q, 6, 0); Body.standOn(J, q, S, m.x(t * 10), 30, 1, 0, 0, 0, 1.08, feet);
+    for (const i of [0, 1]) {
+      assert.ok(Math.abs(gap(joint(J, Body.HL + i), joint(J, Body.KL + i)) - THIGH * S) < 0.002, 'thigh');
+      assert.ok(Math.abs(gap(joint(J, Body.KL + i), joint(J, Body.AL + i)) - SHIN * S) < 0.002, 'shin');
+    }
+    for (let j = 0; j < Body.NJ; j++) assert.ok(J[j * 3 + 2] > 0, `joint ${j} at ${J[j * 3 + 2].toFixed(2)}`);
+  }
+});
+
+test('the working foot goes through the ball, either foot, for a pass, a shot and a trap', () => {
+  for (const kind of ['pass', 'shot', 'trap']) for (const foot of [0, 1]) for (const turn of [-0.5, 0, 0.6]) {
+    const ball = [20.62, 30 + (foot ? 0.12 : -0.12), 0.19]; const dx = Math.cos(turn); const dy = Math.sin(turn);
+    const act = { kind, t: 1, foot, dx, dy, size: 1, px: 20, py: 30 }; const feet = [{ x: 20, y: 29.9, z: 0.1, yaw: 0, pitch: 0, down: 1 }, { x: 20, y: 30.1, z: 0.1, yaw: 0, pitch: 0, down: 1 }];
+    const q = new Float32Array(Body.NP); const hip = { x: 0, y: 0, z: 0 };
+    assert.ok(Actions.apply(act, 1, S, 20, 30, feet, q, hip, ball, ball) > 0.9);
+    const f = feet[foot]; assert.ok(Math.hypot(f.x - ball[0], f.y - ball[1]) < 0.32, `${kind} ${foot}: ${Math.hypot(f.x - ball[0], f.y - ball[1]).toFixed(2)} m from the ball`);
+    assert.ok(f.z < 0.35, `${kind}: foot at ${f.z.toFixed(2)} m`);
+    assert.equal(Actions.apply(act, 0.4, S, 20, 30, feet, q, hip, ball, ball), 0, 'nothing long before');
+    assert.equal(Actions.apply(act, 1.7, S, 20, 30, feet, q, hip, ball, ball), 0, 'nothing long after');
+  }
+});
+
+test('the keeper: down on the grass after his dive, never through it, and on his feet at the end', () => {
+  const top = {};
+  for (const flat of [0, 1]) for (const dy of [-1, 1]) {
+    const d = { dx: 0, dy, flat, rise: M.lerp(2.3, 0.35, flat), rest: 1.2, long: 1.5 };
+    const J = new Float32Array(Body.NJ * 3); const q = new Float32Array(Body.NP);
+    let highest = 0; let lay = 9;
+    for (let t = -0.25; t < 2.7; t += 0.01) {
+      const w = Actions.dive(J, d, t, S, 103, 34, -1, 0, q);
+      assert.ok(w >= 0 && w <= 1);
+      let low = 9;
+      for (let j = 0; j < Body.NJ; j++) { assert.ok(Number.isFinite(J[j * 3 + 2])); low = Math.min(low, J[j * 3 + 2] - Body.THICK[j] * S); }
+      assert.ok(low > -0.001, `through the grass at ${t.toFixed(2)}`);
+      if (t > 0.9) assert.ok(low < 0.02, `floating ${low.toFixed(2)} m at ${t.toFixed(2)}`);
+      if (t > 0.1 && t < 0.5) highest = Math.max(highest, J[2]);
+      if (t > 0.9 && t < 1.2) lay = Math.min(lay, J[2]);
+    }
+    top[flat] = highest;
+    assert.ok(lay < 0.4, `lying down his hip is at ${lay.toFixed(2)} m`);
+    assert.ok(J[2] > 0.8 * S, 'up again');
+  }
+  assert.ok(top[0] > top[1] + 0.12, `a high ball takes him up: hip at ${top[0].toFixed(2)} m, ${top[1].toFixed(2)} m for a low one`);
+});
