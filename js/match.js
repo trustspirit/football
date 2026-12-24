@@ -2068,7 +2068,7 @@
       $('#tv-next').hidden = false;
       $('#tv-log').hidden = false;
       const mine = { run: null, watch: null, fonts: !(document.fonts && document.fonts.load), patience: performance.now() + FONTS_MS };
-      mine.stage = View.Stage.create({ canvas: $('#tv-canvas'), photo: (id) => Photos.face(PLAYER_BY_ID[id]), calm: lessMotion() });
+      mine.stage = View.Stage.create({ canvas: $('#tv-canvas'), photo: (id) => Photos.face(PLAYER_BY_ID[id]), calm: lessMotion(), figures: Options.get('figures') });
       tv = mine;
       showSpeed(tvSpeed);
       tv.stage.resize();

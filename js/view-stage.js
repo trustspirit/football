@@ -1,5 +1,5 @@
 // Broadcast view: the picture. One moment of a prepared scene (Scene), from the main stand or from behind the goal.
-//   Stage.create({ canvas, photo(id) -> image or null, calm }) -> stage
+//   Stage.create({ canvas, photo(id) -> image or null, calm, figures }) -> stage   (figures: the men of View.Figure)
 //     build({ home, away })          once the fonts are there; the teams' names are for the boards
 //     resize()                       the canvas has another size on the page
 //     warm(C)                        makes the name tags of a scene beforehand
@@ -15,6 +15,7 @@
   const Scene = isNode ? require('./view-scene.js') : root.View.Scene;
   const Ground = isNode ? require('./view-ground.js') : root.View.Ground;
   const Man = isNode ? require('./view-man.js') : root.View.Man;
+  const Figure = isNode ? require('./view-figure.js') : root.View.Figure;
   const { W, H, COL, SUN } = Ground;
   const { HD } = Body;
   const TAU = Math.PI * 2;
@@ -83,7 +84,7 @@
     return camera(w, h, r.cam[0], r.cam[1], r.cam[2], x, y, lerp(1.7, 1.35, k), Math.max(h, w * 0.5) * 1.42 * lerp(0.94, 1.12, k));
   }
 
-  function create({ canvas, photo, calm }) {
+  function create({ canvas, photo, calm, figures = false }) {
     const ctx = canvas.getContext('2d', { alpha: false });
     let w = 0; let h = 0; let dpr = 1; let step = 0; let balls = null;
     const tags = new Map(); // name tags, made once each
@@ -229,17 +230,22 @@
       if (seen && cam.at(b[0] + off * SUN.x, b[1] + off * SUN.y, 0)) { const r = Math.max(2.4, Scene.RADIUS * 1.05 * cam.S); ctx.beginPath(); ctx.ellipse(cam.X, cam.Y, r, r * 0.45, 0, 0, TAU); ctx.fill(); }
 
       // everything that stands up, far to near
+      const modelled = figures ? Figure.get() : null; let ready = false; if (modelled) modelled.begin(cam, dpr);
       const list = []; const dark = -SUN.x * cam.rx - SUN.y * cam.ry > 0 ? -1 : 1;
       for (const m of men) {
         if (!cam.at(m.J[0], m.J[1], 0.9)) continue;
         const kit = Man.KIT[m.side === 'ref' ? 'ref' : m.side + (m.gk ? 'GK' : '')];
-        list.push({ z: cam.Z, fn: () => Man.draw(ctx, cam, m.J, m.S, kit, m.no, { dpr, look: m.look, face: m.down > 0.3 ? null : m.face, shade: dark, dim: Ground.inShade(m.J[0], m.J[1]), joy: scored && since > m.wait && m.side === goal.ev.side }) });
+        const z = cam.Z; const o = { dpr, look: m.look, face: m.face, down: m.down, shade: dark, dim: Ground.inShade(m.J[0], m.J[1]), joy: scored && since > m.wait && m.side === goal.ev.side };
+        const cell = modelled ? modelled.add(m.J, m.S, kit, m.no, o) : null;
+        list.push({ z, fn: () => { if (cell && ready) modelled.put(ctx, cell); else Man.draw(ctx, cam, m.J, m.S, kit, m.no, { ...o, face: m.down > 0.3 ? null : m.face }); } });
       }
       if (seen && cam.at(b[0], b[1], b[2])) list.push({ z: cam.Z - 0.12, fn: () => drawBall(cam, C, u, b, shaded) });
       const hit = C.net && C.net.at >= 0 && since >= C.net.at ? { ...C.net, t: since - C.net.at, push: C.net.push[Math.min(C.net.push.length - 1, Math.round(since * 100))] } : null;
       Ground.goalParts(ctx, cam, -1, hit && goal.dir < 0 ? hit : null, list); Ground.goalParts(ctx, cam, 1, hit && goal.dir > 0 ? hit : null, list);
       Ground.flags(ctx, cam, now, list);
+      if (modelled) ready = modelled.render();
       list.sort(deeper); for (const i of list) i.fn();
+      if (modelled) modelled.done();
 
       if (replay) { Ground.backs(ctx, cam); return; }
       if (scored && !calm) Ground.paper(ctx, cam, since, goal.gx - goal.dir * 48, goal.gx + goal.dir * 8, goal.dir > 0 ? COL.home : COL.away);

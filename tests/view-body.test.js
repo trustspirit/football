@@ -71,7 +71,7 @@ test('a planted foot stays where it was put, walking, running, sprinting and rou
 test('he walks at a metre a second and runs from two on: moments with both feet off the grass, bent arms, a lean', () => {
   const inAir = (v) => { const m = walker(straight(v), 8); const L = {}; const R = {}; let n = 0; let air = 0; for (let t = 2; t < 7; t += 0.01) { Gait.foot(m, 0, t, S, L); Gait.foot(m, 1, t, S, R); n++; if (!L.down && !R.down) air++; } return air / n; };
   assert.equal(inAir(1), 0, 'a walk'); for (const v of [2, 3, 4, 5.5]) assert.ok(inAir(v) > 0.1, `${v} m/s: ${(inAir(v) * 100).toFixed(0)} % in the air`);
-  assert.equal(Body.running(0.9), 0); assert.ok(Body.running(3) > 0.7, `${Body.running(3)}`); const q = new Float32Array(Body.NP); Body.runPose(q, 4); assert.ok(q[Body.P.T] > 0.18, `leans ${q[Body.P.T].toFixed(2)}`);
+  assert.equal(Body.running(0.9), 0); assert.ok(Body.running(3) > 0.7, `${Body.running(3)}`); const q = new Float32Array(Body.NP); Body.runPose(q, 4); assert.ok(q[Body.P.T] > 0.08 && q[Body.P.T] < 0.18, `leans ${q[Body.P.T].toFixed(2)}`);
 });
 
 // One stride of a man running straight on, as his joints show it: at each hundredth of it the right thigh against the
@@ -108,6 +108,18 @@ test('his arms answer his legs: each goes forward with the leg of the other side
     for (let t = 3; t < 7; t += 0.02) { const x = m.x(t * 10); const ahead = [0, 1].map((i) => Gait.foot(m, i, t, S, o).x - x); assert.ok(Math.abs(Gait.swing(m, 0, t) + Gait.swing(m, 1, t)) < 1e-6); if ((ahead[0] - ahead[1]) * Gait.swing(m, 0, t) > 0) same++; }
     assert.ok(same / 200 > 0.8, `${v} m/s: with his legs ${same / 2} % of the time`);
   }
+});
+
+test('his arms and shoulders go by his speed: a jogger does not swing them like a sprinter', () => {
+  const q = new Float32Array(Body.NP); const { P } = Body; const deg = 180 / Math.PI;
+  const at = (v) => {
+    let lo = 9; let hi = -9; let turn = 0; let bent = 9;
+    for (let k = 0; k < 60; k++) { const s = Math.sin((k / 30) * Math.PI); Body.runPose(q, v); Body.arms(q, v, s, -s, { arm: 1, elbow: 0 }, 0); lo = Math.min(lo, q[P.mL]); hi = Math.max(hi, q[P.mL]); turn = Math.max(turn, Math.abs(q[P.tw])); bent = Math.min(bent, q[P.eL]); assert.ok(q[P.mL] * s < q[P.mL] * s + 1); }
+    return { span: (hi - lo) * deg, ahead: hi * deg, behind: -lo * deg, turn: turn * deg, bent: bent * deg };
+  };
+  const [walk, jog, run, sprint] = [1.2, 3, 5.5, 8].map(at); const say = JSON.stringify({ walk, jog, run, sprint });
+  assert.ok(walk.span < 35 && walk.bent < 40, say); assert.ok(jog.span > 40 && jog.span < 70 && jog.bent > 60, say); assert.ok(run.span > jog.span + 10 && sprint.span > run.span + 10 && sprint.span < 125, say);
+  for (const x of [jog, run, sprint]) assert.ok(x.behind > x.ahead && x.turn > 4 && x.turn < 16, say);
 });
 
 test('when he stops, both feet come down and stay down', () => {

@@ -778,19 +778,14 @@
 
       // the feet first: on their prints, or on their way to the next
       const L = Gait.foot(m, 0, t, S, m.feet[0]); const R = Gait.foot(m, 1, t, S, m.feet[1]);
-      const far = lerp(0.45, 1.05, rf); const fl = Gait.swing(m, 0, t) * far; const fr = Gait.swing(m, 1, t) * far;
       let hz = Gait.hips(m, t, S);
 
-      // arms answer the opposite legs, shoulders the hips; he leans into a run, and over the ball when he has it
+      // the arms answer the opposite legs; he leans into a run, and over the ball when he has it
       const db = m.ball ? lin(m.ball, u) : 0;
-      const swing = mv * lerp(0.34, 0.95, rf) * m.arm * lerp(1, 0.68, db); const bend = (1.42 + m.elbow * 0.7) * smooth(1, 2, sp);
-      const back = 0.3 * smooth(1, 2, sp); // (a runner's elbows swing behind him more than in front)
-      q[P.mL] = 0.02 - back + swing * fr; q[P.mR] = 0.02 - back + swing * fl;
-      q[P.eL] = 0.22 + bend + 0.45 * rf * Math.max(0, fr); q[P.eR] = 0.22 + bend + 0.45 * rf * Math.max(0, fl);
-      q[P.oL] = lerp(q[P.oL], 0.62, db * mv); q[P.oR] = q[P.oL];
-      q[P.tw] = 0.2 * mv * (fl - fr) * lerp(0.5, 1, rf) + turned * 0.22;
-      q[P.T] += m.lean * mv + 0.13 * db * mv;
-      q[P.side] = 0.03 * mv * (1 - rf) * (L.down - R.down);
+      Body.arms(q, sp, Gait.swing(m, 1, t), Gait.swing(m, 0, t), m, db);
+      q[P.tw] += turned * 0.22;
+      q[P.T] += m.lean * mv * 0.7 + 0.1 * db * mv;
+      q[P.side] = lerp(0.035, 0.028, rf) * mv * (L.down - R.down);
       let eyes = 0; // 0..1: up, between two touches of the ball; at a touch he looks at it, and his toe goes down to push it on
       if (db > 0) for (let i = 0; i < m.pushes.length; i++) {
         const k = m.pushes[i]; if (k.u < u - 16) continue; if (k.u > u + 2) break; const next = m.pushes[i + 1];

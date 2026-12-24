@@ -10,6 +10,7 @@
     engine2: true,  // the spatial match engine (js/engine.js); false plays the classic one (js/sim.js)
     broadcast: false, // an Engine 2 match from the main stand (js/view*.js) instead of from above
     highlights: false, // ...only its shots and red cards
+    figures: true,    // ...with the men modelled in Blender (js/view-figure.js) instead of drawn (js/view-man.js)
     tvSpeed: 1,       // ...open play at this many times its usual pace: 1, 2 or 4
     meter: false,     // ...with frames a second, drawing time and resolution written on the picture
   };

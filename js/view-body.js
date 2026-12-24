@@ -152,18 +152,32 @@
 
   const running = (v) => smooth(0.9, 3.5, v); // 0 he walks .. 1 he runs
 
-  // how he holds himself at a speed (m/s), arms hanging; the arms' swing comes from his feet (view-scene.js)
+  // how he holds himself at a speed (m/s), arms hanging
   function runPose(q, v) {
     const mv = smooth(0.12, 1.1, v); const rf = running(v);
     q.fill(0);
     q[P.sL] = lerp(0.09, 0.02, mv); q[P.sR] = q[P.sL];
     q[P.mL] = 0.05; q[P.mR] = 0.05; q[P.eL] = 0.22; q[P.eR] = 0.22;
     q[P.oL] = lerp(0.14, 0.2, rf); q[P.oR] = q[P.oL];
-    q[P.T] = 0.035 + 0.2 * smooth(1, 4.4, v) + 0.09 * smooth(4.5, 8, v);
+    q[P.T] = 0.03 + 0.085 * smooth(1.2, 4.4, v) + 0.1 * smooth(4.5, 8, v);
     q[P.head] = -0.12 * rf;
   }
 
-  const api = { THIGH, SHIN, ANKLE, LEG, HC, HL, KL, AL, TL, CH, SL, EL, WL, HD, NJ, NP, THICK, P, ARMS, POSE, pose, blend, running, runPose, skeleton, standOn, shadow };
+  // left, right: -1..1, how far each arm is behind him or in front; own: his habits { arm, elbow }; ball: 0..1 at his feet
+  const swingAt = (v) => (v < 2 ? lerp(0.12, 0.4, smooth(0.3, 2, v)) : v < 5 ? lerp(0.4, 0.66, (v - 2) / 3) : lerp(0.66, 0.95, Math.min(1, (v - 5) / 3)));
+  function arms(q, v, left, right, own, ball) {
+    const mv = smooth(0.12, 1.1, v); const run = smooth(1.2, 2.4, v); const swing = mv * swingAt(v) * own.arm * lerp(1, 0.75, ball);
+    const apart = lerp(lerp(0.05, 0.13, running(v)), 0.42, ball * mv); const bend = 0.26 + (1.28 + own.elbow * 0.6 + 0.16 * smooth(3, 8, v)) * run;
+    for (let i = 0; i < 2; i++) {
+      const s = i ? right : left;
+      q[P.mL + i * 3] = 0.02 - 0.3 * run + swing * s;
+      q[P.eL + i * 3] = bend + 0.1 * (1 - run) * mv * Math.max(0, s) + run * s * (s > 0 ? 0.36 : 0.16);
+      q[P.oL + i * 3] = apart - 0.07 * run * s;
+    }
+    q[P.tw] = mv * (right - left) * (v < 2 ? 0.055 : lerp(0.07, 0.115, smooth(2, 8, v)));
+  }
+
+  const api = { THIGH, SHIN, ANKLE, LEG, HC, HL, KL, AL, TL, CH, SL, EL, WL, HD, NJ, NP, THICK, P, ARMS, POSE, pose, blend, running, runPose, arms, skeleton, standOn, shadow };
   if (isNode) module.exports = api;
   else { root.View = root.View || {}; root.View.Body = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -312,7 +312,7 @@
     for (const p of PARTS) { if (p.k === 2) trunk(no, o.dpr); else if (p.k === 3) head(o.joy); else arm(p.k, p.z < mid); }
   }
 
-  const api = { draw, forget, KIT, HAIR, CUTS: [...Object.keys(LINE), 'bald'] };
+  const api = { draw, forget, KIT, HAIR, SKIN, CUTS: [...Object.keys(LINE), 'bald'] };
   if (isNode) module.exports = api;
   else { root.View = root.View || {}; root.View.Man = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

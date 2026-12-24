@@ -25,6 +25,14 @@ Player photos are loaded at runtime from the Wikipedia / Wikimedia Commons API (
 - **Playback** (`js/match.js`) — physics in pitch meters on a `requestAnimationFrame` loop. Players are steering agents (max speed, acceleration, separation) holding a team shape that follows the ball, pressing the carrier and making runs. The ball is dribbled, rolls with grass friction on ground passes, flies in an arc with a shadow on lofted ones, bounces and rolls after lofted balls, leaves a trail on hard shots, and keepers dive, catch or parry. Set pieces are staged (wall, penalty spot, crowded box), fouled players go down and the referee shows cards. The match screen fits a single viewport in landscape and portrait, and everything moves with GPU-composited transforms.
 - **Broadcast view** (`js/view*.js`, `js/scenes.js`, `js/looks.js`; a setting, off by default and still being built) — an Engine 2 match watched from the main stand instead of from above, kick-off to final whistle (about 15 minutes, or 2× and 4×; or *하이라이트만*: its shots only). The match is computed first (about 0.1 s) and cut into pieces that join without a trace, the next one prepared a few milliseconds a frame while this one plays; paper covers what is left out (the way back to the kick-off, half-time, long waits). A goal is celebrated, each player in his own way, and shown once more from behind it; half-time puts the score and a few numbers on the paper. Held sideways the picture takes the whole width, with the last line of the log and the controls under it. Drawn on one canvas without a library: 3D skeletons whose feet stay planted and whose feet, hands and heads meet the ball, a ball with height that rolls from touch to touch in a dribble, stands with a crowd, and every card's own skin, hair, beard and height. It lowers its resolution by itself when a device cannot keep up, *성능 표시* writes frames a second and drawing time on the picture, and if it ever fails the match goes on in the usual screen from the same moment. The match itself is the same either way.
 
+### The men of the broadcast view
+
+`js/view-mesh.js` is made by `tools/men.py` in [Blender](https://www.blender.org/), out of Blender Studio's [Human Base Meshes](https://www.blender.org/download/demo-files/) (CC0). To change a man's build or his kit, edit the script and run:
+
+```sh
+blender -b -Y --factory-startup --python tools/men.py -- path/to/human_base_meshes_bundle.blend
+```
+
 ## Test
 
 ```sh
