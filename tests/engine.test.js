@@ -1118,6 +1118,7 @@ function skillJob(c, s) {
     case 'conceded': return [r.score.away];
     case 'through': return [count((e) => e.kind === 'through' && e.side === 'home' && e.type === 'pass'), count((e) => e.kind === 'through' && e.side === 'home' && (e.type === 'pass' || e.type === 'intercept'))];
     case 'shots': return [st.shots];
+    case 'chances': return [st.xg, r.stats.away.xg, st.shots, r.score.home + r.score.away];
     case 'wins': {
       // balls the away side loses in open play, and how many of them in its own half (the home side's attacking half)
       const won = ev.filter((e) => e.type === 'intercept' && e.side === 'away' && !SET.includes(e.kind));
@@ -1233,6 +1234,18 @@ test('tactics: a high press wins more of the ball back in the opposition half', 
   assert.ok(g[1] / p[1] >= barOf(name), `won in the opposition half: high ${g[1] / 80} vs low ${p[1] / 80} a match`);
 });
 
+
+const MINDS = lazy(async () => { const of = (mentality) => pool(1, 131, skillJob, { measure: 'chances', tac: { home: { mentality } } }).then((r) => sumUp(r).map((v) => v / 130)); return { bold: await of('attacking'), even: await of('balanced'), careful: await of('defensive') }; });
+test('tactics: an attacking side makes and gives away more chances, a defensive one fewer of both, and neither is simply better', async () => {
+  const { bold, even, careful } = await MINDS(); const say = JSON.stringify({ bold, even, careful }, (k, v) => (typeof v === 'number' ? +v.toFixed(2) : v));
+  assert.ok(bold[0] > careful[0] * 1.12, `made: ${say}`); assert.ok(bold[1] > careful[1] * 1.08, `given away: ${say}`); assert.ok(bold[2] > careful[2] + 2, `shots: ${say}`);
+  for (const x of [bold, careful]) assert.ok(Math.abs((x[0] - x[1]) - (even[0] - even[1])) < 0.3, `for and against: ${say}`);
+});
+
+const KEEPERS = lazy(async () => { const of = (def) => pool(1, 131, skillJob, { measure: 'chances', over: { def }, away: { def }, roles: ['GK'] }).then((r) => sumUp(r)[3] / 130); return [await of(84), await of(92)]; });
+test('goalkeeping: two fine keepers hold the goals down, but do not decide a match by themselves', async () => {
+  const [usual, fine] = await KEEPERS(); assert.ok(usual > fine && usual < fine * 1.6, `goals a match: keepers of 84 ${usual.toFixed(2)}, of 92 ${fine.toFixed(2)}`);
+});
 
 const STYLES = lazy(() => goodPoor(20, 'kinds', { tac: { home: { style: 'possession' } } }, { tac: { home: { style: 'direct' } } }));
 test('tactics: a possession side plays more short passes, a direct side more long ones', async () => {

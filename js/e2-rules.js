@@ -27,7 +27,10 @@
   // keeper's handling in shotOutcome reads his def through effShot too (reduced); only his claims and
   // reach (phy, pace) fade in full. Late in a match the legs and the concentration go before the
   // touch: tired games open up, they do not close down.
-  const eff = (e, stat) => (stat === 'sho' || stat === 'pas' || stat === 'dri' || stat === 'fk' ? effShot(e, stat) : Sim.eff(e, stat));
+  const eff = (e, stat) => {
+    const v = stat === 'sho' || stat === 'pas' || stat === 'dri' || stat === 'fk' ? effShot(e, stat) : Sim.eff(e, stat);
+    return e.focus ? v * (e.focus[stat] || 1) : v;
+  };
   const sideOf = (p) => (p < 11 ? 'home' : 'away');
   const other = (s) => (s === 'home' ? 'away' : 'home');
   const strictOf = (w) => (w.referee && w.referee.strict != null ? w.referee.strict : 1);
@@ -40,11 +43,11 @@
   // xG is the chance a shot (any shot, before it is blocked or goes wide) ends up in the net. On target
   // the chance it goes in is therefore xG over the chance it is on target at all (for a reference
   // finisher, SHO_REF, PLACE_REF), times GOAL_K, plus shooter against keeper...
-  const GOAL_K = 1.07; // (0.92 left a mixed field finishing at 0.88 of xG; now about 0.95 on drama)
+  const GOAL_K = 1.09;
   const SHO_REF = 82; const PLACE_REF = 0.67; const SPEED_REF = 26.4; // (a reference finisher's placement and pace: Brain.shoot)
   const ON0 = 0.54; const ON_D = 0.012; const ON_Q = 0; // on target: ON0 + ON_Q x xG - ON_D a m past 11 m, + finishing
   const PEN_GOAL = 0.83; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
-  const GK_W = 50; const GK_REF = 87; // ...(GK_REF - keeper) / GK_W + (sho - SHO_REF) / SHO_W, plus placement and pace
+  const GK_W = 125; const GK_REF = 82.2; // ...(GK_REF - keeper) / GK_W + (sho - SHO_REF) / SHO_W, plus placement and pace
   // (an elite finisher beats xG by a little, a poor one falls well short of it)
   const SHO_W = 160; const SHO_W_LO = 100;
   const shoEdge = (sho) => (sho - SHO_REF) / (sho < SHO_REF ? SHO_W_LO : SHO_W);

@@ -302,7 +302,10 @@
   const ARRIVE = 10;
   const passSpeed = (len) => clamp(Math.sqrt(2 * ROLL_DEC * len + ARRIVE * ARRIVE), 11, 26);
 
-  const api = { effTech, passSpeed, W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, BOUNCE, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
+  // x a man's skills, by his side's mentality (entry.focus, for Rules.eff)
+  const FOCUS = { defensive: { def: 1.1, dri: 0.955, pas: 0.98 }, attacking: { def: 0.91, dri: 1, pas: 1 } };
+
+  const api = { FOCUS, effTech, passSpeed, W, H, ACC, ACC_BALL, ROLL_DEC, LAND_KEEP, BOUNCE, create, topSpeed, stepPlayers, stepBall, kick, place, pitchX, pitchY, frameD, frameW };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.World = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

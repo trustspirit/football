@@ -119,7 +119,7 @@
     const w = M.world; const p = M.subP[si]; const inP = M.subIn[si];
     const side = sideOf(p);
     const old = w.entry[p];
-    w.entry[p] = { player: inP, slot: old.slot, form: w.formOf(inP.id), energy: 100 };
+    w.entry[p] = { player: inP, slot: old.slot, form: w.formOf(inP.id), energy: 100, focus: old.focus };
     w.mins[p] = 0; w.work[p] = 0; w.fade[p] = 1;
     M.subP[si] = -1; M.subIn[si] = null;
     M.subs[side]++;

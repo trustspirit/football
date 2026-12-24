@@ -79,6 +79,7 @@
       away: { lineup: away, tactic: tac.away, bench: benchOf('away') },
     });
     world.tac = tac;
+    world.entry.forEach((e, p) => { e.focus = World.FOCUS[tac[p < 11 ? 'home' : 'away'].mentality] || null; });
     world.gs = { home: { shoot: 1, forward: 1, shift: 0, waste: 0 }, away: { shoot: 1, forward: 1, shift: 0, waste: 0 } };
     world.referee = Sim.pickReferee(s);
     world.poss = 'home';
