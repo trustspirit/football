@@ -33,6 +33,8 @@
     throw: { air: true, peak: 0.06 },
   };
   const SHOT_KO = { shot: '슛', long: '중거리 슛', header: '헤딩', freekick: '프리킥', penalty: '페널티킥' };
+  const TECH_KO = { volley: '발리슛', scissors: '시저스킥', overhead: '오버헤드킥', diving: '다이빙 헤딩' };
+  const shotKo = (ev) => TECH_KO[ev.tech] || SHOT_KO[ev.kind];
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
   // A few ways of saying each thing, so the log does not read like a machine.
   // {p} shooter, {k} keeper, {s} kind of shot (슛 / 헤딩 / …)
@@ -1559,7 +1561,7 @@
         await doShot(ev);
         live.score = { ...ev.score };
         setScore();
-        const how = [ev.kind === 'shot' ? '' : SHOT_KO[ev.kind], ev.rebound ? '세컨드볼' : ''].filter(Boolean).join(' · ');
+        const how = [ev.kind === 'shot' && !ev.tech ? '' : shotKo(ev), ev.rebound ? '세컨드볼' : ''].filter(Boolean).join(' · ');
         const assist = ev.assist !== null && ev.assist !== undefined ? `도움 ${name(ev.side, ev.assist)}` : '';
         const extra = [how, assist].filter(Boolean).join(', ');
         log(mm(ev), `⚽ 골! ${playerOf(ev.side, ev.from).ko}${extra ? ` (${extra})` : ''}`, ev.side, true);
@@ -1581,7 +1583,7 @@
       }
       case 'save': {
         await doShot(ev, next);
-        const v = { p: name(ev.side, ev.from), k: name(other(ev.side), ev.keeper), s: SHOT_KO[ev.kind] };
+        const v = { p: name(ev.side, ev.from), k: name(other(ev.side), ev.keeper), s: shotKo(ev) };
         log(mm(ev), (ev.rebound ? '(세컨드볼) ' : '') + say(ev.caught ? 'caught' : 'parried', v), ev.side);
         banner('SAVE!');
         Sound.ooh();
@@ -1589,7 +1591,7 @@
       }
       case 'miss': {
         await doShot(ev, next);
-        const v = { p: name(ev.side, ev.from), s: SHOT_KO[ev.kind] };
+        const v = { p: name(ev.side, ev.from), s: shotKo(ev) };
         if (ev.woodwork) {
           banner(ev.woodwork === 'bar' ? 'CROSSBAR!' : 'OFF THE POST!', ev.side);
           Sound.ooh();
@@ -1947,7 +1949,7 @@
       case 'goal': {
         live.score = { ...ev.score };
         setScore();
-        const how = [ev.kind === 'shot' ? '' : SHOT_KO[ev.kind], ev.rebound ? '세컨드볼' : ''].filter(Boolean).join(' · ');
+        const how = [ev.kind === 'shot' && !ev.tech ? '' : shotKo(ev), ev.rebound ? '세컨드볼' : ''].filter(Boolean).join(' · ');
         const assist = ev.assist !== null && ev.assist !== undefined ? `도움 ${name(ev.side, ev.assist)}` : '';
         const extra = [how, assist].filter(Boolean).join(', ');
         log(mm(ev), `⚽ 골! ${playerOf(ev.side, ev.from).ko}${extra ? ` (${extra})` : ''}`, ev.side, true);
@@ -1963,14 +1965,14 @@
         return;
       }
       case 'save': {
-        const v = { p: name(ev.side, ev.from), k: name(other(ev.side), ev.keeper), s: SHOT_KO[ev.kind] };
+        const v = { p: name(ev.side, ev.from), k: name(other(ev.side), ev.keeper), s: shotKo(ev) };
         log(mm(ev), (ev.rebound ? '(세컨드볼) ' : '') + say(ev.caught ? 'caught' : 'parried', v), ev.side);
         banner('SAVE!');
         if (loud) Sound.ooh();
         return;
       }
       case 'miss': {
-        const v = { p: name(ev.side, ev.from), s: SHOT_KO[ev.kind] };
+        const v = { p: name(ev.side, ev.from), s: shotKo(ev) };
         if (ev.woodwork) {
           banner(ev.woodwork === 'bar' ? 'CROSSBAR!' : 'OFF THE POST!', ev.side);
           if (loud) { Sound.post(); Sound.ooh(); }
@@ -2179,7 +2181,7 @@
   function nameScorer(C) {
     const { ev, p } = C.goal;
     const scorer = PLAYER_BY_ID[C.men[p].id];
-    const how = ev.kind === 'shot' || !SHOT_KO[ev.kind] ? '' : ` ${SHOT_KO[ev.kind]}`;
+    const how = (ev.kind === 'shot' && !ev.tech) || !shotKo(ev) ? '' : ` ${shotKo(ev)}`;
     const assist = ev.assist === null || ev.assist === undefined ? '' : `, 도움 ${C.men[(ev.side === 'home' ? 0 : 11) + ev.assist].name}`;
     $('#tv-card').dataset.side = ev.side;
     $('#tv-photo').innerHTML = Photos.html(scorer);

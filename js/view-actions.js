@@ -179,7 +179,7 @@
     if (t < d.rest) down(Math.min(t, last), N); else up(clamp((t - d.rest) / d.long, 0, 1), N);
     let b = N.b;
     if (t < d.rest && t > -0.1) b *= lerp(lerp(0.8, 1.02, d.flat), 1, smooth(0.36, 0.56, t)); // up for a high ball, along the grass for a low one
-    const near = d.dx * -hy + d.dy * hx > 0 ? 1 : 0; const far = 1 - near;
+    const near = d.near !== undefined ? d.near : d.dx * -hy + d.dy * hx > 0 ? 1 : 0; const far = 1 - near;
     q.fill(0);
     q[P.aL + near * 2] = N.aN; q[P.kL + near * 2] = N.kN; q[P.sL + near] = N.sN;
     q[P.aL + far * 2] = N.aF; q[P.kL + far * 2] = N.kF; q[P.sL + far] = N.sF;

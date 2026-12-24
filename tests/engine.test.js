@@ -1507,7 +1507,7 @@ const MOVE = (() => {
           }
           if (!attacking) {
             len.push(Math.max(...xs) - Math.min(...xs));
-            if (back.length >= 3 && !cw.some((f) => i >= f - 30 && i <= f + 100)) { const mu = back.reduce((t, v) => t + v, 0) / back.length; sd.push(Math.sqrt(back.reduce((t, v) => t + (v - mu) ** 2, 0) / back.length)); }
+            if (back.length >= 3 && h % 11 && !cw.some((f) => i >= f - 30 && i <= f + 100)) { const mu = back.reduce((t, v) => t + v, 0) / back.length; sd.push(Math.sqrt(back.reduce((t, v) => t + (v - mu) ** 2, 0) / back.length)); }
           } else if (depth(bx) > 70) {
             backD.push(Math.min(...back.map(depth))); if (fb.length) fbD.push(fb.reduce((t, v) => t + v, 0) / fb.length);
             inF.push(nF); behind.push(nB);

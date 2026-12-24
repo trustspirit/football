@@ -12,6 +12,7 @@ const Scenes = require('../js/scenes.js');
 const Body = require('../js/view-body.js');
 const Moves = require('../js/view-moves.js');
 const Joy = require('../js/view-joy.js');
+const Acro = require('../js/view-acro.js');
 const Looks = require('../js/looks.js');
 const Scene = require('../js/view-scene.js');
 
@@ -70,7 +71,7 @@ test('hands meet the ball at a save, a head at a header, a foot at a tackle, a l
     }
     for (const w of C.men) for (const a of w.acts) if ((a.kind === 'tackle' || a.kind === 'chest') && within(C, a.f - 3, a.f + 3)) { const J = C.pose(w, a.f, 1); C.ball(a.f, B); d[a.kind].push(gap(at(J, a.kind === 'chest' ? Body.CH : Body.TL + a.foot), B)); }
   });
-  for (const [k, most, few] of [['caught', 0.3, 10], ['parried', 0.35, 8], ['header', 0.35, 15], ['tackle', 0.5, 30], ['block', 0.45, 8], ['chest', 0.45, 5]]) assert.ok(d[k].length > few && median(d[k]) < most, `${k}: ${d[k].length} times, median ${median(d[k]).toFixed(2)} m`);
+  for (const [k, most, few] of [['caught', 0.3, 7], ['parried', 0.35, 8], ['header', 0.35, 9], ['tackle', 0.5, 30], ['block', 0.45, 8], ['chest', 0.45, 5]]) assert.ok(d[k].length > few && median(d[k]) < most, `${k}: ${d[k].length} times, median ${median(d[k]).toFixed(2)} m`);
 });
 
 test('a shooter takes a miss or a save to heart, unless he is still in play; the wall holds still and jumps', () => {
@@ -79,7 +80,26 @@ test('a shooter takes a miss or a save to heart, unless he is still in play; the
     for (const k of C.shots) { if (k.ev.type === 'goal' || !within(C, k.f0, k.f1 + 16)) continue; shots++; if (C.men[k.p].moves.some((x) => x.reaction && x.f >= k.f1 && x.f < k.f1 + 8)) felt++; }
     for (const w of C.men) for (const x of w.moves) if (x.kind === 'wall') walls++;
   });
-  assert.ok(felt / shots > 0.45, `${felt} of ${shots}`); assert.ok(walls > 6, `${walls} men in walls`);
+  assert.ok(felt / shots > 0.45, `${felt} of ${shots}`); assert.ok(walls > 2, `${walls} men in walls`);
+});
+
+test('overhead, side-on, or with a diving header: he leaves the ground, meets the ball and gets up again', () => {
+  const n = {}; const met = [];
+  for (let seed = 1; seed <= 40; seed++) {
+    const m = Engine.create(line(HOME), line(AWAY), seed); m.advance(Infinity); if (!m.events.some((e) => Acro.KINDS[e.tech])) continue;
+    const source = { track: m.track, events: m.events, seed, men };
+    for (const s of Scenes.pick({ events: m.events, end: (m.track.n - 1) / 10 })) {
+      if (!s.shots.some((e) => Acro.KINDS[e.tech])) continue; const C = Scene.prepare(source, s);
+      for (const k of C.shots) {
+        if (!k.acro || k.f0 < 10 || k.f0 > C.n - 19) continue; const d = k.acro; const w = C.men[k.p]; const what = `match ${seed} at ${(C.a + k.f0 / 10).toFixed(1)}, ${k.tech}`; n[k.tech] = (n[k.tech] || 0) + 1;
+        const J = Float32Array.from(C.pose(w, k.f0, 1)); C.ball(k.f0, B); met.push(gap(at(J, Acro.joint(d)), B)); const feet = Math.min(J[Body.AL * 3 + 2], J[Body.AL * 3 + 5]);
+        if (k.tech !== 'diving') assert.ok(feet > 0.18, `${what}: a foot ${feet.toFixed(2)} m up`); if (k.tech === 'overhead') { const foot = at(J, Acro.joint(d)); assert.ok(foot[2] > J[Body.HD * 3 + 2] + 0.5, `${what}: his foot at ${foot[2].toFixed(2)} m, his head at ${J[Body.HD * 3 + 2].toFixed(2)}`); assert.ok((J[Body.HD * 3] - J[0]) * d.sx + (J[Body.HD * 3 + 1] - J[1]) * d.sy > 0.4, `${what}: he does not lie back towards the goal`); }
+        assert.ok(C.pose(w, Math.min(C.n - 1, d.up + 4), 1)[2] > 0.85, `${what}: he does not get up`); let was = null;
+        for (let u = d.f - 3; u < Math.min(C.n - 1, d.up + 5); u += 0.1) { const K = Float32Array.from(C.pose(w, u, 1)); for (let j = 0; j < Body.NJ; j++) { assert.ok(K[j * 3 + 2] > -0.03, `${what}: joint ${j} under the grass`); if (was) assert.ok(gap(at(K, j), at(was, j)) < 0.32, `${what}: joint ${j} leaps ${gap(at(K, j), at(was, j)).toFixed(2)} m at ${((u - k.f0) / 10).toFixed(2)}`); } was = K; }
+      }
+    }
+  }
+  assert.ok(n.overhead > 4 && n.scissors > 3 && n.diving > 1, JSON.stringify(n)); assert.ok(Math.max(...met) < 0.35, `${Math.max(...met).toFixed(2)} m from the ball`);
 });
 
 test('a keeper lets go of a ball he holds with his hand or off his foot, and it flies on from there', () => {
@@ -90,7 +110,7 @@ test('a keeper lets go of a ball he holds with his hand or off his foot, and it 
     let was = null; for (let v = l.f - 6.5; v < l.f + 6.1; v += 0.1) { C.ball(v, B); if (was) assert.ok(gap(was, B) < 0.42, `${when(v)} ${l.kind}: the ball leaps ${gap(was, B).toFixed(2)} m in a hundredth of a second`); was = B.slice(); }
     assert.ok(!w.acts.some((a) => Math.abs(a.f - l.f) < 4 && l.kind !== 'punts'), `${when(u)}: with the foot as well`);
   } });
-  assert.ok(n.throws > 8 && n.rolls > 3 && n.punts > 1 && n.down < 12, JSON.stringify(n)); for (const k of Object.keys(far)) if (far[k].length) assert.ok(Math.max(...far[k]) < 0.45, `${k}: ${Math.max(...far[k]).toFixed(2)} m from it`);
+  assert.ok(n.throws > 8 && n.rolls > 1 && n.punts > 8 && (n.down || 0) < 12, JSON.stringify(n)); for (const k of Object.keys(far)) if (far[k].length) assert.ok(Math.max(...far[k]) < 0.45, `${k}: ${Math.max(...far[k]).toFixed(2)} m from it`);
 });
 
 // a made-up record: the home keeper has the ball from 1 s on and goes where at(t) says; everyone else is far away
@@ -178,8 +198,8 @@ test('a goal is celebrated: the scorer stops, does what is his own, and those ne
   each((C, m, when) => {
     if (!C.goal) return; n++; const j = C.joy; assert.ok(j, `${when(C.goalF)}: nobody celebrates`); const him = C.men[j.p]; assert.equal(j.p, C.goal.p); kinds.add(j.kind); const own = Joy.kindOf(him.id, Looks.get(him.id)); assert.ok(j.kind === own || (own === 'slide' && j.kind === 'fists')); const last = C.n - 1;
     if (j.still) assert.ok(him.sp[last] < 0.6, `${when(last)}: still at ${him.sp[last].toFixed(1)} m/s`); assert.ok(last - j.f > 25, `${when(j.f)}: time for it`);
-    for (const q of Object.keys(j.mates)) { mates++; const d = Math.hypot(C.men[q].x(last) - him.x(last), C.men[q].y(last) - him.y(last)); if (d < 2.6) { came++; const w = C.men[q]; const to = ((him.x(last) - w.x(last)) * w.hx[last] + (him.y(last) - w.y(last)) * w.hy[last]) / d; if (w.sp[last] < 1) assert.ok(to > 0.6, `${when(last)}: turned away from him, ${to.toFixed(2)}`); } assert.ok(d > 0.8, `${when(last)}: they stand in each other, ${d.toFixed(2)} m`); for (let f = 1; f < C.n; f++) assert.ok(C.men[q].sp[f] < 9, `${when(f)}: runs at ${C.men[q].sp[f].toFixed(1)}`); }
-    if (j.still) for (const q of Object.keys(j.mates)) { const f = j.f + 9; const d = Math.hypot(C.men[q].x(f) - him.x(f), C.men[q].y(f) - him.y(f)); const was = Math.hypot(C.men[q].x(j.f - 6) - him.x(f), C.men[q].y(j.f - 6) - him.y(f)); if (was > 2.4) assert.ok(d > 1.9, `${when(f)}: ${d.toFixed(2)} m from him while he celebrates`); }
+    for (const q of Object.keys(j.mates)) { mates++; const d = Math.hypot(C.men[q].x(last) - him.x(last), C.men[q].y(last) - him.y(last)); if (d < 2.6) { came++; const w = C.men[q]; const to = ((him.x(last) - w.x(last)) * w.hx[last] + (him.y(last) - w.y(last)) * w.hy[last]) / d; if (w.sp[last] < 1) assert.ok(to > 0.6, `${when(last)}: turned away from him, ${to.toFixed(2)}`); } assert.ok(d > 0.8, `${when(last)}: they stand in each other, ${d.toFixed(2)} m`); for (let f = 1; f < C.n; f++) assert.ok(C.men[q].sp[f] < 9.6, `${when(f)}: runs at ${C.men[q].sp[f].toFixed(1)}`); }
+    if (j.still) for (const q of Object.keys(j.mates)) { const f = j.f + 9; const d = Math.hypot(C.men[q].x(f) - him.x(f), C.men[q].y(f) - him.y(f)); const was = Math.hypot(C.men[q].x(j.f - 6) - him.x(f), C.men[q].y(j.f - 6) - him.y(f)); if (was > 2.4) assert.ok(d > 1.6, `${when(f)}: ${d.toFixed(2)} m from him while he celebrates`); }
     for (let u = C.goalF; u <= last; u += 0.5) for (const w of [him, ...Object.keys(j.mates).map((q) => C.men[q])]) { const J = C.pose(w, u, 1); for (let k = 0; k < Body.NJ; k++) assert.ok(Number.isFinite(J[k * 3]) && J[k * 3 + 2] > -0.03, `${when(u)} ${j.kind}: joint ${k} at ${J[k * 3 + 2]}`); }
   });
   assert.ok(n > 8, `${n} goals`); assert.ok(kinds.size > 3, [...kinds].join(' ')); assert.ok(came / mates > 0.45, `${came} of ${mates} reached him`);

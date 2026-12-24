@@ -40,7 +40,7 @@
   // xG is the chance a shot (any shot, before it is blocked or goes wide) ends up in the net. On target
   // the chance it goes in is therefore xG over the chance it is on target at all (for a reference
   // finisher, SHO_REF, PLACE_REF), times GOAL_K, plus shooter against keeper...
-  const GOAL_K = 0.98; // (0.92 left a mixed field finishing at 0.88 of xG; now about 0.95 on drama)
+  const GOAL_K = 1.07; // (0.92 left a mixed field finishing at 0.88 of xG; now about 0.95 on drama)
   const SHO_REF = 82; const PLACE_REF = 0.67; const SPEED_REF = 26.4; // (a reference finisher's placement and pace: Brain.shoot)
   const ON0 = 0.54; const ON_D = 0.012; const ON_Q = 0; // on target: ON0 + ON_Q x xG - ON_D a m past 11 m, + finishing
   const PEN_GOAL = 0.83; // a penalty on target goes in: PEN_GOAL + (sho - keeper) / 140
@@ -51,7 +51,7 @@
   // from distance the shooter's edge over the keeper counts for less: in full up to LONG_D0 m, down
   // to LONG_MIN of it at LONG_D1 m (not for free kicks: a specialist's dead ball is his own art)
   const LONG_D0 = 16.5; const LONG_D1 = 30; const LONG_MIN = 0.25;
-  const FOUL_K = 0.14; // base chance a tackle is a foul
+  const FOUL_K = 0.161; // base chance a tackle is a foul
   // (how much the better man's class tells: a tackle, a loose ball on the ground)
   const TACKLE_K = 60; const GROUND_K = 0.2; const GROUND_PAC = 0.4;
   const TACKLE = { won: false, foul: false }; // reused by tackle(): read it immediately
@@ -199,7 +199,7 @@
     const l = POST_LO - y; const r = POST_HI - y;
     const dist = Math.sqrt(dx * dx + (y - 34) * (y - 34));
     const theta = Math.abs(Math.atan2(dx * (r - l), dx * dx + l * r));
-    const z = -2.876 + 2.233 * theta - 0.05 * dist;
+    const z = -2.74 + 2.233 * theta - 0.05 * dist;
     return (1 / (1 + Math.exp(-z))) * Math.pow(0.85, blockers || 0) * (head ? HEAD_XG : 1);
   }
 
@@ -211,7 +211,8 @@
 
   // shot: x, y = where it was struck, speed in m/s, placement 0 (central, weak) .. 1 (into the corner).
   // Optional: shot.skill (replaces the shooter's sho: free-kick and penalty takers mix in fk) and
-  // shot.kind 'penalty' (from the spot, as the old engine: ~78 % scored) or 'freekick' (over a wall).
+  // shot.kind 'penalty' (from the spot, as the old engine: ~78 % scored) or 'freekick' (over a wall);
+  // shot.hard: an overhead kick.
   // An outfield player in goal (entry.roleOverride 'GK') keeps goal at STAND_IN of his def.
   function shotOutcome(world, shooterPid, gkPid, shot) {
     const rng = world.rng;
@@ -228,7 +229,7 @@
       if (rng() < 0.4) out.caught = true; else out.save = true;
       return out;
     }
-    const head = shot.kind === 'header';
+    const head = shot.kind === 'header' || shot.hard === true;
     const q = xg(shot.x, shot.y, 0, head);
     const gx = shot.x > W / 2 ? W : 0;
     const dist = Math.sqrt((gx - shot.x) * (gx - shot.x) + (shot.y - 34) * (shot.y - 34));

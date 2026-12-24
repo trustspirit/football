@@ -61,6 +61,7 @@
       fx: new Float64Array(22), fy: new Float64Array(22), // facing (unit vector)
       on: new Uint8Array(22),
       recv: -1, // the man a pass in flight is for (Play sets it each tick), or -1
+      hands: -1, // the keeper with the ball in his hands, or -1
       group: new Uint8Array(22), // players of one group (> 0, e.g. a free-kick wall) do not push each other
       lead: -1, // the man going to take a restart: everyone makes way for him, he does not for them
       entry: new Array(22),
@@ -281,7 +282,7 @@
     const dx = tx - b.x;
     const dy = ty - b.y;
     const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
-    b.owner = -1;
+    b.owner = -1; world.hands = -1;
     b.last = p;
     if (loft > 0) {
       const T = Math.max((2 * 9 * loft) / GRAVITY, d / speed);

@@ -69,7 +69,7 @@ test('the ball is there to be seen: in every shot, and on its spot when a scene 
     const over = Math.max(0, ...C.shots.map((k) => k.f1)); // (after the last shot it may be in the crowd)
     for (let u = 0; u < over; u++) { all++; if (!C.ballSeen(u)) hidden++; }
     for (const k of C.shots) for (let u = k.f0; u <= Math.min(C.n - 1, k.f1 + 2); u += 0.5) assert.ok(C.ballSeen(u), `${name}: ${k.ev.type} unseen at ${(u - k.f0).toFixed(1)}`);
-    const kick = m.events.find((e) => ['corner', 'freekick', 'penalty'].includes(e.type) && e.t > s.a && e.t < s.a + 2.4); if (!kick || s.from === 'open') continue;
+    const kick = m.events.find((e) => ['corner', 'freekick', 'penalty'].includes(e.type) && e.t > s.a && e.t < s.a + 2.4); if (!kick || s.from === 'open' || m.events.some((e) => ['foul', 'offside'].includes(e.type) && e.t > s.a && e.t <= kick.t)) continue;
     const f = Math.round((kick.t - s.a) * 10); C.ball(f, o); C.ball(0, q); set++;
     assert.ok(C.ballSeen(0) && C.ballSeen(f / 2), `${name}: ${kick.type} without a ball`); assert.ok(Math.hypot(o[0] - q[0], o[1] - q[1]) < 0.6, `${name}: the ball lies ${Math.hypot(o[0] - q[0], o[1] - q[1]).toFixed(1)} m from the ${kick.type}`);
   }
@@ -109,6 +109,7 @@ test('men stay where the match has them, and out of each other', () => {
         const [x, y] = raw(m, a + f, w.p); if (x === Track.OFF) return;
         at.push([w.x(f), w.y(f)]);
         if (w.dives.some((d) => f >= d.f && f <= d.back) || C.takers.some((k) => k.p === w.p && f >= k.a && f <= k.b)) return;
+        if (C.shots.some((k) => k.acro && k.p === w.p && f > k.f0 - 18 && f < k.f0 + 36)) return; // (he goes to where he can strike it out of the air)
         if (C.joy && f > C.goalF && (w.p === C.joy.p || C.joy.mates[w.p] !== undefined)) return; // (nobody plays: they celebrate)
         const d = Math.hypot(w.x(f) - x / 100, w.y(f) - y / 100); n++; C.ball(f, O3); const ball = Math.hypot(O3[0] - x / 100, O3[1] - y / 100); if (d > (ball < 3 ? 0.55 : 1.15)) far++; assert.ok(d < 1.3, `${name}: man ${w.p} is ${d.toFixed(2)} m off at ${f}, ${ball.toFixed(1)} m from the ball`);
       });

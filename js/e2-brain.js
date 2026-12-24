@@ -28,12 +28,13 @@
   const firstOf = (side) => (side === 'home' ? 0 : 11);
 
   // ---- tuning (calibrated in Task 11 against tests/e2-metrics.js; SHOOT_XG and MID_* in the final fix round) ----
-  const SHOOT_XG = 0.19; // shoot above this xG (lower for good finishers and attacking sides)
+  const SHOOT_XG = 0.2; // shoot above this xG (lower for good finishers and attacking sides)
   const SHOOT_MAX = 35; // m: never shoot from further out
+  const OPEN_D = 16.5; const OPEN_R = 1.2; const OPEN_ANG = 1.3; const OPEN_PASS = 1.5; const OPEN_ONE = 11; const OPEN_P1 = 0.35; const OPEN_P = { FWD: 0.95, MID: 0.9, DEF: 0.75 };
   // (a midfielder or defender who has got into a shooting position takes it on himself more readily
   // than a forward, who is the one meant to get closer: x the bar)
-  const SHOOT_ROLE = { FWD: 1, MID: 0.7, DEF: 0.8 };
-  const DIRECTNESS = 1.5; // forward/through passes worth more, square/back passes less
+  const SHOOT_ROLE = { FWD: 1, MID: 0.4, DEF: 0.6 };
+  const DIRECTNESS = 1.42; // forward/through passes worth more, square/back passes less
   // Resets and the re-attack. A ball played back more than BACK_D m is a reset. Closed down (RESET_R m),
   // a short one (RESET_LEN m) gives up ground at only BACK_V of its worth and is not marked down for
   // going back (/ DIRECTNESS); the man it goes to has RESET_T s in which he looks forward again - PAT_R
@@ -43,7 +44,7 @@
   const PAT_R = 2.5; const FWD_R = 2;
   const TM_K = 1.5; const TM_T = 3; const TM_AHEAD = 16; const TM_LINE = 3;
   let pressedNow = false;
-  const BACK_V = 0.3; const RESET_LEN = 20; const RESET_END = 20;
+  const BACK_V = 0.08; const RESET_LEN = 20; const RESET_END = 20;
   // a flat return: to the man who passed to him within RET_T s and is no more than RET_FWD m further on
   // than where he played it from, worth RET_K
   const RET_T = 4; const RET_FWD = 3; const RET_K = 0.6;
@@ -54,10 +55,11 @@
   const CHOICE_REF = 1; // ...on score differences, or on differences over the best score below this
   const T0 = 1.6; const T1 = 30; // vision temperature T = T0 - (pas - 60) / T1 (0.3..2.2): good passers pick the best
   // safety exponent by zone (own half, middle third, final third): how much a risky pass costs
-  const CAUTION = [3.3, 2.8, 1.8];
+  const CAUTION = [3.3, 2.8, 1.6];
   const AIR_MIN = 30; // m: only longer balls are considered in the air
   const GROUND_MAX = 30; // m: longer passes go in the air (a long one along the ground dies on the way)
   const AIR_K = 0.85; // a lofted ball is harder to bring down
+  const AIR_CROSS = 0.88; const CROSS_MIN = 14; const CROSS_FROM = 82; const CROSS_WIDE = 13;
   const AHEAD = 8; // m: the space in front of a team-mate for a ball into his path
   // a man on the move is judged by eye as if he ran at this speed (m/s): a quick one gets there with
   // time to spare, a slow one is caught by a ball into space
@@ -108,8 +110,8 @@
   const TURN_T = 0.4; const TURN_D = 75;
   const RUN_STALE = 0.1; // s: after the passer's moment, a run with no pass is given up
   const RUN_V = 1; // m/s towards goal: running in behind
-  const CARRY_FREE = 15; // m carried before dribbling again loses its appeal...
-  const CARRY_MAX = 25; // ...and from here he looks for anything but another carry
+  const CARRY_FREE = 14; // m carried before dribbling again loses its appeal...
+  const CARRY_MAX = 24; // ...and from here he looks for anything but another carry
   const SHOOT_ALT_MAX = 22; // m: shooting only because no pass beats it is for inside this
   // a strike from the edge of the box or the cut-back zone (MID_MIN..MID_MAX m, at most MID_BLOCK men
   // in the way, nobody tight on him): taken in STRIKE_K x xG / MID_XG of his looks (at most
@@ -119,7 +121,7 @@
   const AIM_GAP = 0.35; const AIM_NEAR = 0.75; // m the keeper must leave the near post's gap bigger by half for a shot from the side to go there
   const MID_ANGLE = 2.6; // tan of the widest angle (about 70 degrees) for such a strike
   const MID_XG = 0.05; const MID_SHO0 = 65; const MID_SHO_W = 15;
-  const STRIKE_K = 0.12; const STRIKE_CLEAR = 1.4; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 2.0, DEF: 0.8 };
+  const STRIKE_K = 0.14; const STRIKE_CLEAR = 1.4; const STRIKE_MAX = 0.5; const STRIKE_ROLE = { FWD: 0.2, MID: 3.6, DEF: 1.4 };
   const MID_BLOCK = 1; // men in the way at most from outside the box, one more inside it (each cuts its xG and may block it)
   const WIDE_Y = 9.16; const WIDE_MAX = 20; const WIDE_MIN = 0.03; const WIDE_PASS = 0.5; const WIDE_K = 0.3; // a shot from the side of the box
   const MID_PRESS = 1.5; // m: no room to get it off with a man closer than this
@@ -134,7 +136,7 @@
   // Offside: the passer sees a man sprinting in behind where he was LAG s ago (the eye lags a fast
   // runner), and in MISREAD of his decisions (less for good passers) does not see one running in
   // behind up to MISREAD_M m past the line; a man drifting back from offside he always sees.
-  const BLK_L = 3; const BLK_W = 1.2; const BLK_RISK = 0.6; // (onBall: a pass into the man on him)
+  const BLK_L = 3.5; const BLK_W = 1.4; const BLK_RISK = 0.9; const BLK_NEAR = 2.6; const BLK_FULL = 0.9; // (onBall: a pass into the man on him; with him right in the way it is not on)
   const LAG = 0.5;
   const TRACK_M = 0.5; const TRACK_T = 0.5; const RUN_OFF = 0.3; // (offBall: the line read every TRACK_T s)
   const MISREAD = 0.5;
@@ -146,7 +148,7 @@
   // ahead), getting up with the play (PUSH_RUN m or more behind his spot), a recovery when the ball
   // is behind him in his own third (RECOVER of top speed; a defender caught upfield of the ball goes
   // flat out), or when he is FAR m or more out of position (RUN).
-  const JOG = 0.5; const JOG_MAX = 3.8; const RUN = 0.68; const RUN_FAST = 0.8; const RECOVER = 0.85; const EASE = 0.25;
+  const JOG = 0.5; const JOG_MAX = 3.8; const RUN = 0.66; const RUN_FAST = 0.8; const RECOVER = 0.85; const EASE = 0.25;
   const FAR = 20; const COUNTER_T = 4; const COUNTER_D = 12;
   const jogOf = (top) => (top * JOG < JOG_MAX ? top * JOG : JOG_MAX); // m/s
   // on the ball with a man within CONTROL_R m (and not taking him on): close control at CONTROL of
@@ -343,6 +345,9 @@
   }
   const goalX = (side) => (side === 'home' ? W : 0);
 
+  const CROSS_LEAD = 0.25;
+  const inTheirBox = (side, x, y) => (side === 'home' ? W - x : x) < BOX_X && y > BOX_Y0 && y < BOX_Y1;
+
   // How much a ball to (x, y) is worth from (bx, by), before risk: 1 for keeping it, plus ground
   // gained, nearer goal and room for the receiver; tactics and DIRECTNESS on top.
   // kind: 0 ball to feet, 1 ball into space, 2 carrying it himself (no passing-length style factors)
@@ -406,8 +411,9 @@
 
     // clear: under pressure in his own box
     if (depth < BOX_X && by > BOX_Y0 && by < BOX_Y1 && press < 4) {
-      clearTo(world, side, clamp(World.pitchX(side, 40 + rng() * 15), 2, W - 2), by < GOAL_Y ? 6 + rng() * 14 : H - 6 - rng() * 14, XY);
-      return setOut(out, 'clear', -1, XY.x, XY.y, 28, CLEAR_LOFT);
+      const chased = depth < CHASED_D && press < CHASED_R && world.fx[p] * dir < -0.25 && rng() < CHASED_P;
+      if (clearWay(world, side, bx, by, XY, chased)) return setOut(out, 'clear', -1, XY.x, XY.y, 28, CLEAR_LOFT);
+      return setOut(out, 'corner', -1, XY.x, XY.y, 16, 0);
     }
 
     // ---- pass candidates: each team-mate's feet and the space in front of him ----
@@ -472,8 +478,9 @@
       const len = hypot(x - bx, y - by);
       let s = Shape.passSafetyXY(bx, by, x, y, OX, OY, OS, nOpp, false);
       let air = 0;
-      if (len > AIR_MIN) {
-        const sa = Shape.passSafetyXY(bx, by, x, y, OX, OY, OS, nOpp, true) * AIR_K; // harder to control
+      const swung = len > CROSS_MIN && depth > CROSS_FROM && Math.abs(by - GOAL_Y) > CROSS_WIDE && inTheirBox(side, x, y);
+      if (len > AIR_MIN || swung) {
+        const sa = Shape.passSafetyXY(bx, by, x, y, OX, OY, OS, nOpp, true) * (swung ? AIR_CROSS : AIR_K); // harder to control
         if (sa > s || len > GROUND_MAX) { s = sa; air = 1; } // (a long one along the ground dies on the way)
       }
       {
@@ -486,7 +493,7 @@
           const t = (OX[k] - bx) * ux + (OY[k] - by) * uy;
           if (t <= 0 || t > L + BLK_W) continue;
           const d = Math.abs((OX[k] - bx) * uy - (OY[k] - by) * ux);
-          if (d < BLK_W) s *= 1 - BLK_RISK * (1 - d / BLK_W);
+          if (d < BLK_W) s *= t < BLK_NEAR && d < BLK_FULL ? 0.02 : 1 - BLK_RISK * (1 - d / BLK_W);
         }
       }
       if (CAH[c]) {
@@ -554,6 +561,8 @@
       const xg = Rules.xg(bx, by, blockers);
       const thr = (SHOOT_XG * clamp(1 - (sho - 70) / 150, 0.75, 1.3) * (gdist <= BOX_X + 2 ? SHOOT_ROLE[e.slot.role] || 1 : 1)) / shootK;
       if (xg >= thr || (gdist <= SHOOT_ALT_MAX && xg > bestChance && xg >= thr * 0.7)) return shoot(world, out, bx, by, gx, sho);
+      if (gdist <= OPEN_D && press >= OPEN_R && blockers <= 1 && Math.abs(by - GOAL_Y) <= OPEN_ANG * Math.abs(gx - bx) && bestChance < xg * OPEN_PASS
+        && rng() < (blockers ? (gdist <= OPEN_ONE ? OPEN_P1 : 0) : OPEN_P[e.slot.role] || 1)) return shoot(world, out, bx, by, gx, sho);
       // (no more than MID_ANGLE off the line through the middle of goal: from the side of the box too)
       if (gdist >= MID_MIN && gdist <= MID_MAX && blockers <= (gdist < BOX_X ? MID_BLOCK + 1 : MID_BLOCK) && press >= MID_PRESS && Math.abs(by - GOAL_Y) <= MID_ANGLE * Math.abs(gx - bx)) {
         // (arriving at the edge with a clear sight of goal - nobody in the way - he is likelier to go: STRIKE_CLEAR)
@@ -660,6 +669,7 @@
       r -= Math.exp(K * (CK[c] - top));
       if (r <= 0) {
         const len = hypot(CX[c] - bx, CY[c] - by);
+        if (CA[c] && inTheirBox(side, CX[c], CY[c]) && !inTheirBox(side, bx, by)) { CX[c] += (gx - CX[c]) * CROSS_LEAD; CY[c] += (GOAL_Y - CY[c]) * 0.1; }
         const loft = CA[c] ? clamp(len / 45, 0.5, 1) : 0;
         // on the ground it should still be moving at ~10 m/s when it gets there
         const speed = CA[c] ? 20 : World.passSpeed(len);
@@ -705,6 +715,35 @@
       if (d < bd) { bd = d; best = c; }
     }
     if (best >= 0) { br.tm[k] = best; br.tmT[k] = world.t; br.nextOff[best] = Math.min(br.nextOff[best], world.t); }
+  }
+
+  // The most open way to clear it, into out {x, y}; false: put it behind for a corner.
+  const WAY_L = 5; const WAY_W = 1.3; const WAY_OWN = 6; const WAY_N = 11; const WAY_MATE = 14; const WAY_LEN = 38;
+  const CHASED_D = 11; const CHASED_R = 2.2; const CHASED_P = 0.6;
+  function clearWay(world, side, bx, by, out, chased = false) {
+    const rng = world.rng; const dir = dirOf(side); const lo = firstOf(side); const wing = by < GOAL_Y ? -1 : 1; const own = side === 'home' ? bx : W - bx;
+    let best = -Infinity; let shut = true; out.x = bx + dir * 30; out.y = by;
+    for (let i = 0; i < WAY_N; i++) {
+      const a = (i / (WAY_N - 1)) * 2.6 - 1.1;
+      const ux = Math.cos(a) * dir; const uy = Math.sin(a) * wing; const len = WAY_LEN + (rng() - 0.5) * 10;
+      let x = bx + ux * len; let y = by + uy * len; let clear = 1;
+      for (let k = 0; k < nOpp; k++) {
+        const along = (OX[k] - bx) * ux + (OY[k] - by) * uy; if (along < -0.3 || along > WAY_L) continue;
+        const off = Math.abs((OX[k] - bx) * uy - (OY[k] - by) * ux) / WAY_W; if (off < clear) clear = off;
+      }
+      if (clear > 0.6) shut = false;
+      if (y < 1 || y > H - 1) { const t = y < 1 ? (1 - by) / uy : (H - 1 - by) / uy; x = bx + ux * t; y = by + uy * t; }
+      let near = WAY_MATE; let mx = x; let my = y;
+      for (let q = lo; q < lo + 11; q++) {
+        if (!world.on[q] || world.entry[q].slot.role === 'GK' || q === world.ball.last) continue;
+        const d = hypot(world.px[q] - x, world.py[q] - y); if (d < near) { near = d; mx = world.px[q]; my = world.py[q]; }
+      }
+      const sc = clear * 3 + (1 - near / WAY_MATE) * 0.8 - Math.abs(a - 0.45) * 0.5 + rng() * 0.4;
+      if (sc > best) { best = sc; const g = near < WAY_MATE && clear >= 1 ? 0.6 : 0; out.x = clamp(x + (mx - x) * g, 2, W - 2); out.y = clamp(y + (my - y) * g, -2, H + 2); }
+    }
+    if (!chased && (!shut || own > WAY_OWN)) return true;
+    out.x = side === 'home' ? -3 : W + 3; out.y = by < GOAL_Y ? clamp(by - 4 - rng() * 6, 1, 29) : clamp(by + 4 + rng() * 6, 39, H - 1);
+    return false;
   }
 
   // A clearance or headed clearance meant for (tx, ty) goes towards the team-mate nearest that spot
@@ -853,9 +892,9 @@
   // his own goal line).
   const PUSH_MAX = { defensive: 0.85, balanced: 1, attacking: 1.12 }; // x the depth limits below
   const REST_GAP = 26; const REST_MAX = 53;
-  const FB_GAP = 10; const FB_MAX = 72;
+  const FB_GAP = 5; const FB_MAX = 74;
   const HOLD_GAP = 18; const HOLD_MAX = 60;
-  const MID_GAP = 8; const MID_EDGE = 78;
+  const MID_GAP = 3; const MID_EDGE = 80;
   const PUSH_RUN = 14; // m: a man this far behind his advancing spot runs up to it
   function pushUp(world, p, side, ballD) {
     const e = world.entry[p];
@@ -886,6 +925,7 @@
     return best;
   }
 
+  const OPEN_CB = 15; const OPEN_FB = 31; const OPEN_MID = 36; const OPEN_W = 2.6;
   function attack(world, p, side) {
     const br = world.brain;
     const b = world.ball;
@@ -895,6 +935,12 @@
     const top = World.topSpeed(world, p);
     homeSpot(world, p, XY, true);
     pushUp(world, p, side, side === 'home' ? b.x : W - b.x);
+    if (inHands(world) && role !== 'FWD') {
+      const own = side === 'home' ? 0 : W; const wide = Math.abs(e.slot.y - 50) >= 25;
+      const least = role === 'DEF' ? (wide ? OPEN_FB : OPEN_CB) : OPEN_MID;
+      if ((XY.x - own) * dir < least) XY.x = own + dir * least;
+      if (role === 'DEF') XY.y = clamp(GOAL_Y + (XY.y - GOAL_Y) * (wide ? 1.1 : OPEN_W), 4, H - 4);
+    }
     let tx = XY.x; let ty = XY.y;
     // (a man who went up for a set piece stays up while it is half cleared and comes back in: in the
     // box for UP_T s, as long as the ball is in the final third)
@@ -1078,7 +1124,7 @@
     }
     world.tx[p] = clamp(tx, 1, W - 1);
     world.ty[p] = clamp(ty, 1, H - 1);
-    world.want[p] = want; world.ease[p] = ease;
+    world.want[p] = inHands(world) && want > top * HANDS_V ? top * HANDS_V : want; world.ease[p] = ease;
   }
 
   // The staggered shape round the man on the ball (owner): kind 0 the outlet behind - the holding
@@ -1346,7 +1392,7 @@
     let p1 = -1; let d1 = Infinity; let p2 = -1; let d2 = Infinity;
     const old = br.presser[k];
     for (let q = lo; q < lo + 11; q++) {
-      if (!world.on[q]) continue;
+      if (!world.on[q] || inHands(world)) continue;
       const rq = world.entry[q].slot.role;
       if (rq === 'GK' || (rq === 'DEF' && !defIn)) continue;
       // (on the ball: only a man who can still get goal side of the carrier's path before him goes to
@@ -1377,6 +1423,8 @@
     return disc < 0 ? Infinity : k - Math.sqrt(disc);
   }
 
+  const HANDS_OFF = 21; const HANDS_V = 0.6;
+  const inHands = (world) => world.hands >= 0 && world.hands === world.ball.owner;
   function defend(world, p, side) {
     const b = world.ball;
     const tac = tacOf(world, side);
@@ -1423,6 +1471,14 @@
     // ---- everyone else holds his zone in the block ----
     homeSpot(world, p, XY, false);
     let tx = XY.x; let ty = XY.y;
+    if (inHands(world)) {
+      const most = W - HANDS_OFF; if (role === 'DEF') tx = line; if (depthOf(tx) > most) tx = ownGx + dir * most;
+      spread(world, p, tx, ty, role === 'DEF', -1, MATE_SEP);
+      world.tx[p] = XY.x; world.ty[p] = XY.y;
+      const near = depthOf(world.px[p]) > most; const away = hypot(XY.x - world.px[p], XY.y - world.py[p]);
+      world.want[p] = role === 'DEF' && away > ZONE_RUN ? top * RECOVER : near ? top * RUN : away > ZONE_RUN ? top * HANDS_V : jogOf(top); world.ease[p] = near || role === 'DEF' ? 0 : EASE;
+      return;
+    }
     // the lines close up on the back line (COMPACT of the distance), the block slides across to the
     // ball side and narrows (BLOCK_Y of the way to the ball)
     if (role === 'DEF') tx = line;
@@ -1564,6 +1620,7 @@
   }
 
   // ---- keeper ----
+  const CLAIM_D = 8.5; const CLAIM_K = 0.12;
   function keeper(world, p) {
     const side = sideOf(p);
     const b = world.ball;
@@ -1576,7 +1633,7 @@
       const lx = b.x + b.vx * tl; const ly = b.y + b.vy * tl;
       const ld = (lx - gx) * dir;
       // (one dropping just behind his line, under the bar, he takes on the line)
-      if (ld > -3 && ld < BOX_X && ly > BOX_Y0 && ly < BOX_Y1) {
+      if (ld > -3 && ld < CLAIM_D + (eff(world.entry[p], 'phy') - 75) * CLAIM_K && ly > BOX_Y0 && ly < BOX_Y1) {
         const kx = ld > 0.5 ? lx : gx + dir * 0.5;
         const reach = 0.3 + hypot(kx - world.px[p], ly - world.py[p]) / top;
         if (reach < tl + GK_SLACK + (eff(world.entry[p], 'phy') - 75) * GK_COME) { // a commanding keeper comes for more
@@ -1612,7 +1669,7 @@
     br.upT = world.t;
   }
 
-  const api = { DBG, setPieceUp, deadBall, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, heldSpeed, block, clearTo, init, onBall, dueOnBall, offBall, keeper, homeSpot };
+  const api = { DBG, setPieceUp, deadBall, SHOOT_XG, DIRECTNESS, CONTROL_R, controlSpeed, heldSpeed, block, clearTo, clearWay, init, onBall, dueOnBall, offBall, keeper, homeSpot };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Brain = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

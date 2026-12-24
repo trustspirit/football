@@ -31,7 +31,7 @@
 
   // Match seconds a second. The men are drawn 1.24 times as large as life, so at real time they seem to dawdle: play
   // runs at one and a half, a strike at about the pace of life. Slow motion is for the replay.
-  const PLAY = 1.5; const STRIKE = 0.75; const AFTER = 1.3;
+  const PLAY = 1.5; const STRIKE = 0.75; const AFTER = 1.3; const FLYING = 0.5;
   const WAITING = 2.2; // times as fast while everybody waits for a restart
   const AGAIN = 0.55; const AGAIN_STRIKE = 0.3;
   const WIPE = 0.95; // s
@@ -42,15 +42,15 @@
   const AHEAD_MS = 3; const COVERED_MS = 14; // work on the next piece in a frame: while this one plays, behind the paper
 
   function pace(C, u, speed) {
-    let slow = 0; let near = 0; let after = 0; let wait = 0;
+    let strike = STRIKE; let slow = 0; let near = 0; let after = 0; let wait = 0;
     for (const k of C.shots) {
-      const goal = k.ev.type === 'goal';
+      const goal = k.ev.type === 'goal'; if (k.acro && u > k.f0 - 8 && u < k.f1 + 6) strike = FLYING;
       slow = Math.max(slow, smooth(k.f0 - 8, k.f0 - 2, u) * (1 - smooth(k.f1 + 1, k.f1 + 6, u)));
       near = Math.max(near, smooth(k.f0 - 45, k.f0 - 22, u) * (goal ? 1 : 1 - smooth(k.f1 + 10, k.f1 + 22, u)));
       after = Math.max(after, smooth(k.f1, k.f1 + 5, u) * (goal ? 1 : 1 - smooth(k.f1 + 14, k.f1 + 26, u)));
     }
     for (const d of C.dead) if (d.kick - d.from > 34) wait = Math.max(wait, smooth(d.from + 10, d.from + 18, u) * (1 - smooth(d.kick - 26, d.kick - 16, u)));
-    return lerp(lerp(PLAY, AFTER, after) * lerp(speed, 1, near) * lerp(1, WAITING, wait * (1 - near)), STRIKE, slow);
+    return lerp(lerp(PLAY, AFTER, after) * lerp(speed, 1, near) * lerp(1, WAITING, wait * (1 - near)), strike, slow);
   }
   const paceAgain = (g, u) => lerp(AGAIN, AGAIN_STRIKE, smooth(g.f0 - 5, g.f0 - 1, u)) + 0.35 * smooth(g.f1 + 3, g.f1 + 9, u);
 

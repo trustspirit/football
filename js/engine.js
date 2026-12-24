@@ -92,11 +92,12 @@
       rs: { type: '', side: 'home', taker: -1, partner: -1, x: 0, y: 0, sx: 0, sy: 0, top: false, n0: 0, setN: -1, target: -1, forced: false },
       fl: { type: Play.NONE, from: -1, to: -1, side: 'home', kind: 'short', fk: false },
       sh: { on: false, shooter: -1, side: 'home', kind: 'shot', x: 0, aimY: 50, xg: 0, assist: null, gk: -1, n0: 0,
-        rebound: false, goal: false, save: false, caught: false, woodwork: false, deflected: false, blockBy: -1, over: false, bar: false, reach: true, dive: false },
+        rebound: false, tech: null, goal: false, save: false, caught: false, woodwork: false, deflected: false, blockBy: -1, over: false, bar: false, reach: true, dive: false },
       shotN: 0, // shots so far
       owed: new Int16Array(2), // goals the pitch added over the draw, owed back per keeper (home, away)
       roll: new Uint8Array(22), // this ball: 0 not tried yet, 1 gets a touch, 2 missed it
       pbx: W / 2, pby: H / 2, pbh: 0, // ball before this tick's step
+      metH: 0, // m
       rcvP: -1, rcvX: 0, rcvY: 0, // the receiver's meeting point
       laneO: -1, chH: -1, chA: -1, chM: -1, chN: -1, chType: 0, chHT: 0, chAT: 0, chT: 0, // who goes for the loose ball, chosen at tick chN
       dkx: 0, dky: 0, dtx: 0, dty: 0, // keeper's dive: take-off this tick, target
@@ -105,6 +106,7 @@
       rbN: -1, rbSide: '', // the last save / woodwork: tick, side that shot
       cel: { side: 'home', scorer: -1, n0: 0 },
       kickN: -1, toAtt: -1, toDef: -1, toN: 0, // take-on in progress
+      handsN: -1,
       cmQ: -1, cmO: -1, cmN: 0, // the man committed to winning it (e2-play engage), on whom, until when
       out: { action: 'hold', to: -1, tx: 0, ty: 0, speed: 0, loft: 0, placement: 0, takeOn: -1 },
       OV: new Uint8Array(22), OVP: new Uint8Array(22), // engine steers this player (this tick / last tick)
@@ -432,7 +434,7 @@
     const w = M.world; const b = w.ball; const R = M.rs;
     R.type = type; R.side = side; R.top = top; R.n0 = M.n; R.setN = -1; R.target = -1; R.forced = false;
     M.phase = SETUP;
-    b.owner = -1; b.live = false;
+    b.owner = -1; b.live = false; w.hands = -1;
     M.fl.type = Play.NONE; M.sh.on = false; M.toAtt = -1; M.oneTime = -1;
     Brain.deadBall(w); // (no run, reset or third man lives through a dead ball)
     if (M.offN) { M.OFF.fill(0); M.offN = 0; }
@@ -726,7 +728,7 @@
         if (q >= 0) {
           const len = hypot(w.px[q] - b.x, w.py[q] - b.y);
           Play.doPass(M, t, q, w.px[q], w.py[q], World.passSpeed(len), 0, null, null, true);
-        } else longKick(M, t);
+        } else Play.longKick(M, t);
         break;
       }
       case 'corner': {
@@ -744,11 +746,10 @@
     }
   }
 
-  // Keeper's long ball up to the most advanced team-mate.
   // A goal kick: played short only when it is on - a centre-back or full-back with room (no opponent
   // within GK_ROOM m) and fewer than GK_PRESS_N opponents within GK_PRESS_R m of the edge of the box -
   // and then in GK_SHORT of such kicks, more for a possession side (GK_STYLE) and a keeper who passes
-  // well; a high press is let through less often (GK_HIGH). Otherwise long (longKick).
+  // well; a high press is let through less often (GK_HIGH). Otherwise long (Play.longKick).
   const GK_ROOM = 6; const GK_PRESS_R = 15; const GK_PRESS_N = 7; const GK_SHORT = 0.35; const GK_HIGH = 0.5; const GK_REACH = 35;
   const GK_STYLE = { possession: 0.2, balanced: 0, direct: -0.35, counter: -0.15 };
   function goalKickShort(M, t) {
@@ -768,39 +769,6 @@
     if (press >= GK_PRESS_N) return -1;
     const p = GK_SHORT + (GK_STYLE[tac.style] || 0) + (eff(w.entry[t], 'pas') - 60) / 100;
     return w.rng() < clamp(p, 0.05, 0.95) * (otac.press === 'high' ? GK_HIGH : 1) ? best : -1;
-  }
-
-  // A long kick (goal kick, or a keeper with nothing on): lofted LONG_MIN..LONG_MAX m upfield to the
-  // forward or wide man in the middle third who best wins it - strength in the air (phy) and room
-  // around him - to be contested where it lands: second balls.
-  const LONG_MIN = 50; const LONG_MAX = 60;
-  function longKick(M, p) {
-    const w = M.world; const side = sideOf(p); const lo = firstOf(side); const olo = firstOf(other(side)); const dir = dirOf(side);
-    const b = w.ball;
-    let best = -1; let bs = -Infinity; let btx = 0; let bty = 0;
-    for (let q = lo; q < lo + 11; q++) {
-      if (!w.on[q] || q === p) continue;
-      const sl = w.entry[q].slot;
-      if (sl.role !== 'FWD' && !(sl.role === 'MID' && Math.abs(sl.y - 50) >= 25)) continue;
-      const tx = clamp(b.x + clamp((w.px[q] - b.x) * dir, LONG_MIN, LONG_MAX) * dir, 2, W - 2); const ty = clamp(w.py[q], 4, H - 4);
-      let nd = 12;
-      for (let o = olo; o < olo + 11; o++) if (w.on[o]) nd = Math.min(nd, hypot(w.px[o] - tx, w.py[o] - ty));
-      const sc = eff(w.entry[q], 'phy') / 10 + nd - Math.abs(ty - GOAL_Y) * 0.05;
-      if (sc > bs) { bs = sc; best = q; btx = tx; bty = ty; }
-    }
-    if (best < 0) { punt(M, p); return; }
-    Play.doPass(M, p, best, btx, bty, 24, 1, null, null, true);
-  }
-
-  function punt(M, p) {
-    const w = M.world; const side = sideOf(p); const lo = firstOf(side); const dir = dirOf(side);
-    let best = -1; let bx = -Infinity;
-    for (let q = lo; q < lo + 11; q++) {
-      if (!w.on[q] || q === p) continue;
-      const x = w.px[q] * dir;
-      if (x > bx) { bx = x; best = q; }
-    }
-    Play.doPass(M, p, best, w.px[best], w.py[best], 20, 1, null, null, true);
   }
 
   function celebTick(M) {
@@ -865,7 +833,7 @@
       // off a defender it is turned round the post for a corner (no own goals yet)
       if (b.last >= 0 && sideOf(b.last) === side) {
         const p = b.last;
-        S.shooter = p; S.side = side; S.kind = 'shot'; S.rebound = false; S.x = Math.round(World.frameD(side, w.px[p]));
+        S.shooter = p; S.side = side; S.kind = 'shot'; S.rebound = false; S.tech = null; S.x = Math.round(World.frameD(side, w.px[p]));
         const yt = side === 'home' ? b.y : H - b.y;
         S.aimY = round1(50 + ((yt - GOAL_Y) * 12) / 3.66); S.xg = 0.05;
         const lp = M.lp;

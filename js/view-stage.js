@@ -140,7 +140,7 @@
     function names(C, u, cam, b) {
       const since = u - C.goalF; const next = C.shots.find((k) => k.f1 >= u); const last = C.shots.filter((k) => k.f1 < u).pop();
       const over = (m) => cam.at(m.J[HD * 3], m.J[HD * 3 + 1], m.J[HD * 3 + 2] + 0.3);
-      const used = []; const main = C.men[C.focus[clamp(Math.round(u), 0, C.n - 1)]] || null; const named = main && C.visible(main, u) && since < 12 && over(main);
+      const used = []; const main = C.men[C.focus[clamp(Math.round(u), 0, C.n - 1)]] || null; const named = main && C.visible(main, u) && since < 12 && !C.shots.some((k) => k.acro && u > k.f0 - 5 && u < k.f0 + 9) && over(main);
       const mx = cam.X; const my = cam.Y;
       if (named) { const tall = 1.95 * main.S * cam.S; used.push([mx, my - 22, 62, 30], [mx, my + tall / 2, 0, tall / 2 + 8]); } // (his own tag and himself stay clear)
       // the men around the ball; at a strike only the man himself

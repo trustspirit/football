@@ -157,6 +157,29 @@ test('a match with no events, and one with a man sent off, give empty lists and 
   }
 });
 
+test('a keeper who sends the ball back towards his own line, or to a man of the other side', () => {
+  const back = build(60, (k) => { const t = k / 10; return t < 2 ? { ball: [5.4, 34, 0], holder: 0, pos: { 0: [5, 34] } } : { ball: [5.4 - (t - 2) * 9, 34 + (t - 2) * 6, 0], pos: { 0: [5, 34] } }; });
+  assert.deepStrictEqual(Sense.detect(back).keeperBack, [2]);
+  const into = build(60, (k) => { const t = k / 10; if (t < 2) return { ball: [5.4, 34, 0], holder: 0, pos: { 0: [5, 34], 20: [8, 34] } }; return { ball: [8, 34, 0], holder: 20, pos: { 0: [5, 34], 20: [8, 34] } }; });
+  const d = Sense.detect(into); assert.deepStrictEqual(d.keeperInto, [2]); assert.deepStrictEqual(d.keeperBack, []); assert.deepStrictEqual(d.intoMan, []);
+  const out = build(60, (k) => { const t = k / 10; if (t < 2) return { ball: [5.4, 34, 0], holder: 0, pos: { 0: [5, 34], 3: [22, 20] } }; if (t < 3) return { ball: [lerp(5.4, 22, t - 2), lerp(34, 20, t - 2), 0], pos: { 0: [5, 34], 3: [22, 20] } }; return { ball: [22.4, 20, 0], holder: 3, pos: { 0: [5, 34], 3: [22, 20] } }; });
+  const ok = Sense.detect(out); assert.deepStrictEqual([ok.keeperBack, ok.keeperInto], [[], []]);
+});
+
+test('a defender who plays it over his own goal line from far out, a ball struck at the man in front, a ping-pong', () => {
+  const own = build(160, (k) => { const t = k / 10; if (t < 2) return { ball: [14, 30, 0], pos: { 3: [14, 31], 20: [25, 40] } }; if (t < 4) return { ball: [14 - (t - 2) * 8, 30 - (t - 2) * 4, 0], pos: { 3: [14, 31], 20: [25, 40] } }; return { ball: [0.3, 0.3, 0] }; }, [{ type: 'corner', side: 'away', t: 12 }]);
+  assert.strictEqual(Sense.detect(own).behindOwn.length, 1);
+  const man = build(60, (k) => { const t = k / 10; return t < 2 ? { ball: [40.4, 30, 0], holder: 6, pos: { 6: [40, 30], 14: [42, 30] } } : t < 2.1 ? { ball: [41.6, 30, 0], pos: { 6: [40, 30], 14: [42, 30] } } : { ball: [42, 30, 0], holder: 14, pos: { 6: [40, 30], 14: [42, 30] } }; });
+  assert.deepStrictEqual(Sense.detect(man).intoMan, [2]);
+  const ping = build(80, (k) => ({ ball: [50, 30, 0], holder: Math.floor(k / 8) % 2 ? 14 : 6, pos: { 6: [49.5, 30], 14: [50.5, 30] } }));
+  assert.ok(Sense.detect(ping).pinball.length >= 1);
+});
+
+test('the goal open in front of him and he plays it back', () => {
+  const at = (block) => build(60, (k) => { const t = k / 10; const pos = { 9: [95, 33], 8: [84, 36], 11: [103, 34], ...(block ? { 14: [98, 33.5] } : {}) }; if (t < 2) return { ball: [95.4, 33, 0], holder: 9, pos }; if (t < 3) return { ball: [lerp(95.4, 84, t - 2), lerp(33, 36, t - 2), 0], pos }; return { ball: [84.4, 36, 0], holder: 8, pos }; });
+  assert.deepStrictEqual(Sense.detect(at(false)).openGoalBack, [2]); assert.deepStrictEqual(Sense.detect(at(true)).openGoalBack, []);
+});
+
 // ---- the engine held to the detectors: seeds 1..16, strong vs weaker (one run, shared) ----
 let pooled = null;
 const pool = () => pooled || (pooled = Sense.run(1, 17));
@@ -174,9 +197,43 @@ test('a man who gets it in front of goal hardly ever runs it away to the corner 
   assert.ok(t.carryAway.length <= 2, `${t.carryAway.length} carries away from goal in 16 matches: ${t.carryAway.slice(0, 6).map(([s, x]) => `${s}:${x}`).join(' ')}`);
 });
 
+test('nobody plays nonsense: keepers, clearances, passes, chances', () => {
+  const t = pool(); const where = (k) => `${t[k].length} ${k} in 16 matches: ${t[k].slice(0, 6).map(([s, x]) => `${s}:${x}`).join(' ')}`;
+  const most = { keeperBack: 1, keeperInto: 3, behindOwn: 14, intoMan: 12, openGoalBack: 6, pinball: 9 }; // (they were 25, 52, 23, 65, 12, 36)
+  for (const [k, n] of Object.entries(most)) assert.ok(t[k].length <= n, where(k));
+});
+
+test('a keeper with the ball in his hands is left alone, stays in his box and finds a team-mate', () => {
+  let n = 0; let thrown = 0; let kept = 0; let walked = 0; let crowd = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const m = Sense.create(seed); let k = -1; let at = 0; let far = false; const sent = [];
+    while (!m.done) {
+      m.advance(m.t + 0.1); const w = m.world; const h = w.hands;
+      if (h >= 0) {
+        assert.equal(w.ball.owner, h); const d = h ? 105 - w.px[h] : w.px[h]; assert.ok(d < 16.6 && Math.abs(w.py[h] - 34) < 20.3, `${seed}: out of his box with it at ${m.t}`);
+        if (h !== k) { k = h; at = m.t; n++; } far = m.t - at > 2;
+        if (far) { walked++; for (let q = h ? 0 : 11, e = q + 11; q < e; q++) if (w.on[q] && Math.hypot(w.px[q] - w.px[h], w.py[q] - w.py[h]) < 4) { crowd++; break; } }
+        assert.ok(m.t - at < 7.5, `${seed}: he keeps it for ever at ${m.t}`);
+      } else { if (k >= 0) sent.push([k, m.t, w.ball.x, w.ball.y]); k = -1; }
+    }
+    for (const [h, t, x, y] of sent) {
+      const e = m.events.find((v) => v.t > t - 0.01 && ['pass', 'intercept', 'throwin', 'foul', 'half', 'end'].includes(v.type)); if (!e || !['pass', 'intercept'].includes(e.type) || e.from !== 0 || (e.side === 'home') !== (h === 0)) continue;
+      const f = Math.round(e.t * 10); if (Math.hypot(m.track.ball[f * 3] / Track.SCALE - x, m.track.ball[f * 3 + 1] / Track.SCALE - y) > 36) continue; thrown++; if (e.type === 'pass') kept++;
+    }
+  }
+  assert.ok(n > 80, `${n} times`); assert.ok(crowd / walked < 0.12, `a man at his side ${((100 * crowd) / walked).toFixed(0)} % of the time`);
+  assert.ok(thrown > 30 && kept / thrown > 0.9, `${kept} of ${thrown} short balls reach a team-mate`);
+});
+
+test('now and then a ball in the air is struck on the volley, side-on, over the head, or met with a diving header', () => {
+  const n = {}; const N = 60;
+  for (let seed = 1; seed <= N; seed++) for (const e of Sense.simulate(seed).events) if (e.tech) { n[e.tech] = (n[e.tech] || 0) + 1; assert.ok(['goal', 'save', 'miss'].includes(e.type)); assert.equal(e.kind === 'header', e.tech === 'diving', `${e.tech} ${e.kind}`); }
+  const a = (k) => (n[k] || 0) / N; assert.ok(a('overhead') > 0.1 && a('overhead') < 0.7, `overhead ${a('overhead').toFixed(2)}`); assert.ok(a('scissors') > 0.1 && a('scissors') < 0.9, `scissors ${a('scissors').toFixed(2)}`); assert.ok(a('diving') > 0.1 && a('diving') < 1, `diving ${a('diving').toFixed(2)}`); assert.ok(a('volley') > 0.3 && a('volley') < 3.5, `volleys ${a('volley').toFixed(2)}`);
+});
+
 test('a blocked shot that comes back bounces off the man who blocked it, not in mid-air', () => {
   const Tr = Track; let n = 0; const far = [];
-  for (let seed = 1; seed <= 8; seed++) {
+  for (let seed = 1; seed <= 20; seed++) {
     const r = Sense.simulate(seed); const tr = r.track;
     for (const e of r.events) {
       if (e.type !== 'miss' || !e.deflected) continue;
@@ -198,7 +255,7 @@ test('a blocked shot that comes back bounces off the man who blocked it, not in 
       if (d > 1.5) far.push(`${seed}:${e.t} ${d.toFixed(1)} m`);
     }
   }
-  assert.ok(n >= 10, `only ${n} blocks came back in 8 matches`);
+  assert.ok(n >= 10, `only ${n} blocks came back in 20 matches`);
   // (he moves while a shot from range is on its way, and the ball is not teleported to him: one in
   // ten may bounce further off; before the fix 61 % were over 2 m away)
   assert.ok(far.length <= n * 0.1, `${far.length} of ${n} bounced over 1.5 m from the blocker: ${far.join(', ')}`);

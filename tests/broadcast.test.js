@@ -132,7 +132,7 @@ test('the same match, watched from the stand: the same score, scorers, cards and
     const log = []; const g = createGame(3000 + n, { ...TV, highlights }, 0, { View: fakeView(log) }); g.Match.start(homeOf(n), awayOf(n)); g.setSpeed(4); let last = -1; let events = null; const heard = new Set();
     while (!g.finished()) { await g.frame(); const c = parseInt(g.byId['#clock'].textContent, 10); assert.ok(c >= last, `the clock goes back: ${last} ${c}`); last = c; heard.add(g.byId['#clock'].textContent); const { match } = g.Match.debug(); if (match) events = match.events; }
     const was = await off(n); assert.deepEqual(g.errors, []); assert.deepEqual(marked(g), marked(was)); assert.equal(g.byId['#sb-home'].textContent, was.byId['#sb-home'].textContent);
-    const goals = events.filter((e) => e.type === 'goal').length; assert.equal(g.sounds.filter((s) => s === 'roar').length, goals, 'every goal is heard once'); assert.equal(g.sounds.filter((s) => s === 'whistle').length > 1, true);
+    const goals = events.filter((e) => e.type === 'goal').length; assert.equal(g.sounds.filter((s) => s === 'roar').length, goals, 'every goal is heard once'); assert.ok(g.sounds.filter((s) => s === 'whistle').length > (highlights ? 0 : 1));
     if (!highlights) assert.ok(heard.size > 85, `${heard.size} of the minutes seen`); assert.equal(g.byId['#pitch'].classList.contains('is-tv'), true, 'the last picture stays behind the result'); assert.equal(g.waiting(), 0, 'nothing keeps running');
   }
 });

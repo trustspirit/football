@@ -44,7 +44,7 @@
   const APPROACH = { high: 0.6, mid: 0.4, low: 0.3 }; // m/s of closing a meter still to go
   const PRESS_V = { high: 0.85, mid: 0.76, low: 0.64 }; // share of top speed at most (as the brain)
   const COMMIT = { high: 0.5, mid: 0.27, low: 0.15 }; // commitments a second within reach
-  const COMMIT_VULN = 3; const COMMIT_LONG = 0.5; const COMMIT_BOX = 2.2; const COMMIT_N = 6;
+  const COMMIT_VULN = 3; const COMMIT_LONG = 0.5; const COMMIT_BOX = 2.7; const COMMIT_N = 6;
   const SHUFFLE = 0.4; const SHUFFLE_R = 1.5; // jockeying within JOCKEY + SHUFFLE_R m: at most SHUFFLE of top speed
   const JOCKEY_NEAR = 1.6; const NEAR_GOAL = 30; // m off the man within NEAR_GOAL m of his own goal line
   const JOCKEY_MATCH = 0.8; // he gives ground a little slower than the man comes at him
@@ -69,6 +69,7 @@
   const BLOCK_T = 2; // ticks after the kick a pass is past a man before he can react...
   const BLOCK_K = 0.35; // ...his share of the usual cut-out chance then
   const DEFL_V = 4; const DEFL_ANG = 1.1; const DEFL_K0 = 0.3; const DEFL_K1 = 0.4; // ...and it comes off him: m/s, rad off its line, share of its pace kept
+  const BLAST_V = 11; const BLAST_A0 = 0.9; const BLAST_A1 = 1.3;
   const CROSSES = new Set(['cross', 'cutback', 'corner', 'fkcross']);
   const CROSS_OUT = 0.7; // a cross cut out by a defender in his box: this often turned behind
   // (a corner or a free kick into the box he is set for: turned or headed behind far less often -
@@ -77,15 +78,14 @@
   const SET_BALLS = new Set(['corner', 'fkcross']);
   // a blocked shot goes behind off the blocker this often; the rest come back off him into play
   // (every block used to fly on past the post for a corner)
-  const BLK_BEHIND = 0.4;
+  const BLK_BEHIND = 0.6;
   const BACK_A0 = 0.7; const BACK_A1 = 1.1; const BACK_SNAP = 1;
-  const SLICE = 0.45; const SLICE_R = 1.5; const SLICE_D = 4; // clearances sliced behind (sliced)
-  const PARRY_OUT = 0.7; // a parry wide of the middle: this often round the post
+  const PARRY_OUT = 0.85; // a parry wide of the middle: this often round the post
   const PARRY_V0 = 4; const PARRY_V1 = 3; // m/s behind him, round the post (2-4 died on the line half the time)
-  const CROSS_BLK_R = 2.5; const CROSS_BLK = 0.4; // a cross blocked by a man this close in front: up to CROSS_BLK
-  const BLK_V0 = 13; const BLK_V1 = 7; // m/s off the block: the cross's pace, much of it kept (it was 8-14: most died short of the line)
-  const HEAD_OUT = 0.4;
-  const HEAD_MIN = 0.1; // ground xG from where he meets it: a header at goal from here (0.04 gave a third of all shots in headers; 0.08 left half a match of headers under 0.05 xG from corners)
+  const CROSS_BLK_R = 3; const CROSS_BLK = 0.75; // a cross blocked by a man this close in front: up to CROSS_BLK
+  const BLK_V0 = 17; const BLK_V1 = 5; // m/s off the block: the cross's pace, much of it kept (it was 8-14: most died short of the line)
+  const HEAD_OUT = 0.7;
+  const HEAD_MIN = 0.065; // ground xG from where he meets it: a header at goal from here (0.04 gave a third of all shots in headers; 0.08 left half a match of headers under 0.05 xG from corners)
   const BLK_BODY = 1.8; const BLK_K = 0.75; // shot blocks (doShot)
   const MISS_MIN = 0.25; const MISS_POW = 1.3; const MISS_SPAN = 3.9; // m wide of the post a miss goes // a ball headed clear within 12 m of his own line: this often behind
   // first touch: below CTRL_P passing, a pass runs under the receiver's foot CTRL_K more often a
@@ -129,7 +129,7 @@
   const CAND = [];
   const KICK = { x0: 0, y0: 0, tx: 0, ty: 0, loft: 0, restart: null };
   const KOPT = { speed: 0, loft: 0 };
-  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null, blockers: 0, blockP: null, rush: 0 };
+  const SHOT = { x: 0, y: 0, speed: 0, placement: 0, skill: null, kind: null, hard: false, blockers: 0, blockP: null, rush: 0 };
   const IP = { x: 0, y: 0, ok: false };
   const XY2 = { x: 0, y: 0 };
   const SEG = { x: 0, y: 0, t: 0 };
@@ -147,10 +147,11 @@
   function playTick(M) {
     const w = M.world; const b = w.ball;
     const o = b.owner;
-    if (o >= 0 && Brain.dueOnBall(w, o)) {
+    if (o >= 0 && Brain.dueOnBall(w, o) && w.hands !== o) {
       const out = Brain.onBall(w, o, M.out);
       execute(M, o, out);
     }
+    if (o >= 0 && w.hands === o) handsTick(M, o);
     // (every LANE_EVERY ticks, and at once for a new man on the ball)
     if (b.owner >= 0 && (M.n % LANE_EVERY === 0 || M.laneO !== b.owner)) { M.laneO = b.owner; laneTick(M); }
     // loose ball: one man of each side goes for it (the intended receiver for the passing side)
@@ -193,7 +194,87 @@
       Brain.offBall(w, p);
     }
     if (M.sh.on && M.sh.gk >= 0 && (M.sh.save || M.sh.goal)) keeperToShot(M);
+    if (M.sh.on && M.sh.deflected && w.on[M.sh.blockP] && Math.abs(b.vx) > 1) { // the man who blocks it throws himself in its way
+      const q = M.sh.blockP; const t = (w.px[q] - b.x) / b.vx;
+      if (t > 0) steerTo(M, q, w.px[q], b.y + b.vy * t, World.topSpeed(w, q));
+    }
     if (b.owner >= 0) engage(M);
+  }
+
+  // ---------- the keeper with the ball in his hands ----------
+  const OUT_SOON = 11; const OUT_MIN = 21; const OUT_LOOK = 3; const OUT_ALONE = 15; const OUT_SPARE = 0.8;
+  const OUT_D = 11; const OUT_V = 2.6;
+  const OUT_LANE = 2; const OUT_NEAR = 9; const OUT_FAR = 36; const OUT_ROLL = 22; const OUT_SPEED = 17; const OUT_HAND = 86;
+  const OUT_WAIT = { possession: 50, balanced: 38, counter: 30, direct: 26 }; const OUT_PRESSED = 6; const OUT_MOST = 60;
+  function handsTick(M, k) {
+    const w = M.world; const b = w.ball; const side = sideOf(k); const dir = dirOf(side); const own = side === 'home' ? 0 : W;
+    const depth = (b.x - own) * dir; const held = M.n - M.handsN;
+    w.tx[k] = own + dir * Math.max(Math.min(OUT_D, depth + 4), Math.min(depth, OUT_D)); w.ty[k] = clamp(GOAL_Y + (w.py[k] - GOAL_Y) * 0.8, GOAL_Y - 12, GOAL_Y + 12); w.want[k] = held < OUT_SOON ? OUT_V * 0.3 : OUT_V; w.ease[k] = 0.4;
+    if (held < OUT_SOON || held % OUT_LOOK) return;
+    const n = loadOpp(w, side); const lo = firstOf(side);
+    let best = -1; let bs = -Infinity; let bx = 0; let by = 0; let alone = false;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!w.on[q] || q === k || w.entry[q].slot.role === 'GK') continue;
+      const lead = hypot(w.px[q] - b.x, w.py[q] - b.y) / OUT_SPEED + 0.2;
+      const x = clamp(w.px[q] + w.vx[q] * lead, 2, W - 2); const y = clamp(w.py[q] + w.vy[q] * lead, 2, H - 2); const len = hypot(x - b.x, y - b.y);
+      if (len < OUT_NEAR || len > OUT_FAR || (x - b.x) * dir < 0.5) continue;
+      const roll = len <= OUT_ROLL; const there = 0.25 + len / (roll ? groundSpeed(len) * 0.8 : OUT_SPEED);
+      const ux = (x - b.x) / len; const uy = (y - b.y) / len; let room = 20; let ok = true;
+      for (let i = 0; i < n && ok; i++) {
+        const d = hypot(OX[i] - x, OY[i] - y); if (d < room) room = d;
+        if (0.35 + Math.max(0, d - 1.2) / OS[i] < there + OUT_SPARE) ok = false;
+        const a = (OX[i] - b.x) * ux + (OY[i] - b.y) * uy;
+        if (a > 0 && a < (roll ? len : 6) && Math.abs((OX[i] - b.x) * uy - (OY[i] - b.y) * ux) < OUT_LANE) ok = false;
+      }
+      if (!ok) continue;
+      const sc = Math.min(room, 14) * 0.5 + (x - b.x) * dir * 0.12;
+      if (sc > bs) { bs = sc; best = q; bx = x; by = y; alone = room > OUT_ALONE; }
+    }
+    if (best >= 0 && (alone || held >= OUT_MIN)) {
+      const len = hypot(bx - b.x, by - b.y); const roll = len <= OUT_ROLL;
+      doPass(M, k, best, bx, by, roll ? groundSpeed(len) * 0.85 : OUT_SPEED, roll ? 0 : 0.2 + len / 90, null, Math.max(OUT_HAND, eff(w.entry[k], 'pas')));
+      return;
+    }
+    const tac = w.tac[side] || {}; const otac = w.tac[other(side)] || {};
+    if (held >= (OUT_WAIT[tac.style] || OUT_WAIT.balanced) - (otac.press === 'high' ? OUT_PRESSED : 0)) longKick(M, k, LONG_HAND, held < OUT_MOST);
+  }
+
+  // A long kick (goal kick, or a keeper with nothing on): lofted LONG_MIN..LONG_MAX m upfield to the
+  // forward or wide man in the middle third who best wins it - strength in the air (phy) and room
+  // around him - to be contested where it lands: second balls.
+  const LONG_MIN = 50; const LONG_MAX = 60; const LONG_HAND = 38; const LONG_IN = 12;
+  const LONG_LEAD = 1.5; const LONG_SHORT = 7; // s, m
+  // choosy: false (and no kick) while nobody has got up there
+  function longKick(M, p, least = LONG_MIN, choosy = false) {
+    const w = M.world; const side = sideOf(p); const lo = firstOf(side); const olo = firstOf(other(side)); const dir = dirOf(side);
+    const b = w.ball;
+    let best = -1; let bs = -Infinity; let btx = 0; let bty = 0;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!w.on[q] || q === p) continue;
+      const sl = w.entry[q].slot;
+      if (sl.role !== 'FWD' && !(sl.role === 'MID' && Math.abs(sl.y - 50) >= 25)) continue;
+      const up = (w.px[q] + w.vx[q] * LONG_LEAD - b.x) * dir; const beyond = Math.max(0, least - up);
+      if (choosy && beyond > LONG_SHORT) continue;
+      const tx = clamp(b.x + clamp(up, least, LONG_MAX) * dir, 2, W - 2); const ty = clamp(w.py[q] + w.vy[q] * LONG_LEAD, LONG_IN, H - LONG_IN);
+      let nd = 12;
+      for (let o = olo; o < olo + 11; o++) if (w.on[o]) nd = Math.min(nd, hypot(w.px[o] - tx, w.py[o] - ty));
+      const sc = eff(w.entry[q], 'phy') / 10 + nd - Math.abs(ty - GOAL_Y) * 0.05 - beyond * 0.5;
+      if (sc > bs) { bs = sc; best = q; btx = tx; bty = ty; }
+    }
+    if (best < 0) { if (choosy) return false; punt(M, p); return true; }
+    doPass(M, p, best, btx, bty, 24, 1, null, null, true);
+    return true;
+  }
+
+  function punt(M, p) {
+    const w = M.world; const side = sideOf(p); const lo = firstOf(side); const dir = dirOf(side);
+    let best = -1; let bx = -Infinity;
+    for (let q = lo; q < lo + 11; q++) {
+      if (!w.on[q] || q === p) continue;
+      const x = w.px[q] * dir;
+      if (x > bx) { bx = x; best = q; }
+    }
+    doPass(M, p, best, w.px[best], w.py[best], 20, 1, null, null, true);
   }
 
   // The intended receiver goes to a point on the ball's line he reaches MEET_MARGIN s before it,
@@ -229,14 +310,8 @@
     const w = M.world;
     switch (out.action) {
       case 'pass': doPass(M, o, out.to, out.tx, out.ty, out.speed, out.loft, null); break;
-      case 'clear':
-        if (sliced(M, o)) {
-          // hurried, with a man on him: he slices it behind his own line, wide of the post
-          const b = w.ball; const gx = o < 11 ? 0 : W; const dir = dirOf(sideOf(o));
-          const ty = b.y < GOAL_Y ? clamp(b.y - 4 - w.rng() * 8, 0.5, POST_LO - 1) : clamp(b.y + 4 + w.rng() * 8, POST_HI + 1, H - 0.5);
-          kickLoose(M, o, gx - dir * 3, ty, 14 + w.rng() * 6, 0.5);
-        } else kickLoose(M, o, out.tx, out.ty, out.speed, out.loft);
-        break;
+      case 'corner':
+      case 'clear': kickLoose(M, o, out.tx, out.ty, out.speed, out.loft); break;
       case 'touch': kickLoose(M, o, out.tx, out.ty, out.speed, out.loft); break; // (into touch, on purpose)
       case 'shoot': doShot(M, o, out.ty, out.speed, out.placement, null, undefined, out.rush); break;
       case 'dribble':
@@ -344,8 +419,9 @@
   // Shot at goal: the outcome is drawn now (Rules.shotOutcome), the ball is then sent where that
   // outcome needs it (inside the posts, wide, over, at the woodwork) and the event comes when it
   // gets there. aimY: where the brain aims across the goal; kind: null = by distance, or 'header',
-  // 'freekick', 'penalty'; skill: replaces his sho in the draw (set-piece takers mix in fk).
-  function doShot(M, p, aimY, speed, placement, kind, skill, rush) {
+  // 'freekick', 'penalty'; skill: replaces his sho in the draw (set-piece takers mix in fk). tech: 'volley', 'scissors',
+  // 'overhead', 'diving' (a header) or null.
+  function doShot(M, p, aimY, speed, placement, kind, skill, rush, tech = null) {
     const w = M.world; const b = w.ball; const rng = w.rng;
     const side = sideOf(p); const dir = dirOf(side);
     const gx = side === 'home' ? W : 0;
@@ -374,9 +450,9 @@
       BLK_P[i] = BLK_W[i] * before / (1 + Math.abs(BLK_D[i]));
       wsum += BLK_P[i];
     }
-    const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers, kind === 'header');
+    const xg = kind === 'penalty' ? PEN_XG : Rules.xg(bx, by, blockers, kind === 'header' || tech === 'overhead');
     SHOT.x = bx; SHOT.y = by; SHOT.speed = speed; SHOT.placement = placement; SHOT.rush = rush || 0;
-    SHOT.skill = skill != null ? skill : null; SHOT.kind = kind || null;
+    SHOT.skill = skill != null ? skill : null; SHOT.kind = kind || null; SHOT.hard = tech === 'overhead';
     SHOT.blockers = kind === 'penalty' ? 0 : blockers;
     SHOT.blockP = kind === 'penalty' || kind === 'freekick' ? null : 1 - open;
     const res = Rules.shotOutcome(w, p, gk, SHOT);
@@ -454,7 +530,7 @@
     }
     if (defl >= 0) b.last = defl; // off a defender: a corner if it goes out
     const dist = hypot(gx - bx, GOAL_Y - by);
-    S.on = true; S.shooter = p; S.side = side; S.kind = kind || (dist > 20 ? 'long' : 'shot');
+    S.on = true; S.shooter = p; S.side = side; S.kind = kind || (dist > 20 ? 'long' : 'shot'); S.tech = tech;
     S.x = Math.round(World.frameD(side, bx));
     const yt = side === 'home' ? y : H - y;
     S.aimY = round1(50 + ((yt - GOAL_Y) * 12) / 3.66);
@@ -527,6 +603,7 @@
     const S = M.sh;
     const ev = { type, side: S.side, from: idxOf(S.shooter), kind: S.kind, x: S.x, aimY: S.aimY, xg: S.xg, assist: S.assist };
     if (S.rebound) ev.rebound = true;
+    if (S.tech) ev.tech = S.tech;
     // z: how high the ball was there (only drawn, Rules.shotHeight). A direct free kick has a flight of its own.
     const n = M.shotN++;
     const flown = S.kind === 'freekick' ? Math.max(M.world.ball.h, M.pbh) : 0;
@@ -612,7 +689,7 @@
           M.emit({ type: 'gkball', side: sideOf(k), holder: idxOf(k) });
         } else {
           // parried: back out, or round the post for a corner
-          const out = Math.abs(b.y - GOAL_Y) > 1.5 && rng() < PARRY_OUT;
+          const out = Math.abs(b.y - GOAL_Y) > 1.1 && rng() < PARRY_OUT;
           const sy = b.y < GOAL_Y ? -1 : 1;
           // (it drops off his hands: back into the six-yard area or the edge of the box, not far beyond)
           if (out) { b.vx = dir * (PARRY_V0 + rng() * PARRY_V1); b.vy = sy * (5 + rng() * 4); }
@@ -734,26 +811,26 @@
     if (!CAND.length) return;
     const win = CAND.length === 1 ? CAND[0] : Rules.contest(w, CAND, air ? 'air' : 'ground');
     if (air) for (let i = 0; i < CAND.length; i++) M.jumpN[CAND[i]] = 6;
-    // a pass struck into a man closing the passer down (BLOCK_T ticks): it comes off him, not to his
-    // feet - a deflection, loose, slower and off its line (only a slow one he can stop dead). Nobody
-    // has won it yet: a 'deflect' event (no change of possession: ratings, commentary and the stats
-    // pass it by), and the pass is remembered (M.df*) and counts as intercepted only if his side then
-    // gets the loose ball (gain); if the passer's side does, it was a ricochet they kept
-    if (!air && fl.type === PASS && sideOf(win) !== fl.side && M.n - M.kickN <= BLOCK_T && speed > DEFL_V
-      && w.entry[win].slot.role !== 'GK') {
-      M.emit({ type: 'deflect', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(win) });
-      M.dfSide = fl.side; M.dfFrom = fl.from; M.dfTo = fl.to; M.dfKind = fl.kind; M.dfMis = M.fumble;
-      M.dfOt = !isRestart(fl.kind) && Label.oneTwo(w, M.lp, fl.from, fl.to, M.n);
-      const a = Math.atan2(b.vy, b.vx) + (rng() - 0.5) * 2 * DEFL_ANG;
-      const sp = speed * (DEFL_K0 + DEFL_K1 * rng());
+    // struck into a man right in front: off him, loose (a pass counts as intercepted only if his side then gets it: M.df*)
+    if (!air && sideOf(win) !== fl.side && M.n - M.kickN <= BLOCK_T && speed > (fl.type === PASS ? DEFL_V : BLAST_V) && w.entry[win].slot.role !== 'GK') {
       segDist(M.pbx, M.pby, b.x, b.y, w.px[win], w.py[win]);
+      let a = Math.atan2(b.vy, b.vx) + (rng() - 0.5) * 2 * DEFL_ANG; let sp = speed * (DEFL_K0 + DEFL_K1 * rng());
+      if (fl.type === PASS) {
+        M.emit({ type: 'deflect', kind: fl.kind, side: fl.side, from: idxOf(fl.from), to: idxOf(fl.to), by: idxOf(win) });
+        M.dfSide = fl.side; M.dfFrom = fl.from; M.dfTo = fl.to; M.dfKind = fl.kind; M.dfMis = M.fumble;
+        M.dfOt = !isRestart(fl.kind) && Label.oneTwo(w, M.lp, fl.from, fl.to, M.n);
+      } else {
+        a = Math.atan2(b.vy, b.vx) + (rng() < 0.5 ? -1 : 1) * (BLAST_A0 + rng() * BLAST_A1); sp = 5 + rng() * 5;
+      }
+      const pass = fl.type === PASS;
       b.x = SEG.x; b.y = SEG.y; b.owner = -1; b.last = win;
       kickLoose(M, win, b.x + Math.cos(a) * sp, b.y + Math.sin(a) * sp, sp, 0);
-      M.dfN = M.kickN;
+      if (pass) M.dfN = M.kickN;
       return;
     }
     // he takes it where it reached him on its way
     segDist(M.pbx, M.pby, b.x, b.y, w.px[win], w.py[win]);
+    M.metH = M.pbh + (b.h - M.pbh) * SEG.t;
     b.x = SEG.x; b.y = SEG.y;
     gain(M, win, air);
   }
@@ -770,6 +847,8 @@
     M.oneTime = -1;
     const crossIn = fl.type === PASS && side !== fl.side && CROSSES.has(fl.kind); // a ball into the box cut out
     const setIn = crossIn && SET_BALLS.has(fl.kind); // (from a corner or a free kick)
+    const friendly = fl.type === PASS && side === fl.side;
+    const inV = hypot(b.vx, b.vy); const inX = inV > 0.1 ? (b.vx * dirOf(side)) / inV : 0; // + : towards the goal he attacks
     // (for a first-time strike from the edge: a lay-off - a short ball back to him from a team-mate
     // nearer goal - or a second ball - one the other side cleared, won by him)
     const dirA = dirOf(side);
@@ -805,6 +884,7 @@
         M.emit(ev);
       }
     }
+    w.hands = w.entry[p].slot.role === 'GK' && inOwnBox(w, p) && !(fl.type === PASS && side === fl.side) ? p : -1; M.handsN = M.n;
     fl.type = NONE; M.rcvP = -1;
     b.owner = p; b.last = p; b.h = 0; b.vh = 0;
     const dx = b.x - w.px[p]; const dy = b.y - w.py[p];
@@ -821,17 +901,22 @@
     // (only from where a shot is on: a free kick laid back out of range he just plays on)
     if (ot === p && !air && hypot((side === 'home' ? W : 0) - b.x, GOAL_Y - b.y) <= SHOOT_MAX - 1) { firstTime(M, p); return; }
     if ((layOff || second) && w.entry[p].slot.role !== 'GK' && edgeStrike(M, p, layOff ? LAY_P : VOLLEY_P)) { firstTime(M, p); return; }
-    if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < (setIn ? SET_OUT : CROSS_OUT)) {
-      // stretching to cut out a ball across his box: he turns it behind
-      const dir = dirOf(side); const gx = side === 'home' ? 0 : W;
-      kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
+    if (crossIn && w.entry[p].slot.role !== 'GK' && inOwnBox(w, p) && w.rng() < (setIn ? SET_OUT : CROSS_OUT) * byLine(w, p)) {
+      // stretching to cut out a ball across his box, by his own line: he turns it behind
+      behind(M, p, 13);
       return;
     }
     if (!air || w.entry[p].slot.role === 'GK') return;
     const dir = dirOf(side);
     const depth = side === 'home' ? b.x : W - b.x;
+    if (friendly && depth < W / 2 && nearestTo(w, other(side), b.x, b.y) > HEAD_ROOM) return;
     const inBox = depth > W - 16.5 && b.y > 13.84 && b.y < 54.16;
-    if (inBox && Rules.xg(b.x, b.y, 0) >= HEAD_MIN) {
+    const trick = depth > W - ACRO_D && airborne(M, p, inX);
+    if (trick) {
+      const e = w.entry[p]; const skill = eff(e, 'sho') * 0.6 + eff(e, 'dri') * 0.4 - (trick === 'overhead' ? 8 : 4);
+      const placement = clamp(0.35 + (skill - 70) / 110 + w.rng() * 0.35, 0, 1);
+      doShot(M, p, GOAL_Y + (w.rng() < 0.5 ? -1 : 1) * 3.2 * placement, 21 + w.rng() * 5, placement, null, skill, 0, trick);
+    } else if (inBox && Rules.xg(b.x, b.y, 0) >= HEAD_MIN) {
       // met first time: a header at goal (from a poor angle or far out he brings it down instead)
       // (heading is mostly strength in the air: a centre-back who cannot finish with his feet can
       // still head one in)
@@ -839,11 +924,12 @@
       const head = headSkill(e);
       const placement = clamp(0.3 + (head - 70) / 120 + w.rng() * 0.4, 0, 1);
       const aim = GOAL_Y + (w.rng() < 0.5 ? -1 : 1) * 3.2 * placement;
-      doShot(M, p, aim, 13 + eff(e, 'phy') / 12, placement, 'header', head);
+      const dives = M.metH < DIVING_H && w.vx[p] * dir > DIVING_V && w.rng() < DIVING_P;
+      doShot(M, p, aim, 13 + eff(e, 'phy') / 12, placement, 'header', head, 0, dives ? 'diving' : null);
     } else if (depth < 35) {
       // a defender heads it away; close to his own line it may go behind
       const gx = side === 'home' ? 0 : W;
-      if (depth < 12 && w.rng() < (setIn ? SET_HEAD_OUT : HEAD_OUT)) kickLoose(M, p, gx - dir * 3, b.y < GOAL_Y ? b.y - 8 : b.y + 8, 9, 0);
+      if (w.rng() < (setIn ? SET_HEAD_OUT : HEAD_OUT) * byLine(w, p, 3) && nearestTo(w, other(side), b.x, b.y) < 4.5) behind(M, p, 9);
       else if (crossIn) {
         // a cross headed out under pressure: a second ball, 10-20 m out, around the edge of the box
         kickLoose(M, p, b.x + dir * (10 + w.rng() * 10), clamp(b.y + (w.rng() - 0.5) * 24, 6, 62), 13, 0.9);
@@ -855,7 +941,28 @@
     }
   }
 
-  const HEAD_PHY = 0.7; const HEAD_BASE = 8; // heading: HEAD_PHY of physique, the rest finishing, + HEAD_BASE
+  const LINE_D0 = 5; const LINE_D1 = 10;
+  const byLine = (w, p, more = 0) => clamp((LINE_D1 + more - (p < 11 ? w.ball.x : W - w.ball.x)) / (LINE_D1 - LINE_D0), 0, 1);
+  function behind(M, p, speed) {
+    const b = M.world.ball; const gx = p < 11 ? 0 : W; const wide = b.y < GOAL_Y ? Math.min(b.y - 4, POST_LO - 3) : Math.max(b.y + 4, POST_HI + 3);
+    kickLoose(M, p, gx - dirOf(sideOf(p)) * 3, wide, speed, 0);
+  }
+
+  const HEAD_ROOM = 3;
+  // How he strikes a ball that is still in the air: 'overhead', 'scissors', 'volley', or null (heads it, or brings it down).
+  const ACRO_D = 18.5; const ACRO_ANG = 1.25; const VOLLEY_H = 1.75; const VOLLEY_D0 = 9.5; const VOLLEY_HIT = { FWD: 0.45, MID: 0.9, DEF: 0.45 }; const SCISSORS = 0.8;
+  const OVER_H0 = 1; const OVER_D = 14.5; const OVER_P = 0.32; const OVER_IN = -0.15; const OVER_ROOM = 0.8;
+  function airborne(M, p, inX) {
+    const w = M.world; const b = w.ball; const e = w.entry[p]; const side = sideOf(p); const gx = side === 'home' ? W : 0;
+    const dx = Math.abs(gx - b.x); const off = Math.abs(b.y - GOAL_Y); if (e.slot.role === 'GK' || off > ACRO_ANG * dx) return null;
+    const gd = hypot(dx, off); const touch = (eff(e, 'sho') + eff(e, 'dri')) / 2; const r = w.rng(); const h = M.metH; const room = nearestTo(w, other(side), b.x, b.y);
+    if (h >= OVER_H0 && gd <= OVER_D && gd > 4 && inX > OVER_IN && room > OVER_ROOM && r < OVER_P * clamp((touch - 62) / 22, 0, 1.4)) return 'overhead';
+    if (h > VOLLEY_H || gd < VOLLEY_D0 || r > (VOLLEY_HIT[e.slot.role] || 0.45) * clamp((eff(e, 'sho') - 45) / 35, 0.15, 1.2)) return null;
+    return Math.abs(inX) < 0.75 && room > OVER_ROOM && w.rng() < SCISSORS * clamp((touch - 55) / 25, 0, 1.3) ? 'scissors' : 'volley';
+  }
+  const DIVING_H = 1.5; const DIVING_V = 1.6; const DIVING_P = 0.7;
+
+  const HEAD_PHY = 0.7; const HEAD_BASE = 17; // heading: HEAD_PHY of physique, the rest finishing, + HEAD_BASE
   const headSkill = (e) => HEAD_PHY * eff(e, 'phy') + (1 - HEAD_PHY) * eff(e, 'sho') + HEAD_BASE;
 
   // At the edge of the box (EDGE_MIN..EDGE_MAX m from goal, no wider than EDGE_ANG), with nobody on
@@ -964,6 +1071,7 @@
   // has been left on it for long; a commitment lasts COMMIT_N ticks.
   function engage(M) {
     const w = M.world; const b = w.ball; const o = b.owner;
+    if (w.hands === o) return;
     const opp = other(sideOf(o)); const olo = firstOf(opp);
     const press = w.tac[opp].press;
     const pk = ENGAGE[press] != null ? press : 'mid';
@@ -1082,17 +1190,6 @@
     M.OV[p] = 1;
   }
 
-  // A clearance under pressure is sliced behind SLICE of the time with a man SLICE_R m or nearer on
-  // him (less further off), less often by a good defender.
-  function sliced(M, p) {
-    const w = M.world; const olo = firstOf(other(sideOf(p)));
-    let near = Infinity;
-    for (let q = olo; q < olo + 11; q++) if (w.on[q]) { const d = hypot(w.px[q] - w.px[p], w.py[q] - w.py[p]); if (d < near) near = d; }
-    if (near >= SLICE_D) return false;
-    const k = near <= SLICE_R ? 1 : (SLICE_D - near) / (SLICE_D - SLICE_R);
-    return w.rng() < SLICE * k * clamp(1.3 - eff(w.entry[p], 'def') / 100, 0.4, 1);
-  }
-
   function inOwnBox(w, p) {
     const x = p < 11 ? w.px[p] : W - w.px[p];
     return x < 16.5 && w.py[p] > 13.84 && w.py[p] < 54.16;
@@ -1102,6 +1199,12 @@
     const lo = firstOf(side);
     for (let p = lo; p < lo + 11; p++) if (w.on[p] && w.entry[p].slot.role === 'GK') return p;
     return -1;
+  }
+
+  function nearestTo(w, side, x, y) {
+    let d = Infinity; const lo = firstOf(side);
+    for (let q = lo; q < lo + 11; q++) if (w.on[q]) { const e = hypot(w.px[q] - x, w.py[q] - y); if (e < d) d = e; }
+    return d;
   }
 
   function nearestOf(w, side, x, y, gk) {
@@ -1352,7 +1455,7 @@
 
   const api = {
     NONE, PASS, LOOSE, ASSIST_T,
-    tick: playTick, resolve, doPass, doShot, kickLoose, shotEvent, steerTo, keeperOf, nearestOf, bestFk, pickMate, groundSpeed, inOwnBox,
+    tick: playTick, resolve, doPass, doShot, longKick, kickLoose, shotEvent, steerTo, keeperOf, nearestOf, bestFk, pickMate, groundSpeed, inOwnBox,
   };
   if (isNode) module.exports = api;
   else { root.E2 = root.E2 || {}; root.E2.Play = api; }

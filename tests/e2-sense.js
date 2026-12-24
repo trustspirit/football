@@ -14,13 +14,19 @@ const W = 105;
 const H = 68;
 const GOAL_Y = H / 2;
 const S = Track.SCALE;
-const DETECTORS = ['cornerChain', 'cornerReturn', 'carryAway', 'passToNobody', 'backPassFree'];
+const DETECTORS = ['cornerChain', 'cornerReturn', 'carryAway', 'passToNobody', 'backPassFree', 'keeperBack', 'keeperInto', 'behindOwn', 'intoMan', 'openGoalBack', 'pinball'];
 const CHAIN_S = 15; // s: a corner this soon after a corner for the same side
 const RETURN_OUT = 20; const RETURN_IN = 9; const RETURN_S = 15; // m away from the corner, m back to a corner, within s
 const CARRY_GOAL = 20; const CARRY_Y = 16; const CARRY_MORE = 8; const CARRY_FLAG = 14; // m (carryAway)
 const LOOSE_V = 8; const LOOSE_EV_S = 6; const LOOSE_FREE_S = 4; // m/s struck, s without an event, s nobody has it
 const BACK_DEPTH = 70; const BACK_D = 15; const BACK_ROOM = 6; // m from his own line, m back, m to the nearest opponent
+const BOX_D = 16.5; const BOX_HW = 20.16; // m (keeperBack, keeperInto)
+const OWN_D = 7; // m (behindOwn)
+const MAN_D = 2.5; const MAN_W = 0.8; const MAN_S = 0.4; // m in front of him, m to the side, s (intoMan)
+const OPEN_D = 16; const OPEN_Y = 10; const OPEN_ROOM = 1.5; // m (openGoalBack)
+const PING_N = 4; const PING_S = 4; // changes of side, s (pinball)
 const RESTART_KINDS = new Set(['throw', 'corner', 'fkcross']);
+const SHOTS = new Set(['goal', 'save', 'miss']);
 const TOUCHED = new Set(['pass', 'intercept', 'goal', 'save', 'miss', 'deflect']);
 
 function detect(r) {
@@ -116,6 +122,56 @@ function detect(r) {
     for (let q = lo; q < lo + 11; q++) if (on(k, q)) room = Math.min(room, Math.hypot(px(k, q) - px(k, fp), py(k, q) - py(k, fp)));
     if (room >= BACK_ROOM) out.backPassFree.push((k + 1) / 10);
   }
+
+  // ---- a man lets go of the ball: who, when, and which way it goes ----
+  const depthOf = (x, p) => (p < 11 ? x : W - x); const near = (a, b, types) => ev.some((e) => e.t >= a && e.t <= b && types.has(e.type));
+  for (let f = 1; f < n - 6; f++) {
+    const p = holder[f - 1];
+    if (p < 0 || holder[f] === p || ev.some((e) => e.type === 'dribble' && !e.ok && Math.abs(e.t - f / 10) < 0.15)) continue; // (taken off him is not played)
+    const dir = p < 11 ? 1 : -1; const t = f / 10; const x0 = bx(f - 1); const y0 = by(f - 1); const lo = p < 11 ? 11 : 0;
+    let ux = bx(f + 1) - x0; let uy = by(f + 1) - y0; const ul = Math.hypot(ux, uy); if (ul < 0.6) continue; ux /= ul; uy /= ul; // (put down, or taken off him)
+    let next = -1; let g = f; for (; g < n && g < f + 12 && next < 0; g++) next = holder[g]; // who has it within a second or so
+    const theirs = next >= lo && next < lo + 11;
+    if (p % 11 === 0 && depthOf(x0, p) < BOX_D && Math.abs(y0 - GOAL_Y) < BOX_HW) {
+      // keeperBack: a keeper in his box sends the ball towards his own goal line
+      if ((bx(Math.min(n - 1, f + 3)) - x0) * dir < -1.5 && !theirs) out.keeperBack.push(t);
+      // keeperInto: ...or to a man of the other side, who has it (or shoots) at once
+      if ((theirs && g - f <= 10) || ev.some((e) => SHOTS.has(e.type) && e.t > t && e.t < t + 1.2 && (e.side === 'home') !== (p < 11))) out.keeperInto.push(t);
+    }
+    // intoMan: he strikes it at a man of the other side standing right in front of him, who stops it
+    for (let q = lo; q < lo + 11; q++) {
+      if (!on(f - 1, q)) continue; const dx = px(f - 1, q) - x0; const dy = py(f - 1, q) - y0; const along = dx * ux + dy * uy;
+      if (along <= 0.3 || along > MAN_D || Math.abs(dx * uy - dy * ux) > MAN_W || ul < 1) continue;
+      if ((next === q && g - f <= MAN_S * 10) || ev.some((e) => e.type === 'deflect' && Math.abs(e.t - t) < MAN_S && e.by === q % 11)) { out.intoMan.push(t); break; }
+    }
+    // openGoalBack: in front of goal, nobody between him and it but the keeper, nobody on him - and he plays it back
+    const gx = p < 11 ? W : 0;
+    if (p % 11 && Math.hypot(gx - x0, GOAL_Y - y0) < OPEN_D && Math.abs(y0 - GOAL_Y) < OPEN_Y && (bx(Math.min(n - 1, f + 3)) - x0) * dir < -1.5 && !near(t - 0.2, t + 0.5, SHOTS)) {
+      let open = true;
+      for (let q = lo; q < lo + 11 && open; q++) {
+        if (!on(f - 1, q)) continue; const qx = px(f - 1, q); const qy = py(f - 1, q); const u = (qx - x0) / (gx - x0);
+        if (Math.hypot(qx - x0, qy - y0) < OPEN_ROOM || (q % 11 && u > 0 && u < 1 && qy > y0 + (29.8 - y0) * u - 0.4 && qy < y0 + (38.2 - y0) * u + 0.4)) open = false;
+      }
+      if (open) out.openGoalBack.push(t);
+    }
+  }
+
+  // ---- behindOwn: a defender with the ball more than OWN_D m from his own goal line, who is not caught by it (no shot,
+  // no save), plays it back over that line himself ----
+  for (const c of corners) {
+    const kick = frameOf(c.t); const gx = bx(kick) > W / 2 ? W : 0; let a = kick; while (a > 1 && holder[a - 1] < 0) a--;
+    while (a < kick && bx(a) > 0 && bx(a) < W) a++; // where it went out, after the last man who had it
+    if (a < 4 || a >= kick) continue; let f = a; let dx = bx(a) - bx(a - 1); let dy = by(a) - by(a - 1); const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    while (f > 1 && holder[f - 1] < 0) { const vx = bx(f) - bx(f - 1); const vy = by(f) - by(f - 1); const v = Math.hypot(vx, vy); if (v < 0.2 || (vx * dx + vy * dy) / v < 0.9) break; f--; } // back to where it was struck
+    if (Math.abs(bx(f) - gx) <= OWN_D || near(f / 10 - 0.35, a / 10 + 0.3, SHOTS)) continue;
+    const def = c.side === 'home' ? 11 : 0; let mine = 99; let other = 99;
+    for (let q = 0; q < 22; q++) if (on(f, q)) { const d = Math.hypot(px(f, q) - bx(f), py(f, q) - by(f)); if (q >= def && q < def + 11) mine = Math.min(mine, d); else other = Math.min(other, d); }
+    if (mine < 2.2 && mine < other) out.behindOwn.push(f / 10);
+  }
+
+  // ---- pinball: the ball goes from one side to the other PING_N times within PING_S s ----
+  const turns = []; for (let f = 0, last = -1; f < n; f++) { if (holder[f] < 0) continue; const sd = holder[f] < 11 ? 0 : 1; if (last >= 0 && sd !== last) turns.push(f); last = sd; }
+  for (let i = PING_N - 1, was = -1e9; i < turns.length; i++) if (turns[i] - turns[i - PING_N + 1] < PING_S * 10 && turns[i] - was > PING_S * 10) { out.pinball.push(turns[i - PING_N + 1] / 10); was = turns[i]; }
   return out;
 }
 
@@ -123,7 +179,8 @@ function detect(r) {
 const STRONG = ['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'];
 const WEAKER = ['oblak', 'theo', 'kimminjae', 'bastoni', 'davies', 'leekangin', 'rice', 'dejong', 'bernardo', 'leao', 'son'];
 let Engine = null;
-function simulate(seed) {
+const simulate = (seed) => { const m = create(seed); m.advance(Infinity); return m.result(); };
+function create(seed) {
   if (!Engine) {
     require('../js/players.js');
     require('../js/formations.js');
@@ -131,7 +188,7 @@ function simulate(seed) {
   }
   const P = global.PLAYER_BY_ID;
   const lineup = (f, ids) => global.FORMATIONS[f].map((slot, i) => ({ player: P[ids[i]], slot }));
-  return Engine.simulate(lineup('4-3-3', STRONG), lineup('4-4-2', WEAKER), seed, {}, {});
+  return Engine.create(lineup('4-3-3', STRONG), lineup('4-4-2', WEAKER), seed, {}, {});
 }
 // Seeds from..to-1: { matches, corners, <detector>: [[seed, t], ...] }
 function run(from, to) {
@@ -146,7 +203,7 @@ function run(from, to) {
   return acc;
 }
 
-module.exports = { detect, simulate, run, DETECTORS };
+module.exports = { detect, simulate, create, run, DETECTORS };
 
 if (!isMainThread && workerData && workerData.sense) {
   parentPort.postMessage(run(workerData.from, workerData.to));
