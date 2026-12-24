@@ -163,6 +163,19 @@ test('the device is kept from going dark from the kick-off to the result, or unt
   g.Match.start(homeOf(3), awayOf(3)); await g.frame(); assert.equal(g.awake.at(-1), 'on'); g.byId['#exit'].handlers.click(); assert.equal(g.awake.at(-1), 'off');
 });
 
+test('after the whistle every goal can be seen once more, and the result is there again as it was', async () => {
+  for (const over of [TV, { ...TV, broadcast: false }]) {
+    const log = []; const g = createGame(3003, over, 0, { View: fakeView(log) }); g.setSpeed(4); g.Match.start(homeOf(3), awayOf(3)); g.byId['#skip'].handlers.click(); await until(g, g.finished);
+    const goals = logLines(g).filter((l) => l.startsWith('⚽')).length; const final = [g.byId['#sb-home'].textContent, g.byId['#sb-away'].textContent, g.byId['#clock'].textContent]; const lines = logLines(g).length; const roars = g.sounds.filter((s) => s === 'roar').length;
+    assert.ok(goals > 0); assert.equal(g.byId['#res-goals'].hidden, false);
+    const watch = async () => { const seen = new Set(); const scores = new Set(); let again = 0; g.byId['#res-goals'].handlers.click(); assert.equal(g.finished(), false); assert.equal(g.awake.at(-1), 'on'); while (!g.finished()) { await g.frame(); const { tv } = g.Match.debug(); if (tv && tv.C && tv.C.goal) seen.add(tv.C.goal.ev); if (tv && tv.replaying) again++; scores.add(`${g.byId['#sb-home'].textContent}${g.byId['#sb-away'].textContent}`); } return { seen, scores, again }; };
+    const first = await watch(); assert.equal(first.seen.size, goals); assert.equal(first.scores.size, goals + 1, 'the score goes up with each'); assert.ok(first.again > 20, 'each once more from behind'); assert.equal(g.sounds.filter((s) => s === 'roar').length, roars + goals);
+    assert.deepEqual([g.byId['#sb-home'].textContent, g.byId['#sb-away'].textContent, g.byId['#clock'].textContent], final); assert.equal(logLines(g).length, lines, 'nothing is written twice'); assert.equal(g.awake.at(-1), 'off'); assert.equal(g.waiting(), 0); assert.deepEqual(g.errors, []);
+    g.byId['#res-goals'].handlers.click(); for (let i = 0; i < 40; i++) await g.frame(); g.byId['#skip'].handlers.click(); assert.ok(g.finished(), 'back to the result half-way'); await g.frame(); assert.equal(g.waiting(), 0);
+    g.byId['#res-goals'].handlers.click(); for (let i = 0; i < 40; i++) await g.frame(); g.byId['#exit'].handlers.click(); await g.frame(); assert.equal(g.waiting(), 0); assert.equal(g.byId['#match'].hidden, true);
+  }
+});
+
 test('a flag in a replay keeps the moment on screen', async () => {
   const log = []; const g = createGame(3000, TV, 0, { View: fakeView(log) }); g.Match.start(homeOf(0), awayOf(0)); await until(g, () => g.Match.debug().tv && g.Match.debug().tv.replaying); for (let k = 0; k < 20; k++) await g.frame();
   g.byId['#flag'].handlers.click(); const [f] = g.flags(); assert.ok(log.last.replay); assert.ok(Math.abs(f.t - log.last.t) < 0.2, `${f.t} against ${log.last.t}`); assert.ok(f.t < g.Match.debug().player.t - 0.5);

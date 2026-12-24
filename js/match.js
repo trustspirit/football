@@ -2038,6 +2038,7 @@
     if (!res) return;
     if (tv) restTv();
     sumUp();
+    aftermath = res.events.some((e) => e.type === 'goal') ? recordOf(e2.match, e2.track) : null;
     // the result screen keeps the events and the stats, not the position track
     result = { ...res, track: null };
     disposeE2();
@@ -2118,23 +2119,23 @@
     if (!wiping) tv.hurried = false;
     if (C && C !== tv.C) { tv.C = C; if (C.goal) nameScorer(C); }
     $('#tv-card').classList.toggle('is-on', !!C && !!C.goal && !replaying && !wiping && u > C.goalF + 11.5);
-    if (!replaying) crowdTension(now);
+    if (!replaying && e2) crowdTension(now);
   }
 
-  function startShow() {
-    const { match, track } = e2;
+  // what the picture is made from
+  function recordOf(match, track) {
     // who is on the pitch at t: the line-ups with the substitutions made by then
-    const first = ['home', 'away'].flatMap((side) => teams[side].lineup.map((entry, i) => ({ id: entry.player.id, name: entry.player.short, no: i + 1, gk: entry.slot.role === 'GK', side })));
+    const first = ['home', 'away'].flatMap((side) => original[side].lineup.map((entry, i) => ({ id: entry.player.id, name: entry.player.short, no: i + 1, gk: entry.slot.role === 'GK', side })));
     const subs = match.events.filter((e) => e.type === 'sub');
     const men = (t) => {
       const on = first.slice(); const used = { home: 11, away: 11 };
       for (const e of subs) { const p = (e.side === 'home' ? 0 : 11) + e.i; const no = ++used[e.side]; if (e.t <= t) on[p] = { ...on[p], id: e.in, name: PLAYER_BY_ID[e.in].short, no }; }
       return on;
     };
-    const end = (track.n - 1) / 10;
-    const source = { track, events: match.events, seed: match.seed, men, dead: Scenes.deadBalls({ events: match.events, track }) };
-    const scenes = Scenes.pick({ events: match.events, end });
-    tv.men = men;
+    return { track, events: match.events, seed: match.seed, men, dead: Scenes.deadBalls({ events: match.events, track }), end: (track.n - 1) / 10 };
+  }
+  function onAir(source, order, o) {
+    tv.men = source.men;
     tv.stage.build({ home: teams.home.name, away: teams.away.name });
     tv.tally = Broadcast.tally();
     tv.watch = Broadcast.watch(tv.stage.quality, (r) => {
@@ -2143,17 +2144,56 @@
       if (!$('#tv-meter').hidden) $('#tv-meter').textContent = `초당 ${r.fps}장, 느린 순간 ${r.low}장, 그리기 ${r.draw.toFixed(1)}ms, 해상도 ${r.scale.toFixed(1)}배`;
     });
     tv.run = Broadcast.run({
-      stage: tv.stage, end,
-      order: Options.get('highlights') ? Broadcast.highlights(scenes) : Broadcast.whole(Scenes.film({ events: match.events, track, end }), scenes),
+      stage: tv.stage, end: source.end, order,
       start: (piece, from) => View.Scene.start(source, piece, from),
       speed: () => tvSpeed,
-      onTime: reachTv,
       onReplay: (on) => { $('#tv-tag').hidden = !on; },
-      held: halfTime,
-      onEnd: finishE2,
-      onError: failTv,
+      ...o,
     });
   }
+  function startShow() {
+    const source = recordOf(e2.match, e2.track); const scenes = Scenes.pick(source);
+    onAir(source, Options.get('highlights') ? Broadcast.highlights(scenes) : Broadcast.whole(Scenes.film(source), scenes), { onTime: reachTv, held: halfTime, onEnd: finishE2, onError: failTv });
+  }
+
+  // ---------- the goals once more, from the result ----------
+  let aftermath = null; // what they are shown from, until the next match
+  let reel = null; // { score, clock } to go back to, while they are shown
+  function showGoals() {
+    if (!aftermath || reel) return;
+    const goals = aftermath.events.filter((e) => e.type === 'goal'); let told = 0;
+    reel = { score: live.score, clock: $('#clock').textContent };
+    $('#result').hidden = true;
+    closeTv(); openTv();
+    if (!tv) { endGoals(); return; }
+    const reach = (t, hush) => {
+      const n = goals.filter((g) => g.t <= t + 1e-6).length;
+      if (n > told && !hush) Sound.roar();
+      told = Math.max(told, n); live.score = { home: 0, away: 0 }; goals.slice(0, n).forEach((g) => { live.score[g.side]++; });
+      setScore(); $('#clock').textContent = `${mm(goals[Math.max(0, n - 1)])}'`;
+    };
+    setScoreTo(0, 0);
+    onAir(aftermath, Broadcast.highlights(Scenes.pick(aftermath).filter((s) => s.shots.some((e) => e.type === 'goal'))), { onTime: reach, onEnd: endGoals, onError: (err) => { console.error('the goals cannot be shown', err); endGoals(); } });
+    $('#tv-next').textContent = '다음 골 ▸▸';
+    $('#tv-log').hidden = true;
+    skipButton('결과로 ▸▸');
+    Awake.hold(); Sound.crowdStart();
+    const gen = ++rafGen; last = performance.now();
+    const frame = (now) => { if (gen !== rafGen || !reel) return; frameTv(now); if (reel) requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  }
+  function endGoals() {
+    if (!reel) return;
+    const was = reel; reel = null; rafGen++;
+    if (tv) restTv();
+    live.score = was.score; setScore(); $('#clock').textContent = was.clock;
+    $('#tv-tag').hidden = true; $('#tv-card').classList.remove('is-on'); $('#tv-next').textContent = '다음 슛 ▸▸';
+    skipButton('결과 보기 ▸▸');
+    Awake.letGo(); Sound.crowdStop();
+    $('#result').hidden = false;
+  }
+  const setScoreTo = (home, away) => { live.score = { home, away }; setScore(); };
+  const skipButton = (text) => { $('#skip').disabled = false; $('#skip').textContent = text; };
 
   // The numbers of the whole match, on the result screen (with 성능 표시 on).
   function sumUp() {
@@ -2275,6 +2315,8 @@
     renderFlow();
     renderRatings(mk);
     showTab('stats');
+    $('#res-goals').hidden = !aftermath;
+    skipButton('결과 보기 ▸▸');
     $('#result').hidden = false;
     Awake.letGo();
     $('#rematch').focus({ preventScroll: true });
@@ -2420,6 +2462,7 @@
   let original = null;
   let played = null; // { seed, stamina } of the match on screen (for a flag)
   function start(home, away) {
+    aftermath = null; reel = null;
     disposeE2(); // a replay mid-match: the old Engine 2 match is dropped before the new one starts
     closeTv();
     original = { home, away };
@@ -2428,8 +2471,7 @@
     teams = { home: copy(home), away: copy(away) };
     runId++;
     skipping = false;
-    $('#skip').disabled = false;
-    $('#skip').textContent = '결과 보기 ▸▸';
+    skipButton('결과 보기 ▸▸');
     timers = [];
     const stamina = Options.get('stamina');
     const seed = (Math.random() * 2 ** 32) >>> 0;
@@ -2501,6 +2543,7 @@
   }
 
   function leave() {
+    aftermath = null; reel = null;
     stop();
     Sound.crowdStop();
     Awake.letGo();
@@ -2518,7 +2561,9 @@
       showSpeed(v);
     });
   });
+  $('#res-goals').addEventListener('click', showGoals);
   $('#skip').addEventListener('click', () => {
+    if (reel) { endGoals(); return; }
     skipping = true;
     timers.forEach((t) => t.resolve());
     timers = [];
