@@ -82,7 +82,7 @@ function createGame(seed, options = {}, perfStep = 0, over = {}) {
   };
   const math = Object.create(Math);
   math.random = mulberry32(seed);
-  const sounds = [];
+  const sounds = []; const awake = [];
   const silent = new Proxy({}, { get: (_, k) => (k === 'isEnabled' ? () => false : () => { sounds.push(k); }) });
   const env = {
     window: win,
@@ -96,6 +96,7 @@ function createGame(seed, options = {}, perfStep = 0, over = {}) {
     console: { error: (...a) => errors.push(a), log() {}, warn() {} },
     Sound: silent,
     Options: { get: (k) => (k in options ? options[k] : k === 'stamina'), set() {} },
+    Awake: { hold() { awake.push('on'); }, letGo() { awake.push('off'); } },
     Photos: { html: (p) => `<span class="photo" data-id="${p && p.id}"></span>`, face: () => null },
     PLAYER_BY_ID: global.PLAYER_BY_ID,
     Shape: require('../js/shape.js'),
@@ -124,7 +125,7 @@ function createGame(seed, options = {}, perfStep = 0, over = {}) {
     await yieldToPromises();
   }
   return {
-    Match: win.Match, frame, errors, byId, sounds,
+    Match: win.Match, frame, errors, byId, sounds, awake,
     waiting: () => clock.raf.length + clock.timeouts.length,
     turned: () => sized.forEach((fn) => fn()), // the pitch has another size
     flags: () => Flags.list(win.localStorage), win,

@@ -12,7 +12,7 @@
 (function (root) {
   const KEY = 'mdc-flags-v1';
   const MAX = 50;
-  const BUILD = 'mdc-v73';
+  const BUILD = 'mdc-v74';
 
   const side = (t) => ({
     name: t.name,

@@ -8,18 +8,8 @@
   const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ROLES = ['GK', 'DEF', 'MID', 'FWD'];
   const ROLE_KO = { GK: '골키퍼', DEF: '수비수', MID: '미드필더', FWD: '공격수' };
-  const TACTIC_OPTIONS = {
-    mentality: { label: '성향', options: { defensive: '수비적', balanced: '균형', attacking: '공격적' } },
-    style: { label: '스타일', options: { possession: '점유', balanced: '균형', direct: '롱볼·직선적', counter: '역습' } },
-    press: { label: '압박', options: { low: '낮게', mid: '중간', high: '높게' } },
-  };
-  const SAVE_KEY = 'mdc-squads-v1';
-  const SAVE_SLOTS = 6;
-  const BENCH = 5;
-
-  const newTeam = (name, formation) => ({
-    name, formation, slots: Array(11).fill(null), bench: Array(BENCH).fill(null), tactic: { ...Sim.TACTIC_DEFAULT },
-  });
+  const { TACTICS, BENCH, newTeam } = Squads;
+  const storage = (() => { try { return window.localStorage; } catch (_) { return null; } })();
 
   const state = {
     step: 'home',
@@ -27,7 +17,9 @@
     query: '',
     era: 'all', // player pool: all / now (current players) / legend
     teams: { home: newTeam('Paper FC', '4-3-3'), away: newTeam('Ink United', '4-4-2') },
+    ...Squads.kept(storage),
   };
+  const keep = () => Squads.keep(storage, state);
 
   const current = () => state.teams[state.step];
   const otherSide = () => (state.step === 'home' ? 'away' : 'home');
@@ -129,46 +121,16 @@
   }
 
   // ---------- saved squads (localStorage, 6 slots) ----------
-  // Saved data comes from storage and may be stale (players removed) or hand-edited, so
-  // every slot is sanitised: unknown ids become empty slots, unknown tactics fall back.
-  function sanitize(s) {
-    if (!s || typeof s !== 'object' || !FORMATIONS[s.formation] || !Array.isArray(s.slots)) return null;
-    const slots = Array.from({ length: 11 }, (_, i) => (PLAYER_BY_ID[s.slots[i]] ? s.slots[i] : null));
-    const seen = new Set();
-    slots.forEach((id, i) => { if (id && seen.has(id)) slots[i] = null; else if (id) seen.add(id); });
-    const bench = Array.from({ length: BENCH }, (_, i) => {
-      const id = Array.isArray(s.bench) ? s.bench[i] : null;
-      if (!PLAYER_BY_ID[id] || seen.has(id)) return null;
-      seen.add(id);
-      return id;
-    });
-    const tactic = { ...Sim.TACTIC_DEFAULT };
-    Object.keys(TACTIC_OPTIONS).forEach((k) => {
-      if (s.tactic && TACTIC_OPTIONS[k].options[s.tactic[k]]) tactic[k] = s.tactic[k];
-    });
-    return { name: String(s.name || 'Team').slice(0, 18), formation: s.formation, slots, bench, tactic, savedAt: +s.savedAt || Date.now() };
-  }
-  function readSaves() {
-    try {
-      const arr = JSON.parse(localStorage.getItem(SAVE_KEY) || '[]');
-      return Array.from({ length: SAVE_SLOTS }, (_, i) => sanitize(Array.isArray(arr) ? arr[i] : null));
-    } catch (_) {
-      return Array(SAVE_SLOTS).fill(null);
-    }
-  }
-  function writeSaves(arr) {
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(arr)); return true; } catch (_) { return false; }
-  }
   function saveTo(n) {
     const t = current();
-    const arr = readSaves();
-    arr[n] = { name: t.name, formation: t.formation, slots: [...t.slots], bench: [...t.bench], tactic: { ...t.tactic }, savedAt: Date.now() };
-    if (!writeSaves(arr)) return flashTip('저장 공간을 사용할 수 없어요 (사생활 보호 모드 등).');
+    const arr = Squads.readSaves(storage);
+    arr[n] = { ...Squads.plain(t), savedAt: Date.now() };
+    if (!Squads.writeSaves(storage, arr)) return flashTip('저장 공간을 사용할 수 없어요 (사생활 보호 모드 등).');
     renderSaves();
     flashTip(`${n + 1}번 슬롯에 "${t.name}" 저장 완료`);
   }
   function loadFrom(n) {
-    const s = readSaves()[n];
+    const s = Squads.readSaves(storage)[n];
     if (!s || !FORMATIONS[s.formation]) return;
     const t = current();
     t.name = s.name;
@@ -182,9 +144,9 @@
     flashTip(`"${s.name}" 불러오기 완료`);
   }
   function deleteSave(n) {
-    const arr = readSaves();
+    const arr = Squads.readSaves(storage);
     arr[n] = null;
-    writeSaves(arr);
+    Squads.writeSaves(storage, arr);
     renderSaves();
   }
 
@@ -194,7 +156,7 @@
   };
 
   function renderSaves() {
-    const saves = readSaves();
+    const saves = Squads.readSaves(storage);
     const team = current();
     $('#saves-list').innerHTML = saves.map((s, n) => {
       if (!s) {
@@ -233,7 +195,7 @@
   }
 
   function tacticsHTML(team) {
-    return Object.entries(TACTIC_OPTIONS).map(([k, def]) => `
+    return Object.entries(TACTICS).map(([k, def]) => `
       <label class="tac"><span>${def.label}</span>
         <select data-tactic="${k}">
           ${Object.entries(def.options).map(([v, l]) => `<option value="${v}" ${team.tactic[k] === v ? 'selected' : ''}>${l}</option>`).join('')}
@@ -248,7 +210,7 @@
 
     const slots = layout.map((slot, i) => {
       const id = team.slots[i];
-      const style = `left:${slot.y}%;top:${100 - (6 + slot.x * 0.86)}%`;
+      const style = `left:${slot.y}%;top:${100 - (10 + slot.x * 0.83)}%`;
       if (!id) {
         const target = state.targetSlot === i ? ' is-target' : '';
         return `<button class="slot slot--empty${target}" data-slot="${i}" style="${style}" title="${ROLE_KO[slot.role]} 자리">${slot.role}</button>`;
@@ -380,6 +342,7 @@
   }
 
   function render() {
+    keep();
     document.querySelectorAll('#era [data-era]').forEach((b) => {
       b.classList.toggle('is-on', b.dataset.era === state.era);
       b.setAttribute('aria-checked', String(b.dataset.era === state.era));
@@ -462,12 +425,13 @@
   });
   teamEl.addEventListener('change', (e) => {
     if (e.target.matches('.team__formation')) changeFormation(e.target.value);
-    if (e.target.matches('[data-tactic]')) current().tactic[e.target.dataset.tactic] = e.target.value;
+    if (e.target.matches('[data-tactic]')) { current().tactic[e.target.dataset.tactic] = e.target.value; keep(); }
   });
   teamEl.addEventListener('input', (e) => {
     if (!e.target.matches('.team__name')) return;
     current().name = e.target.value || (state.step === 'home' ? 'Home' : 'Away');
     $('#steps').innerHTML = stepsHTML();
+    keep();
   });
 
   $('#pool').addEventListener('click', (e) => {
@@ -638,6 +602,7 @@
   const settings = $('#settings');
   function openSettings() {
     settings.querySelectorAll('[data-opt]').forEach((c) => { c.checked = !!Options.get(c.dataset.opt); });
+    $('#version').textContent = `버전 ${Flags.BUILD.replace(/\D+/, '')}`;
     settings.hidden = false;
   }
   $('#open-settings').addEventListener('click', openSettings);
@@ -660,7 +625,7 @@
     try { sessionStorage.setItem('mdc-rotate-hint', 'off'); } catch (_) { /* ignore */ }
   });
 
-  Match.onBack(() => render());
+  Match.onBack(() => { render(); Update.check(); });
 
   render();
   Photos.load(PLAYERS).then((changed) => { if (changed) render(); });

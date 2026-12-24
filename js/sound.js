@@ -167,8 +167,21 @@
 
   function unlock() {
     if (!enabled || !init()) return;
-    if (ctx.state === 'suspended') ctx.resume();
+    if (ctx.state !== 'running') ctx.resume();
   }
+
+  // iOS stops the sound when the app is left ('interrupted'), and may say 'running' afterwards and stay silent
+  let away = false;
+  async function revive() {
+    const stale = away; away = false;
+    if (!enabled || !ctx) return;
+    try {
+      if (stale && ctx.state === 'running') await ctx.suspend();
+      if (ctx.state !== 'running') await ctx.resume();
+    } catch (_) { /* the next touch tries again */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') return revive(); away = true; return undefined; });
+  document.addEventListener('pointerup', revive, true);
 
   function setEnabled(on) {
     enabled = !!on;

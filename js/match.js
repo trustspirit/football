@@ -2276,6 +2276,7 @@
     renderRatings(mk);
     showTab('stats');
     $('#result').hidden = false;
+    Awake.letGo();
     $('#rematch').focus({ preventScroll: true });
   }
 
@@ -2443,6 +2444,7 @@
     Sound.setEnabled(Options.get('sound'));
     syncMute();
     Sound.crowdStart();
+    Awake.hold();
     $('#added').hidden = true;
     Object.assign(live, {
       score: { home: 0, away: 0 }, possession: 'home', celebrate: null, kickoff: true, setPiece: null, lastOut: null, byline: null,
@@ -2501,6 +2503,7 @@
   function leave() {
     stop();
     Sound.crowdStop();
+    Awake.letGo();
     document.body.classList.remove('is-playing');
     $('#match').hidden = true;
     $('#draft').hidden = false;

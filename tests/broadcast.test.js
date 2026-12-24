@@ -157,6 +157,12 @@ test('a substitute who scores in the first scene after he has come on is named h
   assert.equal(g.byId['#tv-name'].textContent, global.PLAYER_BY_ID[sub.in].ko); const { C } = g.Match.debug().tv; assert.equal(C.men[C.goal.p].name, global.PLAYER_BY_ID[sub.in].short); assert.ok(C.men[C.goal.p].no > 11);
 });
 
+test('the device is kept from going dark from the kick-off to the result, or until the match is left', async () => {
+  const g = createGame(3003, { ...TV, highlights: true }, 0, { View: fakeView() }); g.Match.start(homeOf(3), awayOf(3)); assert.deepEqual(g.awake, ['on']);
+  g.byId['#skip'].handlers.click(); await until(g, g.finished); assert.deepEqual(g.awake, ['on', 'off']);
+  g.Match.start(homeOf(3), awayOf(3)); await g.frame(); assert.equal(g.awake.at(-1), 'on'); g.byId['#exit'].handlers.click(); assert.equal(g.awake.at(-1), 'off');
+});
+
 test('a flag in a replay keeps the moment on screen', async () => {
   const log = []; const g = createGame(3000, TV, 0, { View: fakeView(log) }); g.Match.start(homeOf(0), awayOf(0)); await until(g, () => g.Match.debug().tv && g.Match.debug().tv.replaying); for (let k = 0; k < 20; k++) await g.frame();
   g.byId['#flag'].handlers.click(); const [f] = g.flags(); assert.ok(log.last.replay); assert.ok(Math.abs(f.t - log.last.t) < 0.2, `${f.t} against ${log.last.t}`); assert.ok(f.t < g.Match.debug().player.t - 0.5);
