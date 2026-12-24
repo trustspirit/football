@@ -59,7 +59,7 @@
   const greater = (a, b, r) => b + beyond(a - b, r); const lesser = (a, b, r) => b - beyond(b - a, r);
   const SOFT = 0.012; // radians
   function fromStand(w, h, C, u) {
-    const c = C.cam(u); const k = C.attack(u); const live = 1 - smooth(6, 14, u - C.goalF); const front = C.front(u); // (after a goal it goes in on the scorer)
+    const c = C.cam(u); const k = C.attack(u); const live = (1 - smooth(13, 21, u - C.shout)) * (1 - C.close(u)); const front = C.front(u); // (after a goal, and at an overhead kick, it goes in on the man)
     const f = clamp(w * WIDE, h * lerp(DEEP[0], DEEP[1], 1 - smooth(0.8, 1.15, w / h)), h * MOST) * c.zoom; const half = Math.atan(h / 2 / f);
     const low = lesser(front + ROOM, H + LINE, 3);
     const from = (x) => {
@@ -76,6 +76,11 @@
     }
     cam.at(k.gx - k.dir * k.away, front, 0); const off = cam.X - w / 2; const out = beyond(Math.abs(off) - w * ASIDE, 30);
     return out > 0 ? from(x + (Math.sign(off) * out * live) / cam.S) : cam;
+  }
+
+  function fromGoal(w, h, C, u, r) { // from behind it, for a goal shown again
+    const k = smooth(C.goal.f0 - 12, C.goalF + 6, u); const [x, y] = r.at(u);
+    return camera(w, h, r.cam[0], r.cam[1], r.cam[2], x, y, lerp(1.7, 1.35, k), Math.max(h, w * 0.5) * 1.42 * lerp(0.94, 1.12, k));
   }
 
   function create({ canvas, photo, calm }) {
@@ -101,12 +106,6 @@
       },
       best() { step = 0; resize(); },
     };
-
-    // ---------- cameras ----------
-    function fromGoal(C, u, r) {
-      const k = smooth(C.goal.f0 - 12, C.goalF + 6, u); const [x, y] = r.at(u);
-      return camera(w, h, r.cam[0], r.cam[1], r.cam[2], x, y, lerp(1.7, 1.35, k), Math.max(h, w * 0.5) * 1.42 * lerp(0.94, 1.12, k));
-    }
 
     // ---------- name tags ----------
     function tag(m, big) {
@@ -193,18 +192,21 @@
       ctx.drawImage(balls[shaded ? 0 : 1], k * CELL, 0, CELL, CELL, cam.X - o, cam.Y - o, o * 2, o * 2);
     }
 
+    // the big letters on the grass: as wide as the picture can hold
+    const lettering = (goal) => { const k = smooth(1.05, 1.75, w / h); const wide = lerp(25, 39, k); return [goal.gx - goal.dir * lerp(15, 22.3, k) - wide / 2, 32 - wide * 0.39, wide, wide * 0.78]; };
+
     // ---------- the picture ----------
     const deeper = (a, b) => b.z - a.z;
     function draw(C, u, { replay = null, now = 0 }) {
       const since = (u - C.goalF) / 10; // s since the goal
-      const cam = replay ? fromGoal(C, u, replay) : fromStand(w, h, C, u);
+      const cam = replay ? fromGoal(w, h, C, u, replay) : fromStand(w, h, C, u);
       if (!replay && !calm && since > 0.05 && since < 0.5) { const a = (0.5 - since) * 0.18; cam.px += Math.sin(now * 71) * a; cam.pz += Math.sin(now * 57) * a; }
       const b = C.ball(u, B3); const seen = C.ballSeen(u);
       const { goal } = C; const scored = goal && since > 0;
       plain(); ctx.fillStyle = COL.sky; ctx.fillRect(0, 0, w, h);
 
       Ground.pitch(ctx, cam);
-      if (scored && !replay) Ground.type(ctx, cam, goal.gx - goal.dir * 23.5 - 20.5, 16, 41, 32, (since - 0.12) / 0.75);
+      if (scored && !replay) Ground.type(ctx, cam, ...lettering(goal), ((u - C.shout) / 10 - 0.12) / 0.75, smooth(14, 18, u - C.shout));
       Ground.standShade(ctx, cam);
       const joy = { home: 0, away: 0 }; if (scored && !calm) joy[goal.ev.side] = smooth(0.02, 0.35, since);
       const stands = [['far', W / 2, -20], ['left', -20, H / 2], ['right', W + 20, H / 2], ['near', W / 2, H + 20]]
@@ -239,7 +241,7 @@
       Ground.flags(ctx, cam, now, list);
       list.sort(deeper); for (const i of list) i.fn();
 
-      if (replay) return;
+      if (replay) { Ground.backs(ctx, cam); return; }
       if (scored && !calm) Ground.paper(ctx, cam, since, goal.gx - goal.dir * 48, goal.gx + goal.dir * 8, goal.dir > 0 ? COL.home : COL.away);
       names(C, u, cam, b);
       map(C, u, cam, b, seen);
@@ -261,7 +263,7 @@
     return { build, resize, warm, draw, wipe, quality, dispose };
   }
 
-  const api = { create, fromStand, CUT, SCALES };
+  const api = { create, fromStand, fromGoal, CUT, SCALES };
   if (isNode) module.exports = api;
   else { root.View = root.View || {}; root.View.Stage = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

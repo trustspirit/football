@@ -37,6 +37,17 @@ test('the camera: what it looks at is in the middle, a shape reaching behind it 
   assert.ok(pts.length >= 4 && pts.flat().every(Number.isFinite));
 });
 
+test('a line that runs on past the camera still points the way it should', () => {
+  for (const [px, py, tx, ty] of [[116.8, 23, 100, 38], [116.8, 45, 100, 30], [-11.8, 23, 6, 40]]) {
+    const cam = M.camera(1140, 603, px, py, 3.7, tx, ty, 1.5, 860); const gx = px > 50 ? 105 : 0; let n = 0;
+    const pts = []; const ctx = { moveTo: (x, y) => pts.push([x, y]), lineTo: (x, y) => pts.push([x, y]), closePath() {} };
+    assert.ok(M.polyPath(ctx, cam, [[gx - 0.5, 0], [gx + 0.5, 0], [gx + 0.5, 68], [gx - 0.5, 68]]));
+    const holds = (x, y) => { let c = false; for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) { const [x1, y1] = pts[a]; const [x2, y2] = pts[b]; if ((y1 > y) !== (y2 > y) && x < ((x2 - x1) * (y - y1)) / (y2 - y1) + x1) c = !c; } return c; };
+    for (let y = 1; y < 68; y += 0.5) { if (!cam.at(gx, y, 0) || cam.X < 0 || cam.X > 1140 || cam.Y < 0 || cam.Y > 603) continue; n++; assert.ok(holds(cam.X, cam.Y), `camera ${px}, ${py}: ${gx}, ${y}`); }
+    assert.ok(n > 10, `${n} points of the line in the picture`); assert.ok(pts.every(([x, y]) => Math.abs(x) < 2e4 && Math.abs(y) < 2e4), 'and nothing far off');
+  }
+});
+
 test('a planted foot stays where it was put, walking, running, sprinting and round a bend', () => {
   const paths = { walk: straight(1.4), run: straight(5), sprint: straight(8), bend: (t) => [30 + 12 * Math.cos(t * 0.45), 30 + 12 * Math.sin(t * 0.45)] };
   for (const [name, path] of Object.entries(paths)) {

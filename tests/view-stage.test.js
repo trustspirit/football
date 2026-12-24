@@ -16,6 +16,7 @@ const Track = require('../js/e2-track.js');
 const Scenes = require('../js/scenes.js');
 const Scene = require('../js/view-scene.js');
 const Stage = require('../js/view-stage.js');
+const Ground = require('../js/view-ground.js');
 
 const P = global.PLAYER_BY_ID;
 const HOME = ['courtois', 'hakimi', 'vandijk', 'saliba', 'taa', 'rodri', 'bellingham', 'debruyne', 'yamal', 'haaland', 'mbappe'];
@@ -84,6 +85,46 @@ test('the camera keeps play in the picture: the ball, the feet of the man on it 
     assert.ok(feet / had < 0.001, `${what}: the feet of the man on the ball cut off ${((100 * feet) / had).toFixed(1)} % of the time`);
     assert.ok(line / wide < 0.01, `${what}: play by the near touchline without the line ${((100 * line) / wide).toFixed(1)} %`);
     assert.ok(high / n < 0.001 && aside / n < (w < h ? 0.03 : 0.005), `${what}: ball too high ${high}, aside ${aside} of ${n}`);
+  }
+});
+
+test('an overhead kick and the like are in the picture, the man and the ball, wherever the cross came from', () => {
+  const o = [0, 0, 0]; const out = []; let n = 0;
+  for (const seed of [8, 14, 35, 41, 43]) {
+    const m = Engine.create(line(HOME), line(AWAY), seed); m.advance(Infinity); const source = { track: m.track, events: m.events, seed, men, dead: Scenes.deadBalls({ events: m.events, track: m.track }) };
+    const film = Scenes.film({ events: m.events, track: m.track, end: (m.track.n - 1) / 10 });
+    for (let p = film.first(); p; p = film.after(p)) {
+      if (!(p.shots || []).some((e) => ['overhead', 'scissors', 'diving'].includes(e.tech))) continue;
+      const C = Scene.prepare(source, p);
+      for (const k of C.shots.filter((x) => x.acro)) for (const [w, h] of [[1140, 603], [1140, 660], [760, 640]]) for (let u = k.f0 - 8; u <= k.f0 + 5; u += 1) {
+        n++; const cam = Stage.fromStand(w, h, C, u); const q = C.men[k.p]; const inside = () => cam.X > 0 && cam.X < w && cam.Y > 0 && cam.Y < h; const at = `${seed}, ${k.ev.tech}, ${w}x${h}, ${u - k.f0}`;
+        for (const z of [0, 2.3]) { cam.at(q.x(u), q.y(u), z); if (!inside()) out.push(`${at}: the man`); }
+        if (u <= k.f0 + 1) { C.ball(u, o); cam.at(o[0], o[1], o[2]); if (!inside()) out.push(`${at}: the ball`); }
+      }
+    }
+  }
+  assert.ok(n > 300, `${n} moments`); assert.deepEqual(out, []);
+});
+
+test('the big letters are read whole, and are gone before the camera is in on the scorer', () => {
+  const stage = make(); const type = Ground.type; const far = (seed) => { const m = Engine.create(line(HOME), line(AWAY), seed); m.advance(Infinity); const p = Scenes.pick({ events: m.events, end: (m.track.n - 1) / 10 }).find((s) => s.shots.some((e) => e.type === 'goal' && e.tech === 'overhead')); return Scene.prepare({ track: m.track, events: m.events, seed, men }, p); };
+  for (const C of [of('goal'), far(43), far(35)]) { const seen = [];
+  Ground.type = (ctx, cam, x, y, w, h, reveal, gone) => { cam.at(x, y + h, 0); const left = cam.X; cam.at(x + w, y + h, 0); seen.push({ whole: left > 0 && cam.X < cam.w && cam.Y < cam.h, there: reveal >= 0.91 && !(gone > 0), any: !(gone >= 1) }); };
+  try { for (let s = 0.05; s < 3.6; s += 0.05) stage.draw(C, C.goalF + s * 10, { now: s }); } finally { Ground.type = type; }
+  assert.ok(seen.filter((x) => x.there && x.whole).length >= 9, 'half a second to read them'); assert.ok(seen.every((x) => x.whole || !x.there), 'never cut off while they are all there');
+  assert.ok(seen.slice(-18).every((x) => !x.any), 'gone in the close-up'); }
+});
+
+test('a goal shown again from behind has grass and boards in front of it, not bare ground', () => {
+  for (const { s, source } of ALL.filter((x) => x.s.shots.some((e) => e.type === 'goal'))) {
+    const C = Scene.prepare(source, s); const r = C.replays[0]; if (!r) continue;
+    for (let u = r.from; u <= r.to; u += 3) {
+      const cam = Stage.fromGoal(1140, 603, C, u, r); const { fx, fy, fz, rx, ry, ux, uy, uz, f, px, py, pz } = cam;
+      for (const X of [0, 285, 570, 855, 1140]) for (const Y of [603, 480]) {
+        const a = (X - 570) / f; const b = (301.5 - Y) / f; const d = [fx + rx * a + ux * b, fy + ry * a + uy * b, fz + uz * b]; if (d[2] > -0.02) continue; const k = -pz / d[2]; const x = px + d[0] * k; const y = py + d[1] * k;
+        assert.ok(Ground.green(x, y, cam), `${X},${Y} at ${u}: ${x.toFixed(1)}, ${y.toFixed(1)}`);
+      }
+    }
   }
 });
 

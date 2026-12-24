@@ -78,8 +78,22 @@
   const GROUND = [[[-40, -40], [145, -40], [145, 130], [-40, 130]]];
   const GRASS = [[[-4.2, -3.2], [109.2, -3.2], [109.2, 73], [-4.2, 73]]];
 
+  // seen from behind a goal: grass up to the stand, and the backs of the boards
+  const behind = (cam) => (cam.px > 109 ? 1 : cam.px < -4 ? -1 : 0);
+  const TURF = { 1: [[109, -16], [125, -16], [125, 84], [109, 84]], [-1]: [[-20, -16], [-4, -16], [-4, 84], [-20, 84]] };
+  const within = (p, x, y) => x >= p[0][0] && x <= p[1][0] && y >= p[0][1] && y <= p[2][1];
+  const green = (x, y, cam) => within(GRASS[0], x, y) || (behind(cam) !== 0 && within(TURF[behind(cam)], x, y));
+  function backs(ctx, cam) {
+    const d = behind(cam); if (!d) return; const x = d > 0 ? 109.6 : -4.6;
+    for (let i = 0; i < 20; i++) {
+      const y = -3.4 + i * 3.8; if (!cam.at(x, y + 1.9, 0.4) || cam.X < -6 * cam.S || cam.X > cam.w + 6 * cam.S) continue;
+      poly(ctx, cam, [[x, y, 0], [x, y + 3.8, 0], [x, y + 3.8, 0.85], [x, y, 0.85]], '#2b2723');
+      poly(ctx, cam, [[x, y, 0.77], [x, y + 3.8, 0.77], [x, y + 3.8, 0.85], [x, y, 0.85]], '#4d463d');
+      poly(ctx, cam, [[x, y + 0.02, 0], [x, y + 0.1, 0], [x, y + 0.1, 0.85], [x, y + 0.02, 0.85]], '#4d463d');
+    }
+  }
   function pitch(ctx, cam) {
-    flat(ctx, cam, GROUND, COL.track); flat(ctx, cam, GRASS, COL.out);
+    flat(ctx, cam, GROUND, COL.track); flat(ctx, cam, GRASS, COL.out); if (behind(cam)) flat(ctx, cam, [TURF[behind(cam)]], COL.out);
     flat(ctx, cam, STRIPES[0], COL.grassA); flat(ctx, cam, STRIPES[1], COL.grassB); flat(ctx, cam, MOWN, 'rgba(255,255,240,0.035)');
     flat(ctx, cam, WORN[0], 'rgba(200,184,124,0.12)'); flat(ctx, cam, WORN[1], 'rgba(200,184,124,0.12)');
     tufts(ctx, cam);
@@ -157,12 +171,12 @@
     });
   }
   // reveal 0..1.1: letter by letter, each pressed down onto the grass
-  function type(ctx, cam, x0, y0, w, h, reveal) {
-    if (!LETTERS || reveal <= 0) return;
+  function type(ctx, cam, x0, y0, w, h, reveal, gone = 0) {
+    if (!LETTERS || reveal <= 0 || gone >= 1) return;
     LETTERS.forEach((loops, i) => {
       const k = clamp((reveal - i * 0.17) / 0.4, 0, 1); if (k <= 0) return;
       const lift = (1 - k) * (1 - k) * 3.2;
-      ctx.globalAlpha = smooth(0, 0.5, k); ctx.fillStyle = '#f4f1e4'; ctx.beginPath();
+      ctx.globalAlpha = smooth(0, 0.5, k) * (1 - gone); ctx.fillStyle = '#f4f1e4'; ctx.beginPath();
       loops.forEach((l) => polyPath(ctx, cam, l.map(([u, v]) => [x0 + u * w, y0 + v * h]), lift));
       ctx.fill('evenodd');
     });
@@ -368,7 +382,7 @@
     return news;
   }
 
-  const api = { W, H, MID, POST0, POST1, BAR, SUN, COL, build, blank, pitch, standShade, inShade, type, stand, boards, goalParts, flags, paper };
+  const api = { W, H, MID, POST0, POST1, BAR, SUN, COL, build, blank, pitch, standShade, inShade, type, stand, boards, goalParts, backs, green, flags, paper };
   if (isNode) module.exports = api;
   else { root.View = root.View || {}; root.View.Ground = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

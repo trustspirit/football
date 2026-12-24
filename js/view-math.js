@@ -137,38 +137,36 @@
   const A = new Float64Array(MAX * 3);
   const B = new Float64Array(MAX * 3);
   const CUT = 0.5;
-  const FAR = 9000; // px: keeps far-off corners in range
+  const FAR = 9000; // px from the middle of the picture: nothing is drawn further off
+  // what is left of m points on the inner side of ax + by + cz >= d (x right, y up, z ahead)
+  function clip(from, m, to, a, b, c, d) {
+    let n = 0;
+    for (let i = 0; i < m; i++) {
+      const p = i * 3; const q = ((i + 1) % m) * 3;
+      const s = a * from[p] + b * from[p + 1] + c * from[p + 2] - d; const e = a * from[q] + b * from[q + 1] + c * from[q + 2] - d;
+      if (s >= 0) { to[n * 3] = from[p]; to[n * 3 + 1] = from[p + 1]; to[n * 3 + 2] = from[p + 2]; n++; }
+      if ((s >= 0) !== (e >= 0)) { const t = s / (s - e); for (let j = 0; j < 3; j++) to[n * 3 + j] = from[p + j] + (from[q + j] - from[p + j]) * t; n++; }
+    }
+    return n;
+  }
   function polyPath(ctx, cam, pts, z = 0) {
-    const n = pts.length;
-    let behind = false;
-    for (let i = 0; i < n; i++) {
+    let m = pts.length; let out = 0; const k = FAR / cam.f; // out: 1 behind the camera, 2 too far to a side
+    for (let i = 0; i < m; i++) {
       const p = pts[i];
       const dx = p[0] - cam.px; const dy = p[1] - cam.py; const dz = (p.length > 2 ? p[2] : z) - cam.pz;
-      const k = i * 3;
-      A[k] = dx * cam.rx + dy * cam.ry;
-      A[k + 1] = dx * cam.ux + dy * cam.uy + dz * cam.uz;
-      A[k + 2] = dx * cam.fx + dy * cam.fy + dz * cam.fz;
-      if (A[k + 2] < CUT) behind = true;
+      const x = dx * cam.rx + dy * cam.ry; const y = dx * cam.ux + dy * cam.uy + dz * cam.uz; const d = dx * cam.fx + dy * cam.fy + dz * cam.fz;
+      A[i * 3] = x; A[i * 3 + 1] = y; A[i * 3 + 2] = d;
+      if (d < CUT) out |= 3; else if (Math.abs(x) > k * d || Math.abs(y) > k * d) out |= 2;
     }
-    let O = A; let m = n;
-    if (behind) {
-      O = B; m = 0;
-      for (let i = 0; i < n; i++) {
-        const a = i * 3; const b = ((i + 1) % n) * 3;
-        const az = A[a + 2]; const bz = A[b + 2];
-        if (az >= CUT) { B[m * 3] = A[a]; B[m * 3 + 1] = A[a + 1]; B[m * 3 + 2] = az; m++; }
-        if ((az >= CUT) !== (bz >= CUT)) {
-          const t = (CUT - az) / (bz - az);
-          B[m * 3] = lerp(A[a], A[b], t); B[m * 3 + 1] = lerp(A[a + 1], A[b + 1], t); B[m * 3 + 2] = CUT; m++;
-        }
-      }
-      if (m < 3) return false;
-    }
+    let O = A;
+    if (out & 1) { m = clip(O, m, B, 0, 0, 1, CUT); O = B; }
+    if (out & 2) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const to = O === A ? B : A; m = clip(O, m, to, a, b, k, 0); O = to; }
+    if (m < 3) return false;
     let x0 = 1e9; let x1 = -1e9; let y0 = 1e9; let y1 = -1e9;
     for (let i = 0; i < m; i++) {
-      const k = i * 3; const s = cam.f / O[k + 2];
-      const X = clamp(cam.w / 2 + O[k] * s, -FAR, FAR); const Y = clamp(cam.h / 2 - O[k + 1] * s, -FAR, FAR);
-      O[k] = X; O[k + 1] = Y;
+      const j = i * 3; const s = cam.f / O[j + 2];
+      const X = cam.w / 2 + O[j] * s; const Y = cam.h / 2 - O[j + 1] * s;
+      O[j] = X; O[j + 1] = Y;
       if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
     }
     if (x1 < 0 || x0 > cam.w || y1 < 0 || y0 > cam.h) return false;
