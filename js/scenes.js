@@ -50,6 +50,7 @@
   // ---------- the whole match ----------
   const START = ['corner', 'freekick', 'penalty', 'throwin', 'goalkick', 'kickoff'];
   const WHISTLE = ['goal', 'half', 'foul', 'offside'];
+  const SOON = 0.9; // s before a restart it has to be back at the latest
   const WAIT = 10; // s the ball may lie dead before some of it is left out (shorter waits are shown, at a quicker pace)
   const PIECE = [18, 30]; // s: a seam is looked for this long after a piece's beginning
 
@@ -88,7 +89,8 @@
       const back = Math.max(d.from, d.kick - (d.type === 'kickoff' ? 1.5 : KICK + 0.2)); // (time to see the restart being taken)
       const seen = goal ? goal.t + TAIL_GOAL : half ? half.t + 1.4 : card ? card.t + (isRed(card) ? TAIL_LONG : 1.8) : d.from + 1.2;
       const stay = sub ? Math.min(seen, sub.t - 0.1) : seen; // (whoever comes on is not there before the paper)
-      if (d.kick > 1) cuts.push({ from: r1(Math.min(stay, back)), to: r1(back) });
+      const from = Math.min(stay, Math.max(back, d.kick - SOON));
+      if (d.kick > 1) cuts.push({ from: r1(from), to: r1(Math.max(from, back)) });
     }
 
     // A moment to change over unseen. The pieces overlap by some seconds when they are drawn (Scene PAD), so a jump or a

@@ -1,5 +1,5 @@
 // Service worker: offline app shell + cached player photos and fonts.
-const VERSION = 'mdc-v78';
+const VERSION = 'mdc-v79';
 const SHELL = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/players.js', 'js/formations.js', 'js/photos.js', 'js/shape.js', 'js/sim.js', 'js/e2-world.js', 'js/e2-track.js', 'js/e2-rules.js', 'js/e2-brain.js', 'js/e2-label.js', 'js/e2-play.js', 'js/e2-referee.js', 'js/e2-setpiece.js', 'js/e2-squad.js', 'js/engine.js', 'js/e2-player.js', 'js/scenes.js', 'js/view-math.js', 'js/view-body.js', 'js/view-gait.js', 'js/view-actions.js', 'js/view-moves.js', 'js/view-acro.js', 'js/view-joy.js', 'js/view-dribble.js', 'js/looks.js', 'js/view-scene.js', 'js/view-ground.js', 'js/view-man.js', 'js/view-mesh.js', 'js/view-figure.js', 'js/view-stage.js', 'js/view.js', 'js/options.js', 'js/flags.js', 'js/sound.js', 'js/awake.js', 'js/match.js', 'js/squads.js', 'js/update.js', 'js/draft.js',

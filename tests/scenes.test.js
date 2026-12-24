@@ -126,6 +126,16 @@ test('after a goal the celebration, then paper until the kick-off; the same at h
   assert.ok(goals > 30, `${goals} goals`);
 });
 
+test('a substitution does not cut off a shot: it is seen to go out, and the restart to be taken', () => {
+  for (const [wait, type, on] of [[20, 'goalkick', 16], [20, 'goalkick', 20], [34, 'corner', 34], [15, 'throwin', 15], [80, 'goalkick', 80]]) {
+    const n = 500; const track = { n, ball: new Int16Array(n * 3), flags: new Uint8Array(n * 22), pos: new Int16Array(n * 44), ref: new Int16Array(n * 2) }; const out = 207; const kick = out + wait;
+    for (let f = 0; f < n; f++) { track.ball[f * 3] = f <= 200 ? 9000 : f <= out ? 9000 + 250 * (f - 200) : Math.max(9950, 10750 - 250 * (f - out)); track.ball[f * 3 + 1] = 3400; if (f <= 200 || f > kick) track.flags[f * 22 + 9] = Track.HAS_BALL; }
+    const cuts = Scenes.film({ track, end: (n - 1) / 10, events: [{ type: 'miss', side: 'home', from: 9, t: out / 10 }, { type: 'sub', side: 'home', i: 3, t: (out + on) / 10 }, { type, side: 'away', t: kick / 10 }] }).cuts;
+    const what = `${type} after ${wait / 10} s, on at ${on / 10}: ${JSON.stringify(cuts)}`; assert.equal(cuts.length, 1, what); const [c] = cuts;
+    assert.ok(c.from >= out / 10 + Math.min(0.5, wait / 10 - 1), what); assert.ok(c.from < (out + on) / 10 && c.to >= c.from, what); assert.ok(c.to <= kick / 10 - 0.8 && c.to >= kick / 10 - 2.5, what);
+  }
+});
+
 test('nothing that is play is left out, and nobody changes places in the middle of a piece', () => {
   for (const m of MATCHES) {
     const l = pieces(m); const t = m.track; const shown = (s) => l.some((p) => s >= p.a - 1e-6 && s <= p.b + 1e-6);

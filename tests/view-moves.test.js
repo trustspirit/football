@@ -102,6 +102,31 @@ test('overhead, side-on, or with a diving header: he leaves the ground, meets th
   assert.ok(n.overhead > 4 && n.scissors > 3 && n.diving > 1, JSON.stringify(n)); assert.ok(Math.max(...met) < 0.35, `${Math.max(...met).toFixed(2)} m from the ball`);
 });
 
+const SHOTS = ALL.flatMap(({ m, seed }) => Scenes.pick({ events: m.events, end: (m.track.n - 1) / 10 }).filter((s) => s.shots.length === 1).map((s) => ({ m, seed, s, e: s.shots[0] })));
+// the same scene with its record or its shot changed: change(track, frame of the strike, shot)
+const altered = ({ m, seed, s, e }, tech, change) => {
+  const track = { ...m.track, ball: m.track.ball.slice(), pos: m.track.pos.slice() }; const ev = tech ? { ...e, tech } : e; const events = m.events.map((x) => (x === e ? ev : x)); const scene = { ...s, shots: [ev] }; const source = { track, events, seed, men };
+  const was = Scene.prepare(source, scene); const [k] = was.shots; change(track, Math.round(was.a * 10) + k.f0, k); return Scene.prepare(source, scene);
+};
+
+test('a ball struck off his feet that is stopped at once: he keeps his shape', () => {
+  let n = 0;
+  for (const x of SHOTS.filter(({ e }) => e.kind === 'shot' && !e.tech && !e.drift).slice(0, 12)) {
+    const C = altered(x, 'overhead', (track, f) => { for (let g = f + 1; g < f + 12; g++) for (let j = 0; j < 3; j++) track.ball[g * 3 + j] = track.ball[f * 3 + j]; });
+    const [k] = C.shots; if (!k.acro) continue; n++; const J = Float32Array.from(C.pose(C.men[k.p], k.f0, 1)); const head = at(J, Body.HD);
+    assert.ok(gap(head, at(J, 0)) > 0.4 && Math.hypot(head[0] - J[0], head[1] - J[1]) > 0.3, `match ${x.seed} at ${x.e.t}: head ${head.map((v) => v.toFixed(2))}, hip ${at(J, 0).map((v) => v.toFixed(2))}`);
+  }
+  assert.ok(n > 5, `${n} strikes`);
+});
+
+test('at a free kick one man strikes the ball, however near another stands', () => {
+  const kicks = SHOTS.filter(({ e }) => e.kind === 'freekick'); assert.ok(kicks.length > 1, `${kicks.length} free kicks`);
+  for (const x of kicks) {
+    const C = altered(x, null, (track, f, k) => { const q = k.p % 11 === 5 ? k.p + 1 : k.p - (k.p % 11) + 5; for (let g = f - 25; g < f + 3; g++) { track.pos[g * 44 + 2 * q] = track.ball[f * 3] + 25; track.pos[g * 44 + 2 * q + 1] = track.ball[f * 3 + 1] + 25; } });
+    const [k] = C.shots; assert.deepEqual(C.kicks.filter((q) => Math.abs(q.f - k.f0) < 3).map((q) => q.p), [k.p], `match ${x.seed} at ${x.e.t}`); for (const t of C.takers) if (Math.abs(t.kick - k.f0) < 3) assert.equal(t.p, k.p, `match ${x.seed} at ${x.e.t}: the taker`);
+  }
+});
+
 test('a keeper lets go of a ball he holds with his hand or off his foot, and it flies on from there', () => {
   const n = {}; const far = { throws: [], rolls: [], punts: [], drops: [] };
   each((C, m, when) => { for (const l of C.releases) {

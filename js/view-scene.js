@@ -199,10 +199,12 @@
       const last = kicks[kicks.length - 1];
       if (last && f - last.f < 3) { if (sp > last.sp) kicks[kicks.length - 1] = k; } else kicks.push(k);
     }
-    for (const k of shots) { // the strikes themselves, whatever their pace
-      if (k.ev.drift || kicks.some((q) => q.p === k.p && Math.abs(q.f - k.f0) < 3)) continue;
-      const sp = speedOf(r, k.f0) || 1;
-      kicks.push({ f: k.f0, p: k.p, dx: ((r.bx[k.f0 + 1] - r.bx[k.f0]) * 10) / sp, dy: ((r.by[k.f0 + 1] - r.by[k.f0]) * 10) / sp, sp, power: 1, head: k.headed });
+    for (const k of shots) { // the strikes themselves, whatever their pace, and nobody else's at the same moment
+      if (k.ev.drift) continue;
+      for (let i = kicks.length - 1; i >= 0; i--) if (kicks[i].p !== k.p && Math.abs(kicks[i].f - k.f0) < 2) kicks.splice(i, 1);
+      if (kicks.some((q) => q.p === k.p && Math.abs(q.f - k.f0) < 3)) continue;
+      const sp = speedOf(r, k.f0); const stopped = sp < 1; const x = stopped ? k.gx - r.bx[k.f0] : r.bx[k.f0 + 1] - r.bx[k.f0]; const y = stopped ? MID - r.by[k.f0] : r.by[k.f0 + 1] - r.by[k.f0]; const d = Math.hypot(x, y) || 1;
+      kicks.push({ f: k.f0, p: k.p, dx: x / d, dy: y / d, sp: sp || 1, power: 1, head: k.headed });
     }
     return kicks.sort((a, b) => a.f - b.f);
   }

@@ -107,8 +107,9 @@ test('an overhead kick and the like are in the picture, the man and the ball, wh
 });
 
 test('the big letters are read whole, and are gone before the camera is in on the scorer', () => {
-  const stage = make(); const type = Ground.type; const far = (seed) => { const m = Engine.create(line(HOME), line(AWAY), seed); m.advance(Infinity); const p = Scenes.pick({ events: m.events, end: (m.track.n - 1) / 10 }).find((s) => s.shots.some((e) => e.type === 'goal' && e.tech === 'overhead')); return Scene.prepare({ track: m.track, events: m.events, seed, men }, p); };
-  for (const C of [of('goal'), far(43), far(35)]) { const seen = [];
+  const stage = make(); const type = Ground.type; const goals = ALL.filter(({ s }) => s.shots.some((e) => e.type === 'goal' && !e.tech)).slice(0, 4); assert.equal(goals.length, 4);
+  const overhead = ({ s, source }) => { const e = s.shots.find((x) => x.type === 'goal'); const ev = { ...e, tech: 'overhead' }; return Scene.prepare({ ...source, events: source.events.map((x) => (x === e ? ev : x)) }, { ...s, shots: s.shots.map((x) => (x === e ? ev : x)) }); };
+  for (const C of goals.flatMap((g) => [Scene.prepare(g.source, g.s), overhead(g)])) { const seen = [];
   Ground.type = (ctx, cam, x, y, w, h, reveal, gone) => { cam.at(x, y + h, 0); const left = cam.X; cam.at(x + w, y + h, 0); seen.push({ whole: left > 0 && cam.X < cam.w && cam.Y < cam.h, there: reveal >= 0.91 && !(gone > 0), any: !(gone >= 1) }); };
   try { for (let s = 0.05; s < 3.6; s += 0.05) stage.draw(C, C.goalF + s * 10, { now: s }); } finally { Ground.type = type; }
   assert.ok(seen.filter((x) => x.there && x.whole).length >= 9, 'half a second to read them'); assert.ok(seen.every((x) => x.whole || !x.there), 'never cut off while they are all there');
