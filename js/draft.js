@@ -602,7 +602,8 @@
   const settings = $('#settings');
   function openSettings() {
     settings.querySelectorAll('[data-opt]').forEach((c) => { c.checked = !!Options.get(c.dataset.opt); });
-    $('#version').textContent = `버전 ${Flags.BUILD.replace(/\D+/, '')}`;
+    const app = matchMedia('(display-mode: standalone)').matches ? ` · 홈 화면 앱 ${innerWidth}×${innerHeight}, 위 ${$('.top-strip').offsetHeight}` : '';
+    $('#version').textContent = `버전 ${Flags.BUILD.replace(/\D+/, '')}${app}`;
     settings.hidden = false;
   }
   $('#open-settings').addEventListener('click', openSettings);
