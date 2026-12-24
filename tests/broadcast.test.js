@@ -248,7 +248,15 @@ test('with the numbers on, the result screen sums them up; without, it says noth
   }
 });
 
-test('the switches are in the settings, and off until chosen', () => {
+const optionsOf = (store) => { const win = {}; new Function('window', 'localStorage', fs.readFileSync(path.join(__dirname, '../js/options.js'), 'utf8'))(win, { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; } }); return win.Options; };
+test('the switches are in the settings: the broadcast view is on, its highlights and numbers are off until chosen', () => {
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8'); for (const o of ['broadcast', 'highlights', 'meter']) assert.match(html, new RegExp(`data-opt="${o}"`));
-  const win = {}; new Function('window', 'localStorage', fs.readFileSync(path.join(__dirname, '../js/options.js'), 'utf8'))(win, { getItem: () => null, setItem() {} }); for (const o of ['broadcast', 'highlights', 'meter']) assert.equal(win.Options.get(o), false); assert.equal(win.Options.get('tvSpeed'), 1);
+  const o = optionsOf({}); assert.equal(o.get('broadcast'), true); for (const k of ['highlights', 'meter']) assert.equal(o.get(k), false); assert.equal(o.get('tvSpeed'), 1);
+});
+
+test('the broadcast view comes on where options were saved before it was the default; whoever turns it off now keeps it off', () => {
+  const saved = (v) => ({ 'mdc-options-v1': JSON.stringify(v) });
+  const o = optionsOf(saved({ v: 2, engine2: false, broadcast: false, sound: false, highlights: true, tvSpeed: 2 })); assert.equal(o.get('broadcast'), true); assert.equal(o.get('engine2'), false); assert.equal(o.get('sound'), false); assert.equal(o.get('highlights'), true); assert.equal(o.get('tvSpeed'), 2);
+  const first = optionsOf(saved({ engine2: false, broadcast: false })); assert.equal(first.get('broadcast'), true); assert.equal(first.get('engine2'), true);
+  const store = {}; optionsOf(store).set('broadcast', false); assert.equal(optionsOf(store).get('broadcast'), false); optionsOf(store).set('sound', false); assert.equal(optionsOf(store).get('broadcast'), false);
 });
